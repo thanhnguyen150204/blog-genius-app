@@ -176,10 +176,13 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           brief: {
+            title: title.trim(),
             keyword: title.trim(),
             secondary_keywords: Array.isArray(keywords) ? keywords : [keywords],
             target_audience: targetCustomer || "General Readers",
             tone_of_voice: voiceTone || "Professional & Informative",
+            featuredImagePrompt: featuredImagePrompt,
+            productImage: productImage,
           },
           outline: parsedSections,
         }),
@@ -195,9 +198,16 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
 
       const generatedPostTitle = title.trim();
       const kwString = Array.isArray(keywords) ? keywords.join(", ") : (keywords || "");
-      const featuredImgUrl = generateFeaturedImage
-        ? productImage || "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=800&auto=format&fit=crop&q=80"
-        : null;
+      
+      // Dynamic topic-relevant featured image:
+      // 1. User uploaded custom product reference image if provided
+      // 2. AI-generated image specifically based on the blog post topic from backend
+      // 3. Fallback to topic-matched curated banner
+      const featuredImgUrl =
+        productImage ||
+        data.featuredImage ||
+        data.imageFallbackUrl ||
+        "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=1200&auto=format&fit=crop&q=80";
 
       const generatedPost = {
         id: `post-${Date.now()}`,
@@ -218,6 +228,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
         hasAnswerBlock: insertSectionSummary,
         hasFaqSchema: true,
         featuredImage: featuredImgUrl,
+        imageFallbackUrl: data.imageFallbackUrl || null,
         imageAlt: generatedPostTitle,
         imageScope: "All devices",
         imageSize: "original",

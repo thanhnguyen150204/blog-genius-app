@@ -711,6 +711,10 @@ export function ScratchSidebarPostSettings({
                 <img
                   src={postData.featuredImage}
                   alt={postData.imageAlt || "Featured preview"}
+                  onError={(e) => {
+                    e.target.onerror = null;
+                    e.target.src = "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=1200&auto=format&fit=crop&q=80";
+                  }}
                   style={{
                     width: "100%",
                     height: "120px",

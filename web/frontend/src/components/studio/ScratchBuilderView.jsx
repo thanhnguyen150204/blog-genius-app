@@ -727,6 +727,7 @@ export function ScratchBuilderView({
         onClose={() => setIsAiImageModalOpen(false)}
         onSelectImage={(url) => handlePostDataChange({ featuredImage: url })}
         isAiMode={true}
+        postTitle={postData.title}
       />
     </div>
   );

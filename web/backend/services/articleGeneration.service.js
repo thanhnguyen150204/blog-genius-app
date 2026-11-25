@@ -2,6 +2,7 @@
 
 import dns from "node:dns";
 import { GENERATE_SECTION_PROMPT } from "../../graphql/constants/prompts/sectionPrompts.js";
+import { generateFeaturedImageService } from "./imageGeneration.service.js";
 
 // Force IPv4 first to prevent network delay
 dns.setDefaultResultOrder("ipv4first");
@@ -101,8 +102,31 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
         }
     }
 
+    // Auto-generate featured image matching the blog topic if user did not upload one
+    let featuredImage = brief.productImage || null;
+    let imagePrompt = brief.featuredImagePrompt || "";
+    let imageFallbackUrl = null;
+
+    if (!featuredImage) {
+        try {
+            const imgData = await generateFeaturedImageService({
+                title: brief.title || brief.keyword,
+                keyword: brief.keyword,
+                userPrompt: brief.featuredImagePrompt,
+            });
+            featuredImage = imgData.imageUrl;
+            imageFallbackUrl = imgData.fallbackUrl;
+            imagePrompt = imgData.prompt;
+        } catch (e) {
+            console.error("Auto image generation error:", e);
+        }
+    }
+
     return {
         blocks: generatedBlocks,
         totalSections: outline.length,
+        featuredImage,
+        imageFallbackUrl,
+        imagePrompt,
     };
 }

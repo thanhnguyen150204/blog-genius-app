@@ -2,6 +2,7 @@ import { Router } from "express";
 import { validateProviderApiKey } from "../services/aiValidation.service.js";
 import { generateOutlineService } from "../services/outline.service.js";
 import { generateArticleService } from "../services/articleGeneration.service.js";
+import { generateFeaturedImageService } from "../services/imageGeneration.service.js";
 const router = Router();
 
 router.post("/validate-key", async (req, res, next) => {
@@ -64,6 +65,26 @@ router.post("/generate-article", async (req, res, next) => {
       success: true,
       blocks: result.blocks,
       totalSections: result.totalSections,
+      featuredImage: result.featuredImage,
+      imageFallbackUrl: result.imageFallbackUrl,
+      imagePrompt: result.imagePrompt,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/generate-featured-image", async (req, res, next) => {
+  try {
+    const { title, keyword, prompt } = req.body;
+    const result = await generateFeaturedImageService({
+      title,
+      keyword,
+      userPrompt: prompt,
+    });
+    return res.status(200).json({
+      success: true,
+      ...result,
     });
   } catch (error) {
     next(error);
