@@ -399,7 +399,7 @@ export function PostTitleAndOutlineSettings({
                     onFeaturedImagePromptChange &&
                     onFeaturedImagePromptChange(e.target.value.slice(0, 300))
                   }
-                  placeholder="Place the product on a dark slate stone surface against a moody charcoal background, dramatic side lighting casting soft shadows, luxury aesthetic, high-end commercial photo."
+                  placeholder="Describe the featured image, or leave empty for AI to generate automatically based on post title..."
                   style={{
                     width: "100%",
                     border: "none",

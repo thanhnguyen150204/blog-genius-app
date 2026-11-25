@@ -20,10 +20,10 @@ export function ScratchImageLibraryModal({
   useEffect(() => {
     if (open) {
       setImages(getImageLibrary());
-      if (postTitle && !aiPrompt) {
-        setAiPrompt(`Professional commercial photography for ${postTitle}, elegant studio lighting, high resolution 16:9 banner`);
+      if (postTitle) {
+        setAiPrompt(`Aesthetic commercial flat lay photography for ${postTitle}, authentic cultural products, soft natural lighting, 16:9 banner`);
       } else if (!aiPrompt) {
-        setAiPrompt("Place the product on a dark slate stone surface against a moody charcoal background, dramatic side lighting casting soft shadows, luxury aesthetic, high-end commercial photo.");
+        setAiPrompt("Aesthetic commercial product photography, clean minimalist composition, soft natural lighting, high-end 16:9 banner");
       }
     }
   }, [open, postTitle]);

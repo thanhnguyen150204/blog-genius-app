@@ -37,9 +37,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
   const [outline, setOutline] = useState([]);
   const [generateFeaturedImage, setGenerateFeaturedImage] = useState(true);
   const [productImage, setProductImage] = useState(null);
-  const [featuredImagePrompt, setFeaturedImagePrompt] = useState(
-    "Place the product on a dark slate stone surface against a moody charcoal background, dramatic side lighting casting soft shadows, luxury aesthetic, high-end commercial photo."
-  );
+  const [featuredImagePrompt, setFeaturedImagePrompt] = useState("");
   const [featuredImageQuality, setFeaturedImageQuality] = useState("Medium");
 
   const [isGenerating, setIsGenerating] = useState(false);
@@ -206,8 +204,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
       const featuredImgUrl =
         productImage ||
         data.featuredImage ||
-        data.imageFallbackUrl ||
-        "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=1200&auto=format&fit=crop&q=80";
+        `https://image.pollinations.ai/prompt/${encodeURIComponent(`Aesthetic commercial photography representing ${generatedPostTitle}, authentic products and cultural elements, soft warm natural daylight, 4k 16:9 banner`)}?width=1200&height=630&nologo=true&private=true&model=flux`;
 
       const generatedPost = {
         id: `post-${Date.now()}`,
