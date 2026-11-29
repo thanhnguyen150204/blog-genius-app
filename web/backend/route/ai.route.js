@@ -76,11 +76,12 @@ router.post("/generate-article", async (req, res, next) => {
 
 router.post("/generate-featured-image", async (req, res, next) => {
   try {
-    const { title, keyword, prompt } = req.body;
+    const { title, keyword, prompt, excludeUrls } = req.body;
     const result = await generateFeaturedImageService({
       title,
       keyword,
       userPrompt: prompt,
+      excludeUrls,
     });
     return res.status(200).json({
       success: true,

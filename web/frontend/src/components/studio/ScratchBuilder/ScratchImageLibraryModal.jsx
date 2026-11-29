@@ -12,18 +12,20 @@ export function ScratchImageLibraryModal({
   onSelectImage,
   isAiMode = false,
   postTitle = "",
+  currentImageUrl = "",
 }) {
   const [images, setImages] = useState([]);
   const [aiPrompt, setAiPrompt] = useState("");
+  const [excludeHistory, setExcludeHistory] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
     if (open) {
       setImages(getImageLibrary());
       if (postTitle) {
-        setAiPrompt(`Aesthetic commercial flat lay photography for ${postTitle}, authentic cultural products, soft natural lighting, 16:9 banner`);
+        setAiPrompt(postTitle);
       } else if (!aiPrompt) {
-        setAiPrompt("Aesthetic commercial product photography, clean minimalist composition, soft natural lighting, high-end 16:9 banner");
+        setAiPrompt("Modern minimalist product photography in natural light");
       }
     }
   }, [open, postTitle]);
@@ -31,32 +33,36 @@ export function ScratchImageLibraryModal({
   const handleGenerateAi = async () => {
     setIsGenerating(true);
     try {
+      const excludeUrls = [
+        ...excludeHistory,
+        ...(currentImageUrl ? [currentImageUrl] : []),
+      ];
       const res = await fetch("/api/ai/generate-featured-image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: postTitle,
           prompt: aiPrompt,
+          excludeUrls,
         }),
       });
 
       const data = await res.json();
-      const generatedUrl = data.imageUrl || data.fallbackUrl || "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=1200&auto=format&fit=crop&q=80";
-      const generatedFilename = `ai-gen-${Date.now()}.png`;
+      const generatedUrl = data.imageUrl || data.fallbackUrl;
+      const generatedFilename = `ai-gen-${Date.now()}.jpg`;
 
-      addImageToLibrary({
-        url: generatedUrl,
-        filename: generatedFilename,
-        title: postTitle ? `AI Visual: ${postTitle}` : "AI Generated Visual Banner",
-      });
-
-      onSelectImage(generatedUrl, generatedFilename);
+      if (generatedUrl) {
+        setExcludeHistory((prev) => [...prev, generatedUrl]);
+        addImageToLibrary({
+          url: generatedUrl,
+          filename: generatedFilename,
+          title: postTitle ? `AI Visual: ${postTitle}` : "AI Generated Visual Banner",
+        });
+        onSelectImage(generatedUrl, generatedFilename, data.fallbackUrl || null);
+      }
       onClose();
     } catch (e) {
       console.error("AI image generation error:", e);
-      // Fallback
-      const fallbackUrl = "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=1200&auto=format&fit=crop&q=80";
-      onSelectImage(fallbackUrl, "ai-banner.png");
       onClose();
     } finally {
       setIsGenerating(false);

@@ -711,9 +711,13 @@ export function ScratchSidebarPostSettings({
                 <img
                   src={postData.featuredImage}
                   alt={postData.imageAlt || "Featured preview"}
+                  referrerPolicy="no-referrer"
                   onError={(e) => {
+                    if (postData.imageFallbackUrl && e.target.src !== postData.imageFallbackUrl) {
+                      e.target.src = postData.imageFallbackUrl;
+                      return;
+                    }
                     e.target.onerror = null;
-                    e.target.src = `https://image.pollinations.ai/prompt/${encodeURIComponent(`Aesthetic commercial banner for ${postData.title || "ecommerce blog"}`)}?width=1200&height=630&nologo=true`;
                   }}
                   style={{
                     width: "100%",

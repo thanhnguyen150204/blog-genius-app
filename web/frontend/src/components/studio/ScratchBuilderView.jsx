@@ -57,6 +57,7 @@ export function ScratchBuilderView({
     visibilityTime: initialPost?.visibilityTime || "12:00 PM",
     visibilityTimezone: initialPost?.visibilityTimezone || "GMT+7",
     featuredImage: initialPost?.featuredImage || null,
+    imageFallbackUrl: initialPost?.imageFallbackUrl || null,
     imageAlt: initialPost?.imageAlt || "",
     imageScope: "All devices",
     imageSize: "original",
@@ -725,9 +726,15 @@ export function ScratchBuilderView({
       <ScratchImageLibraryModal
         open={isAiImageModalOpen}
         onClose={() => setIsAiImageModalOpen(false)}
-        onSelectImage={(url) => handlePostDataChange({ featuredImage: url })}
+        onSelectImage={(url, _filename, fallbackUrl) =>
+          handlePostDataChange({
+            featuredImage: url,
+            imageFallbackUrl: fallbackUrl || null,
+          })
+        }
         isAiMode={true}
         postTitle={postData.title}
+        currentImageUrl={postData.featuredImage}
       />
     </div>
   );

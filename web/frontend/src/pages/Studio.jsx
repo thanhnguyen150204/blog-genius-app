@@ -66,6 +66,7 @@ export default function Studio() {
               seoScore: b.seoScore ?? 85,
               geoScore: b.geoScore ?? 88,
               isAiGenerated: b.aiGenerated ?? false,
+              featuredImage: b.featuredImage || null,
             }));
             setPosts(mappedPosts);
           }

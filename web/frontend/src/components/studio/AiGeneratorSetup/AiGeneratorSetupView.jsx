@@ -204,7 +204,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
       const featuredImgUrl =
         productImage ||
         data.featuredImage ||
-        `https://image.pollinations.ai/prompt/${encodeURIComponent(`Aesthetic commercial photography representing ${generatedPostTitle}, authentic products and cultural elements, soft warm natural daylight, 4k 16:9 banner`)}?width=1200&height=630&nologo=true&private=true&model=flux`;
+        data.imageFallbackUrl ||
+        null;
 
       const generatedPost = {
         id: `post-${Date.now()}`,
