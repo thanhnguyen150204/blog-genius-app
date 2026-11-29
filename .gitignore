@@ -15,6 +15,7 @@ database.sqlite
 
 .env
 .env.*
+!.env.example
 
 # Project docs & plans
 PROJECT_PLAN.md
