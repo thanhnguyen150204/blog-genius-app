@@ -207,6 +207,7 @@ def run_gemini_fallback(system: str, user_prompt: str) -> Dict[str, Any]:
             env_paths = [
                 Path(__file__).parents[2] / ".env",
                 Path(__file__).parents[3] / ".env",
+                Path(__file__).parents[3] / "web" / ".env",
                 Path(__file__).parents[3] / "web" / "backend" / ".env",
                 Path(__file__).parents[4] / ".env",
             ]

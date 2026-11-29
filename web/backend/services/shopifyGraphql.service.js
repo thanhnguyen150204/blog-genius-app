@@ -1,127 +1,187 @@
-import * as shopRepo from "../repo/shop.repo.js";
+import mongoose from "mongoose";
+import * as productRepo from "../repo/product.repo.js";
+import {
+  executeShopifyGraphQL,
+  handleGraphqlRateLimit,
+  GET_SHOP_INFO_QUERY,
+  GET_STORE_PRODUCTS_QUERY,
+  GET_PRODUCT_BY_HANDLE_QUERY,
+  GET_STORE_BLOGS_QUERY,
+  GET_STORE_AUTHORS_QUERY,
+  GET_ALL_STORE_ARTICLES_QUERY,
+  GET_SHOPIFY_ARTICLE_BY_ID_QUERY,
+  CREATE_SHOPIFY_ARTICLE_MUTATION,
+} from "../../graphql/index.js";
+
+export { executeShopifyGraphQL };
 
 /**
- * Executes a GraphQL query against Shopify Admin API.
- * Uses the store's accessToken from MongoDB.
- * Provides fallback mock data in development if no live Shopify token is active.
+ * 0. GET SHOP INFO VIA SHOPIFY GRAPHQL
  */
-export const executeShopifyGraphQL = async (shopDomain, query, variables = {}) => {
-  const cleanShop = (shopDomain || process.env.DEV_SHOP_DOMAIN || "quickstart-test-store.myshopify.com")
-    .replace(/^https?:\/\//, "")
-    .replace(/\/.*$/, "")
-    .trim();
+export const getShopInfo = async (shopDomain) => {
+  const result = await executeShopifyGraphQL(shopDomain, GET_SHOP_INFO_QUERY);
+  const shop = result?.data?.shop || null;
+  return {
+    shop,
+    source: result?._source || "dev_mock",
+    authWarning: result?._authWarning || null,
+  };
+};
 
-  let accessToken = null;
+const formatProductPrice = (amount, currencyCode = "USD") => {
+  const num = parseFloat(amount);
+  if (Number.isNaN(num)) return "";
   try {
-    const shop = await shopRepo.findActiveByDomain(cleanShop);
-    accessToken = shop?.accessToken;
-  } catch (dbErr) {
-    // Graceful fallback if database connection is pending
+    return new Intl.NumberFormat(currencyCode === "VND" ? "vi-VN" : "en-US", {
+      style: "currency",
+      currency: currencyCode || "USD",
+    }).format(num);
+  } catch {
+    return `${currencyCode || "$"} ${num.toFixed(2)}`;
+  }
+};
+
+const mapShopifyProductNode = (node) => {
+  if (!node) return null;
+  const currency = node.priceRangeV2?.minVariantPrice?.currencyCode || "USD";
+  const variants = (node.variants?.edges || []).map(({ node: v }) => ({
+    id: v.id,
+    title: v.title,
+    rawPrice: parseFloat(v.price) || 0,
+    price: formatProductPrice(v.price, currency),
+    rawCompareAtPrice: v.compareAtPrice ? parseFloat(v.compareAtPrice) : null,
+    compareAtPrice: v.compareAtPrice
+      ? formatProductPrice(v.compareAtPrice, currency)
+      : "",
+    availableForSale: v.availableForSale !== false,
+    imageUrl: v.image?.url || "",
+  }));
+
+  const firstVariant =
+    variants.find((v) => v.availableForSale) || variants[0] || null;
+  const rawPrice =
+    firstVariant?.rawPrice ??
+    parseFloat(node.priceRangeV2?.minVariantPrice?.amount || "0");
+  const images = (node.images?.edges || [])
+    .map(({ node: img }) => img?.url)
+    .filter(Boolean);
+  if (images.length === 0 && node.featuredImage?.url) {
+    images.push(node.featuredImage.url);
   }
 
-  // If we have a valid, non-mock Shopify access token, call real Shopify GraphQL Admin API
-  if (accessToken && accessToken !== "dev_mock_access_token") {
-    try {
-      const response = await fetch(`https://${cleanShop}/admin/api/2024-10/graphql.json`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Shopify-Access-Token": accessToken,
-        },
-        body: JSON.stringify({ query, variables }),
-      });
-
-      const json = await response.json();
-      if (json.errors) {
-        console.warn("[Shopify GraphQL] API errors:", json.errors);
-      }
-      return json;
-    } catch (err) {
-      console.error("[Shopify GraphQL] Network call failed, using dev fallback:", err.message);
-    }
-  }
-
-  // Development Fallback Mode (offline or mock dev store)
-  return handleDevMockGraphQL(query, variables);
+  return {
+    id: node.id,
+    title: node.title,
+    handle: node.handle,
+    vendor: node.vendor || "",
+    description: node.description || "",
+    descriptionHtml: node.descriptionHtml || node.description || "",
+    rawPrice,
+    price:
+      firstVariant?.price || formatProductPrice(rawPrice, currency) || "$0.00",
+    compareAtPrice: firstVariant?.compareAtPrice || "",
+    rawCompareAtPrice: firstVariant?.rawCompareAtPrice || null,
+    currency,
+    imageUrl:
+      images[0] ||
+      node.featuredImage?.url ||
+      "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
+    imageAlt: node.featuredImage?.altText || node.title,
+    images,
+    variants,
+    inventory: node.totalInventory ?? 10,
+  };
 };
 
 /**
- * 1. GET PRODUCTS VIA SHOPIFY GRAPHQL
- * Queries store products with images, price, handle, and inventory.
+ * 1. GET PRODUCTS VIA SHOPIFY GRAPHQL & PERSIST IN DB
  */
-export const getShopProducts = async (shopDomain, { limit = 20, query = "" } = {}) => {
-  const graphqlQuery = `
-    query GetStoreProducts($first: Int!, $query: String) {
-      products(first: $first, query: $query) {
-        edges {
-          node {
-            id
-            title
-            handle
-            description
-            featuredImage {
-              url
-              altText
-            }
-            priceRangeV2 {
-              minVariantPrice {
-                amount
-                currencyCode
-              }
-            }
-            totalInventory
-          }
-        }
-      }
-    }
-  `;
-
+export const getShopProducts = async (
+  shopDomain,
+  { limit = 20, query = "" } = {}
+) => {
   const variables = {
     first: Math.min(50, Math.max(1, Number(limit) || 20)),
     query: query || null,
   };
 
-  const result = await executeShopifyGraphQL(shopDomain, graphqlQuery, variables);
+  try {
+    const result = await executeShopifyGraphQL(
+      shopDomain,
+      GET_STORE_PRODUCTS_QUERY,
+      variables
+    );
+    const edges = result?.data?.products?.edges || [];
+    const mapped = edges.map(({ node }) => mapShopifyProductNode(node)).filter(Boolean);
 
-  const edges = result?.data?.products?.edges || [];
-  return edges.map(({ node }) => ({
-    id: node.id,
-    title: node.title,
-    handle: node.handle,
-    description: node.description || "",
-    price: node.priceRangeV2?.minVariantPrice?.amount
-      ? `$${parseFloat(node.priceRangeV2.minVariantPrice.amount).toFixed(2)}`
-      : "$0.00",
-    currency: node.priceRangeV2?.minVariantPrice?.currencyCode || "USD",
-    imageUrl:
-      node.featuredImage?.url ||
-      "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
-    imageAlt: node.featuredImage?.altText || node.title,
-    inventory: node.totalInventory ?? 10,
-  }));
+    if (mapped.length > 0 && mongoose.connection.readyState === 1) {
+      productRepo
+        .upsertManyProducts(shopDomain, mapped)
+        .catch((err) =>
+          console.warn("[ProductSync] Failed to persist products list:", err.message)
+        );
+    }
+
+    return mapped;
+  } catch (err) {
+    if (mongoose.connection.readyState === 1) {
+      const cached = await productRepo.findProductsByShop(shopDomain, {
+        limit,
+        query,
+      });
+      if (cached.length > 0) {
+        return cached.map((doc) => ({
+          ...doc.toObject(),
+          id: doc.shopifyProductId || String(doc._id),
+        }));
+      }
+    }
+    throw err;
+  }
+};
+
+/**
+ * 1b. GET SINGLE PRODUCT BY HANDLE VIA SHOPIFY GRAPHQL & PERSIST IN DB
+ */
+export const getShopProductByHandle = async (shopDomain, handle) => {
+  if (!handle) return null;
+
+  try {
+    const result = await executeShopifyGraphQL(
+      shopDomain,
+      GET_PRODUCT_BY_HANDLE_QUERY,
+      { handle }
+    );
+    const mapped = mapShopifyProductNode(result?.data?.productByHandle || null);
+
+    if (mapped && mongoose.connection.readyState === 1) {
+      await productRepo
+        .upsertProduct(shopDomain, mapped)
+        .catch((err) =>
+          console.warn("[ProductSync] Failed to save product by handle:", err.message)
+        );
+    }
+
+    return mapped;
+  } catch (err) {
+    if (mongoose.connection.readyState === 1) {
+      const cached = await productRepo.findProductByHandle(shopDomain, handle);
+      if (cached) {
+        return {
+          ...cached.toObject(),
+          id: cached.shopifyProductId || String(cached._id),
+        };
+      }
+    }
+    throw err;
+  }
 };
 
 /**
  * 2. GET BLOG CATEGORIES VIA SHOPIFY GRAPHQL
- * Queries blogs defined on Shopify store (e.g. News, Guides, Announcements).
  */
 export const getShopBlogs = async (shopDomain) => {
-  const graphqlQuery = `
-    query GetStoreBlogs {
-      blogs(first: 20) {
-        edges {
-          node {
-            id
-            title
-            handle
-            commentPolicy
-          }
-        }
-      }
-    }
-  `;
-
-  const result = await executeShopifyGraphQL(shopDomain, graphqlQuery);
+  const result = await executeShopifyGraphQL(shopDomain, GET_STORE_BLOGS_QUERY);
   const edges = result?.data?.blogs?.edges || [];
 
   return edges.map(({ node }) => ({
@@ -133,24 +193,9 @@ export const getShopBlogs = async (shopDomain) => {
 
 /**
  * 3. GET ARTICLE AUTHORS VIA SHOPIFY GRAPHQL
- * Queries author names from existing store articles.
  */
 export const getShopAuthors = async (shopDomain) => {
-  const graphqlQuery = `
-    query GetStoreAuthors {
-      articles(first: 50) {
-        edges {
-          node {
-            author {
-              name
-            }
-          }
-        }
-      }
-    }
-  `;
-
-  const result = await executeShopifyGraphQL(shopDomain, graphqlQuery);
+  const result = await executeShopifyGraphQL(shopDomain, GET_STORE_AUTHORS_QUERY);
   const edges = result?.data?.articles?.edges || [];
 
   const authorsSet = new Set(["Default (Store Default)"]);
@@ -167,31 +212,154 @@ export const getShopAuthors = async (shopDomain) => {
 };
 
 /**
- * 4. PUBLISH ARTICLE MUTATION VIA SHOPIFY GRAPHQL
- * Creates or updates an article on the Shopify store's blog.
+ * 4. GET ALL STORE ARTICLES VIA SHOPIFY GRAPHQL
+ * Paginates up to maxPages (default 10 x 250) with adaptive throttle handling.
+ */
+export const getAllShopArticles = async (
+  shopDomain,
+  { limit = 250, query = "", maxPages = 10 } = {}
+) => {
+  const pageSize = Math.min(250, Math.max(1, Number(limit) || 250));
+  const allNodes = [];
+  let primaryHost =
+    shopDomain || process.env.DEV_SHOP_DOMAIN || "jrstore1910.myshopify.com";
+  let source = "dev_mock";
+  let authWarning = null;
+  let after = null;
+
+  for (let page = 0; page < maxPages; page++) {
+    const result = await executeShopifyGraphQL(
+      shopDomain,
+      GET_ALL_STORE_ARTICLES_QUERY,
+      {
+        first: pageSize,
+        after,
+        query: query || null,
+      }
+    );
+    source = result?._source || source;
+    authWarning = result?._authWarning || authWarning;
+
+    const shopNode = result?.data?.shop;
+    if (shopNode?.primaryDomain?.host || shopNode?.myshopifyDomain) {
+      primaryHost = shopNode.primaryDomain?.host || shopNode.myshopifyDomain;
+    }
+
+    const articlesConn = result?.data?.articles;
+    const edges = articlesConn?.edges || [];
+    for (const edge of edges) {
+      if (edge?.node) allNodes.push(edge.node);
+    }
+
+    if (
+      !articlesConn?.pageInfo?.hasNextPage ||
+      !articlesConn?.pageInfo?.endCursor
+    ) {
+      break;
+    }
+    after = articlesConn.pageInfo.endCursor;
+    await handleGraphqlRateLimit(result?.extensions);
+  }
+
+  const isTapitaBackupArticle = (node) => {
+    const title = String(node?.title || "").toLowerCase();
+    const handle = String(node?.handle || "").toLowerCase();
+    return title.includes("tapita-backup") || handle.includes("tapita-backup");
+  };
+
+  const articles = allNodes
+    .filter((node) => !isTapitaBackupArticle(node))
+    .map((node) => {
+      const metafields = node.metafields?.nodes || [];
+      const titleTag =
+        metafields.find((m) => m.key === "title_tag")?.value || "";
+      const descTag =
+        metafields.find((m) => m.key === "description_tag")?.value || "";
+      const blogHandle = node.blog?.handle || "news";
+      const liveUrl =
+        node.isPublished && node.handle
+          ? `https://${primaryHost}/blogs/${blogHandle}/${node.handle}`
+          : "";
+
+      return {
+        shopifyArticleId: node.id,
+        shopifyBlogId: node.blog?.id || null,
+        blogCategory: node.blog?.title || "News",
+        blogHandle,
+        handle: node.handle || "",
+        title: node.title || "Untitled Article",
+        bodyHtml: node.body || "",
+        excerpt: node.summary || "",
+        tags: Array.isArray(node.tags) ? node.tags.join(", ") : "",
+        status: node.isPublished ? "Published" : "Draft",
+        publishedAt: node.publishedAt || null,
+        updatedAt: node.updatedAt || node.createdAt || null,
+        createdAt: node.createdAt || null,
+        author: node.author?.name || "Default (Store Default)",
+        featuredImage: node.image?.url || null,
+        imageAlt: node.image?.altText || "",
+        metaTitle: titleTag || node.title || "",
+        metaDescription: descTag || node.summary || "",
+        liveUrl,
+      };
+    });
+
+  return { articles, primaryHost, source, authWarning };
+};
+
+/**
+ * 4b. GET SINGLE ARTICLE BY GID VIA SHOPIFY ADMIN GRAPHQL (bypasses storefront lock cleanly via Admin API)
+ */
+export const getShopArticleById = async (shopDomain, articleId) => {
+  if (!articleId) return null;
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    GET_SHOPIFY_ARTICLE_BY_ID_QUERY,
+    { id: String(articleId) }
+  );
+  const node = result?.data?.article;
+  if (!node) return null;
+
+  const shopNode = result?.data?.shop;
+  const primaryHost =
+    shopNode?.primaryDomain?.host ||
+    shopNode?.myshopifyDomain ||
+    shopDomain ||
+    "";
+  const metafields = node.metafields?.nodes || [];
+  const titleTag = metafields.find((m) => m.key === "title_tag")?.value || "";
+  const descTag = metafields.find((m) => m.key === "description_tag")?.value || "";
+  const blogHandle = node.blog?.handle || "news";
+
+  return {
+    shopifyArticleId: node.id,
+    title: node.title || "",
+    bodyHtml: node.body || "",
+    excerpt: node.summary || "",
+    handle: node.handle || "",
+    blogCategory: node.blog?.title || "News",
+    blogHandle,
+    author: node.author?.name || "Default (Store Default)",
+    featuredImage: node.image?.url || null,
+    imageAlt: node.image?.altText || "",
+    seoTitle: titleTag || node.title || "",
+    metaDescription: descTag || node.summary || "",
+    liveUrl:
+      node.isPublished && node.handle && primaryHost
+        ? `https://${primaryHost}/blogs/${blogHandle}/${node.handle}`
+        : "",
+  };
+};
+
+/**
+ * 5. PUBLISH ARTICLE MUTATION VIA SHOPIFY GRAPHQL
  */
 export const publishArticleToShopify = async (shopDomain, articleInput) => {
-  const graphqlMutation = `
-    mutation CreateShopifyArticle($article: ArticleCreateInput!) {
-      articleCreate(article: $article) {
-        article {
-          id
-          title
-          handle
-          isPublished
-          onlineStoreUrl
-        }
-        userErrors {
-          field
-          message
-        }
-      }
-    }
-  `;
-
-  const result = await executeShopifyGraphQL(shopDomain, graphqlMutation, {
-    article: articleInput,
-  });
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    CREATE_SHOPIFY_ARTICLE_MUTATION,
+    { article: articleInput }
+  );
 
   const payload = result?.data?.articleCreate;
   if (payload?.userErrors && payload.userErrors.length > 0) {
@@ -201,156 +369,3 @@ export const publishArticleToShopify = async (shopDomain, articleInput) => {
 
   return payload?.article || null;
 };
-
-/**
- * High-quality development mock fallback when offline or in dev mode
- */
-function handleDevMockGraphQL(query, variables = {}) {
-  // Mock Products
-  if (query.includes("products")) {
-    const allMockProducts = [
-      {
-        id: "gid://shopify/Product/1001",
-        title: "Alpine Explorer Pro Edition",
-        handle: "alpine-explorer-pro",
-        description: "High-performance all-mountain snowboard with tri-axial fiberglass and responsive edge control.",
-        price: "499.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 24,
-      },
-      {
-        id: "gid://shopify/Product/1002",
-        title: "Summit Peak Carver 2.0",
-        handle: "summit-peak-carver-2",
-        description: "Precision-engineered freestyle carving board with sintered base for extreme speed.",
-        price: "429.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1551698618-1dfe5d97d256?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 15,
-      },
-      {
-        id: "gid://shopify/Product/1003",
-        title: "Powder Nomad Mountain Deck",
-        handle: "powder-nomad-mountain-deck",
-        description: "Deep powder directional board with rockered nose and carbon fiber reinforcement.",
-        price: "549.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 8,
-      },
-      {
-        id: "gid://shopify/Product/1004",
-        title: "Thermal Pro Alpine Gloves",
-        handle: "thermal-pro-alpine-gloves",
-        description: "GORE-TEX insulated winter gloves with touchscreen compatibility and leather palm.",
-        price: "89.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1520006403909-838d6b92c22e?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 42,
-      },
-      {
-        id: "gid://shopify/Product/1005",
-        title: "Apex Carbon Ski Poles",
-        handle: "apex-carbon-ski-poles",
-        description: "Ultra-lightweight 100% carbon fiber poles with ergonomic foam grips and carbide tips.",
-        price: "119.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 19,
-      },
-      {
-        id: "gid://shopify/Product/1006",
-        title: "Glacier Vision Snow Goggles",
-        handle: "glacier-vision-snow-goggles",
-        description: "Magnetic interchangeable cylindrical lenses with anti-fog technology and 100% UV protection.",
-        price: "169.00",
-        currency: "USD",
-        imageUrl: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop&q=80",
-        totalInventory: 30,
-      },
-    ];
-
-    let filtered = allMockProducts;
-    if (variables.query) {
-      const q = variables.query.toLowerCase();
-      filtered = allMockProducts.filter((p) => p.title.toLowerCase().includes(q));
-    }
-
-    return {
-      data: {
-        products: {
-          edges: filtered.map((p) => ({
-            node: {
-              id: p.id,
-              title: p.title,
-              handle: p.handle,
-              description: p.description,
-              featuredImage: {
-                url: p.imageUrl,
-                altText: p.title,
-              },
-              priceRangeV2: {
-                minVariantPrice: {
-                  amount: p.price,
-                  currencyCode: p.currency,
-                },
-              },
-              totalInventory: p.totalInventory,
-            },
-          })),
-        },
-      },
-    };
-  }
-
-  // Mock Blogs
-  if (query.includes("blogs")) {
-    return {
-      data: {
-        blogs: {
-          edges: [
-            { node: { id: "gid://shopify/Blog/101", title: "News & Announcements", handle: "news" } },
-            { node: { id: "gid://shopify/Blog/102", title: "Mountain Gear Guides", handle: "guides" } },
-            { node: { id: "gid://shopify/Blog/103", title: "Pro Tips & Techniques", handle: "tips" } },
-          ],
-        },
-      },
-    };
-  }
-
-  // Mock Authors
-  if (query.includes("articles") && query.includes("author")) {
-    return {
-      data: {
-        articles: {
-          edges: [
-            { node: { author: { name: "Alex Morgan" } } },
-            { node: { author: { name: "Taylor Swift" } } },
-            { node: { author: { name: "Jordan Lee" } } },
-          ],
-        },
-      },
-    };
-  }
-
-  // Mock Article Publish
-  if (query.includes("articleCreate")) {
-    return {
-      data: {
-        articleCreate: {
-          article: {
-            id: `gid://shopify/Article/${Date.now()}`,
-            title: variables.article?.title || "Published Article",
-            handle: "published-article",
-            isPublished: true,
-            onlineStoreUrl: `https://${process.env.DEV_SHOP_DOMAIN || "store.myshopify.com"}/blogs/news/published-article`,
-          },
-          userErrors: [],
-        },
-      },
-    };
-  }
-
-  return { data: {} };
-}

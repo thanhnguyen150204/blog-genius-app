@@ -14,6 +14,9 @@ export const findActiveByDomain = async (shopDomain) => {
 export const upsertShop = async ({
   shopDomain,
   accessToken,
+  refreshToken = null,
+  expiresAt = null,
+  refreshTokenExpiresAt = null,
   scope = "",
   email,
   shopName,
@@ -29,6 +32,9 @@ export const upsertShop = async ({
         scope,
         isActive: true,
         uninstalledAt: null,
+        ...(refreshToken !== null && { refreshToken }),
+        ...(expiresAt !== null && { expiresAt }),
+        ...(refreshTokenExpiresAt !== null && { refreshTokenExpiresAt }),
         ...(email && { email }),
         ...(shopName && { shopName }),
         ...(currency && { currency }),
@@ -55,6 +61,20 @@ export const updatePlan = async (shopDomain, plan) => {
   return Shop.findOneAndUpdate(
     { shopDomain: shopDomain.toLowerCase() },
     { $set: { plan } },
+    { new: true }
+  );
+};
+
+export const updateSettings = async (shopDomain, { storefrontPassword } = {}) => {
+  return Shop.findOneAndUpdate(
+    { shopDomain: shopDomain.toLowerCase() },
+    {
+      $set: {
+        ...(storefrontPassword !== undefined && {
+          storefrontPassword: String(storefrontPassword),
+        }),
+      },
+    },
     { new: true }
   );
 };

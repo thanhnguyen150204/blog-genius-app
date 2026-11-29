@@ -464,7 +464,7 @@ export default function Keywords() {
     suggestedList.length > 0 && selectedKws.size === suggestedList.length;
 
   return (
-    <div style={{ padding: "24px 32px 80px 32px", maxWidth: "1160px", margin: "0 auto" }}>
+    <div style={{ padding: "24px 24px 80px 24px", maxWidth: "var(--bg-content-max-width, 1400px)", width: "100%", margin: "0 auto", boxSizing: "border-box" }}>
       <div
         style={{
           display: "flex",

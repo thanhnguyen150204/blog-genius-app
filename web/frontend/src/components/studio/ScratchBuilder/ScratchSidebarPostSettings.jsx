@@ -339,7 +339,7 @@ export function ScratchSidebarPostSettings({
   return (
     <div
       style={{
-        width: "360px",
+        width: "clamp(400px, 27vw, 450px)",
         backgroundColor: "#ffffff",
         borderRight: "1px solid #e4e4e7",
         height: "calc(100vh - 56px)",
@@ -713,8 +713,11 @@ export function ScratchSidebarPostSettings({
                   alt={postData.imageAlt || "Featured preview"}
                   style={{
                     width: "100%",
-                    height: "120px",
-                    objectFit: "cover",
+                    height: "auto",
+                    maxHeight: "240px",
+                    objectFit: "contain",
+                    display: "block",
+                    backgroundColor: "#f9fafb",
                     borderRadius: "6px",
                     border: "1px solid #e4e4e7",
                   }}

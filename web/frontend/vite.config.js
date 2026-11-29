@@ -59,6 +59,12 @@ export default defineConfig({
         proxyTimeout: 300000,
         ws: false,
       },
+      "^/preview(/|(\\?.*)?$)": {
+        target: proxyTarget,
+        changeOrigin: false,
+        secure: false,
+        ws: false,
+      },
     },
   },
 });

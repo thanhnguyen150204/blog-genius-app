@@ -136,10 +136,12 @@ export default function Pricing() {
   return (
     <div
       style={{
-        padding: "24px 32px 80px 32px",
-        maxWidth: "1160px",
+        padding: "24px 24px 80px 24px",
+        maxWidth: "var(--bg-content-max-width, 1400px)",
+        width: "100%",
         margin: "0 auto",
         minHeight: "100vh",
+        boxSizing: "border-box",
       }}
     >
       {/* Top Header */}

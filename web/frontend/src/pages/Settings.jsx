@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Page, Layout, BlockStack, Tabs } from "@shopify/polaris";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import {
   AiInfoSection,
   KnowledgeBaseSection,
+  StorefrontPasswordSection,
   GlobalStylesSection,
   ClaudeApiKeySection,
   CreditHistorySection,
@@ -33,6 +34,63 @@ export default function Settings() {
   const [knowledgeBase, setKnowledgeBase] = useState(() => {
     return localStorage.getItem("store_knowledge_base") || "";
   });
+  const [storefrontPassword, setStorefrontPassword] = useState("");
+  const [savingStorefrontPassword, setSavingStorefrontPassword] = useState(false);
+  const [passwordSaveStatus, setPasswordSaveStatus] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/shop/settings")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        setStorefrontPassword(data.settings?.storefrontPassword || "");
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveStorefrontPassword = async () => {
+    setSavingStorefrontPassword(true);
+    setPasswordSaveStatus(null);
+    try {
+      const res = await fetch("/api/shop/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storefrontPassword }),
+      });
+      const rawText = await res.text();
+      let data = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { message: rawText };
+        }
+      }
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || "Failed to save storefront password");
+      }
+      setStorefrontPassword(data.settings?.storefrontPassword || "");
+      setPasswordSaveStatus({
+        tone: "success",
+        message: "Storefront password saved successfully.",
+      });
+      shopify.toast?.show("Storefront password saved!");
+    } catch (err) {
+      setPasswordSaveStatus({
+        tone: "critical",
+        message: err.message || "Failed to save storefront password.",
+      });
+      shopify.toast?.show(err.message || "Failed to save storefront password", {
+        isError: true,
+      });
+    } finally {
+      setSavingStorefrontPassword(false);
+    }
+  };
 
   const [expandedStyles, setExpandedStyles] = useState({
     content: true,
@@ -298,6 +356,18 @@ export default function Settings() {
             <KnowledgeBaseSection
               knowledgeBase={knowledgeBase}
               setKnowledgeBase={setKnowledgeBase}
+            />
+
+            <StorefrontPasswordSection
+              storefrontPassword={storefrontPassword}
+              setStorefrontPassword={(val) => {
+                setStorefrontPassword(val);
+                if (passwordSaveStatus) setPasswordSaveStatus(null);
+              }}
+              onSave={handleSaveStorefrontPassword}
+              saving={savingStorefrontPassword}
+              saveStatus={passwordSaveStatus}
+              onDismissStatus={() => setPasswordSaveStatus(null)}
             />
 
             <GlobalStylesSection

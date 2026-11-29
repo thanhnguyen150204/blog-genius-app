@@ -166,7 +166,7 @@ export function ScratchSidebarTableContent({
   return (
     <div
       style={{
-        width: "360px",
+        width: "clamp(400px, 27vw, 450px)",
         backgroundColor: "#ffffff",
         borderRight: "1px solid #e4e4e7",
         height: "calc(100vh - 56px)",
