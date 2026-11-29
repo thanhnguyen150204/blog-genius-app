@@ -41,6 +41,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
   const [featuredImageQuality, setFeaturedImageQuality] = useState("Medium");
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isGeneratingTitle, setIsGeneratingTitle] = useState(false);
+  const [titleCandidates, setTitleCandidates] = useState([]);
   const [showKeywordModal, setShowKeywordModal] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   const [showCollectionModal, setShowCollectionModal] = useState(false);
@@ -97,22 +99,49 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     }
   };
 
-  const handleGenerateTitle = () => {
-    const kwStr = Array.isArray(keywords) ? keywords.join(", ") : (keywords || "");
-    const kw = kwStr.trim();
-    if (!kw) {
+  const handleGenerateTitle = async () => {
+    const kwArr = Array.isArray(keywords)
+      ? keywords.map((s) => String(s).trim()).filter(Boolean)
+      : String(keywords || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+    if (kwArr.length === 0) {
       setErrors((prev) => ({ ...prev, keywords: true }));
       return;
     }
-    const sampleTitles = [
-      `10 Actionable Strategies to Master ${kw} in 2026`,
-      `The Complete Guide to ${kw}: Trends, Best Practices & GEO Optimization`,
-      `How to Accelerate Store Conversions Using ${kw}`,
-      `Why ${kw} is Essential for AI Search Engines & Google AI Overviews`,
-    ];
-    const picked = sampleTitles[Math.floor(Math.random() * sampleTitles.length)];
-    setTitle(picked);
-    setErrors((prev) => ({ ...prev, title: false }));
+
+    setIsGeneratingTitle(true);
+    try {
+      const response = await fetch("/api/ai/generate-title", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          keyword: kwArr[0],
+          secondaryKeywords: kwArr.slice(1),
+          language,
+          toneOfVoice: voiceTone,
+          mode: "create",
+          count: 5,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || data.error || "Failed to generate title.");
+      }
+
+      if (data.recommendedTitle) {
+        setTitle(data.recommendedTitle);
+        setErrors((prev) => ({ ...prev, title: false }));
+      }
+      setTitleCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+    } catch (err) {
+      alert(err.message || "Failed to generate title.");
+    } finally {
+      setIsGeneratingTitle(false);
+    }
   };
 
   const savedPool = getSavedKeywords();
@@ -380,6 +409,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               title={title}
               onTitleChange={handleTitleChange}
               onGenerateTitle={handleGenerateTitle}
+              isGeneratingTitle={isGeneratingTitle}
+              titleCandidates={titleCandidates}
               outline={outline}
               onOutlineChange={setOutline}
               keywords={keywords}

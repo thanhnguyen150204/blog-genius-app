@@ -46,11 +46,15 @@ yarn-error.log*
 shopify.app.*.toml
 
 # AI Models & Weights
+*.gguf
 *.safetensors
 *.bin
 *.pt
 *.pth
 *.zip
+local-models/
+__pycache__/
+*.pyc
 ai_services/research_qlora/serve/adapter/*.safetensors
 ai_services/research_qlora/serve/adapter/*.json
 ai_services/research_qlora/serve/adapter/chat_template.jinja

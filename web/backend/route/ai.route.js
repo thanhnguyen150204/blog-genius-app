@@ -3,6 +3,7 @@ import { validateProviderApiKey } from "../services/aiValidation.service.js";
 import { generateOutlineService } from "../services/outline.service.js";
 import { generateArticleService } from "../services/articleGeneration.service.js";
 import { generateFeaturedImageService } from "../services/imageGeneration.service.js";
+import { generateTitleService } from "../services/titleGeneration.service.js";
 const router = Router();
 
 router.post("/validate-key", async (req, res, next) => {
@@ -17,6 +18,46 @@ router.post("/validate-key", async (req, res, next) => {
     }
 
     const result = await validateProviderApiKey(provider, apiKey);
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/generate-title", async (req, res, next) => {
+  try {
+    const {
+      keyword,
+      secondaryKeywords,
+      language,
+      toneOfVoice,
+      mode,
+      currentTitle,
+      contentSummary,
+      count,
+    } = req.body || {};
+
+    if (!String(keyword || "").trim() && !String(currentTitle || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        error: "Keyword or currentTitle is required to generate title.",
+      });
+    }
+
+    const result = await generateTitleService({
+      keyword,
+      secondaryKeywords,
+      language,
+      toneOfVoice,
+      mode,
+      currentTitle,
+      contentSummary,
+      count,
+    });
+
     return res.status(200).json({
       success: true,
       ...result,

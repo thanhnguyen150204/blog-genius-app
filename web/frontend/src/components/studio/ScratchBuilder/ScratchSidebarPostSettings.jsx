@@ -112,6 +112,8 @@ export function ScratchSidebarPostSettings({
   const [imageUrlInput, setImageUrlInput] = useState("");
   const [configDevice, setConfigDevice] = useState("desktop");
   const [isEditUrlModalOpen, setIsEditUrlModalOpen] = useState(false);
+  const [isOptimizingSeoTitle, setIsOptimizingSeoTitle] = useState(false);
+  const [seoTitleCandidates, setSeoTitleCandidates] = useState([]);
   const [editUrlBlog, setEditUrlBlog] = useState(postData.blogCategory || "News");
   const [editUrlHandle, setEditUrlHandle] = useState("");
 
@@ -318,6 +320,42 @@ export function ScratchSidebarPostSettings({
 
   const handleAutoFillSeoTitle = () => {
     onChange({ seoTitle: postData.title || "Shopify Ecommerce Guide" });
+  };
+
+  const handleOptimizeSeoTitleWithAi = async () => {
+    const primaryKw = String(postData.keyword || "").split(",")[0].trim() || postData.title || "";
+    const targetTitle = postData.seoTitle || postData.title || "";
+    if (!primaryKw && !targetTitle) return;
+
+    setIsOptimizingSeoTitle(true);
+    try {
+      const response = await fetch("/api/ai/generate-title", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          keyword: primaryKw || targetTitle,
+          language: postData.language || "en",
+          mode: "optimize-seo",
+          currentTitle: targetTitle,
+          contentSummary: postData.excerpt || "",
+          count: 5,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || data.error || "Failed to optimize SEO title.");
+      }
+
+      if (data.recommendedTitle) {
+        onChange({ seoTitle: data.recommendedTitle });
+      }
+      setSeoTitleCandidates(Array.isArray(data.candidates) ? data.candidates.slice(0, 5) : []);
+    } catch (err) {
+      alert(err.message || "Failed to optimize SEO title.");
+    } finally {
+      setIsOptimizingSeoTitle(false);
+    }
   };
 
   const handleGenerateMetaDesc = () => {
@@ -1045,13 +1083,24 @@ export function ScratchSidebarPostSettings({
             </Card>
 
             <BlockStack gap="100">
-              <InlineStack align="space-between">
+              <InlineStack align="space-between" blockAlign="center">
                 <Text variant="bodySm" tone="subdued">
                   SEO title <span style={{ color: "#9e2a2b" }}>*</span>
                 </Text>
-                <Button variant="plain" onClick={handleAutoFillSeoTitle}>
-                  Auto fill
-                </Button>
+                <InlineStack gap="200">
+                  <Button variant="plain" onClick={handleAutoFillSeoTitle}>
+                    Auto fill
+                  </Button>
+                  <Button
+                    variant="plain"
+                    icon={MagicIcon}
+                    loading={isOptimizingSeoTitle}
+                    disabled={isOptimizingSeoTitle || (!postData.keyword && !postData.title && !postData.seoTitle)}
+                    onClick={handleOptimizeSeoTitleWithAi}
+                  >
+                    Improve with AI
+                  </Button>
+                </InlineStack>
               </InlineStack>
               <TextField
                 label="SEO title"
@@ -1082,6 +1131,39 @@ export function ScratchSidebarPostSettings({
               <Text variant="bodyXs" tone="subdued" alignment="end">
                 {seoTitleLength} characters
               </Text>
+              {seoTitleCandidates.length > 1 && (
+                <BlockStack gap="100">
+                  <Text variant="bodyXs" tone="subdued">
+                    Top {seoTitleCandidates.length} SEO suggestions:
+                  </Text>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                    {seoTitleCandidates.map((cand, idx) => {
+                      const currentSeo = postData.seoTitle !== undefined ? postData.seoTitle : (postData.title || "");
+                      const isSelected = cand.title === currentSeo;
+                      return (
+                        <button
+                          key={cand.title}
+                          type="button"
+                          onClick={() => onChange({ seoTitle: cand.title })}
+                          style={{
+                            padding: "5px 8px",
+                            borderRadius: "6px",
+                            border: isSelected ? "1px solid #005bd3" : "1px solid #e4e4e7",
+                            backgroundColor: isSelected ? "#eff6ff" : "#fafafa",
+                            color: isSelected ? "#005bd3" : "#3f3f46",
+                            fontSize: "11px",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            lineHeight: 1.35,
+                          }}
+                        >
+                          #{idx + 1} {cand.title} ({cand.seoScore} SEO • {cand.length}c)
+                        </button>
+                      );
+                    })}
+                  </div>
+                </BlockStack>
+              )}
             </BlockStack>
 
             <BlockStack gap="100">
