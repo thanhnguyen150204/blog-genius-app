@@ -1,292 +1,583 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import {
+  Card,
   BlockStack,
   InlineStack,
+  InlineGrid,
   Text,
   Button,
-  ButtonGroup,
   Select,
-  Icon,
-  Box,
-  Divider,
+  TextField,
+  Banner,
+  Collapsible,
 } from "@shopify/polaris";
-import {
-  XCircleIcon,
-  InfoIcon,
-  CheckCircleIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  LanguageIcon,
-} from "@shopify/polaris-icons";
+import { LanguageTranslateIcon, RefreshIcon, MagicIcon } from "@shopify/polaris-icons";
+import { AuditChecklistView } from "../../audit/AuditChecklistView";
+import { applySeoQuickFix, isAutoFixableRule } from "../../../utils/seoQuickFixer";
 
-export function ScratchSidebarSeo({ postData, blocks = [] }) {
-  const [activeTab, setActiveTab] = useState("seo"); // "seo" | "geo"
-  const [isScanning, setIsScanning] = useState(false);
-  const [expandedSections, setExpandedSections] = useState({
-    common: false,
-    other: true,
-    good: false,
-  });
-  const [expandedDetails, setExpandedDetails] = useState({});
-
-  const toggleSection = (section) => {
-    setExpandedSections((prev) => ({
-      ...prev,
-      [section]: !prev[section],
-    }));
-  };
-
-  const toggleDetail = (id) => {
-    setExpandedDetails((prev) => ({
-      ...prev,
-      [id]: !prev[id],
-    }));
-  };
-
-  // Real-time evaluation of SEO checks
-  const seoAudit = useMemo(() => {
-    const title = postData.title || "";
-    const titleLength = title.length;
-    const metaDesc = postData.metaDescription || "";
-    const metaDescLength = metaDesc.length;
-    const hasImage = Boolean(postData.featuredImage);
-    const hasImageAlt = Boolean(postData.imageAlt);
-    const hasKeyword = Boolean(postData.keyword?.trim());
-    const hasTags = Boolean(postData.tags?.trim());
-    const hasHandle = Boolean(postData.handle?.trim());
-    const hasH1 = blocks.some((b) => b.type === "heading" && b.level === "h1") || titleLength > 0;
-    const hasH2 = blocks.some((b) => b.type === "heading" && (b.level === "h2" || !b.level));
-    const wordCount = blocks.reduce((acc, b) => acc + (b.text ? b.text.split(/\s+/).length : 0), 0) + (title.split(/\s+/).length || 0);
-    const hasExternalLink = blocks.some((b) => b.text && (b.text.includes("http://") || b.text.includes("https://")));
-    const hasInternalLinks = (postData.internalLinks && postData.internalLinks.length > 0) || false;
-    const hasAnswerBlock = blocks.some((b) => b.type === "answer-block") || postData.hasAnswerBlock;
-    const hasFaq = blocks.some((b) => b.type === "faq") || postData.hasFaqSchema;
-
-    const allChecks = [
-      {
-        id: "favicon",
-        category: "other",
-        label: "Favicon",
-        summary: "Missing favicon",
-        passed: false, // Store level check
-        detail: "Upload a favicon to your Shopify theme settings to improve mobile and Google SERP brand visibility.",
-      },
-      {
-        id: "title_length",
-        category: "other",
-        label: "Title length",
-        summary: titleLength >= 30 && titleLength <= 65 ? "Optimal length (30-65 chars)" : "Shorter than 30 characters",
-        passed: titleLength >= 30 && titleLength <= 65,
-        detail: "Search engines typically display the first 50–60 characters of a title tag. Keep it between 30 and 65 characters.",
-      },
-      {
-        id: "meta_desc",
-        category: "other",
-        label: "Meta description",
-        summary: metaDescLength >= 100 ? "Meta description present" : "No meta description found",
-        passed: metaDescLength >= 100,
-        detail: "Provide a meta description between 120 and 160 characters to optimize click-through rates from search results.",
-      },
-      {
-        id: "h1",
-        category: "other",
-        label: "H1",
-        summary: hasH1 ? "H1 heading present" : "No H1 found on page",
-        passed: hasH1,
-        detail: "An H1 tag represents the main headline of your article. Each article should have exactly one clear H1 heading.",
-      },
-      {
-        id: "external_link",
-        category: "other",
-        label: "External link",
-        summary: hasExternalLink ? "External citation link found" : "No external link found on page",
-        passed: hasExternalLink,
-        detail: "Linking to authoritative industry studies or reference sources boosts your content's credibility with Google and AI crawlers.",
-      },
-      {
-        id: "og_tags",
-        category: "other",
-        label: "Open Graph meta tags",
-        summary: hasImage ? "Open Graph tags configured" : "No Open Graph tags found",
-        passed: hasImage,
-        detail: "Open Graph meta tags control how your post appears when shared on Facebook, X, LinkedIn, and social media platforms.",
-      },
-      {
-        id: "keyword_title",
-        category: "good",
-        label: "Keyword in title",
-        summary: hasKeyword ? "Focus keyword detected" : "Add primary focus keyword",
-        passed: hasKeyword,
-        detail: "Including your target focus keyword near the beginning of your title improves keyword relevance rankings.",
-      },
-      {
-        id: "image_alt",
-        category: "good",
-        label: "Image alt attributes",
-        summary: hasImageAlt ? "Image alt tags populated" : "Image alt tag missing",
-        passed: hasImageAlt,
-        detail: "Descriptive alt text helps visually impaired readers and allows images to rank on Google Images.",
-      },
-      {
-        id: "url_handle",
-        category: "good",
-        label: "URL handle structure",
-        summary: hasHandle ? "Clean hyphenated URL" : "Set custom URL slug",
-        passed: hasHandle,
-        detail: "Short, clean URL handles containing relevant keywords perform better and are easier for users to read.",
-      },
-      {
-        id: "heading_hierarchy",
-        category: "good",
-        label: "Heading structure",
-        summary: hasH2 ? "Logical H2/H3 subheadings" : "Add H2 section headings",
-        passed: hasH2,
-        detail: "Subheadings break up long text and allow Google algorithms to parse key topics easily.",
-      },
-      {
-        id: "word_count",
-        category: "good",
-        label: "Content depth",
-        summary: wordCount >= 150 ? "Content length sufficient" : "Write more detailed sections",
-        passed: wordCount >= 150,
-        detail: "Comprehensive, in-depth articles that thoroughly answer the user query rank higher in search results.",
-      },
-      {
-        id: "tags_present",
-        category: "good",
-        label: "Categorization tags",
-        summary: hasTags ? "Article tags assigned" : "Add category tags",
-        passed: hasTags,
-        detail: "Tags help organize related content in your store and create topic clusters.",
-      },
-      {
-        id: "internal_links",
-        category: "good",
-        label: "Internal linking",
-        summary: hasInternalLinks ? "Cross-linked with store articles" : "Add internal links",
-        passed: hasInternalLinks,
-        detail: "Internal links pass link equity and guide shoppers to related products and blog posts.",
-      },
-      {
-        id: "https_ssl",
-        category: "good",
-        label: "HTTPS security",
-        summary: "Store SSL active",
-        passed: true,
-        detail: "All Shopify stores operate over secure HTTPS, which is a confirmed Google search ranking factor.",
-      },
-      {
-        id: "mobile_friendly",
-        category: "good",
-        label: "Mobile responsive",
-        summary: "Responsive viewport active",
-        passed: true,
-        detail: "Responsive styling ensures seamless reading on smartphones and tablets.",
-      },
-      {
-        id: "structured_jsonld",
-        category: "good",
-        label: "BlogPosting Schema",
-        summary: "JSON-LD markup ready",
-        passed: true,
-        detail: "Structured data enables Google rich snippets including author, publish date, and publisher logo.",
-      },
-    ];
-
-    const commonErrors = allChecks.filter((c) => c.category === "common" && !c.passed);
-    const otherErrors = allChecks.filter((c) => (c.category === "other" || c.category === "common") && !c.passed);
-    const goodChecks = allChecks.filter((c) => c.passed);
-
-    // Calculate score out of 100
-    const totalChecks = allChecks.length;
-    const passedCount = goodChecks.length;
-    const calculatedScore = Math.round((passedCount / totalChecks) * 100);
-
-    return {
-      score: Math.max(55, Math.min(100, calculatedScore)),
-      commonErrors,
-      otherErrors,
-      goodChecks,
-    };
-  }, [postData, blocks]);
-
-  // GEO Specific Audit Calculation
-  const geoAudit = useMemo(() => {
-    const hasAnswerBlock = blocks.some((b) => b.type === "answer-block") || postData.hasAnswerBlock;
-    const hasFaq = blocks.some((b) => b.type === "faq") || postData.hasFaqSchema;
-    const hasProduct = blocks.some((b) => b.type === "product");
-    const hasAuthor = Boolean(postData.author && postData.author !== "Default (Store Default)");
-    const hasToc = Boolean(postData.tableOfContents?.enabled);
-
-    const geoChecks = [
-      {
-        id: "direct_answer",
-        label: "Direct Answer Summary",
-        summary: hasAnswerBlock ? "AI Overview direct answer block present" : "Missing 40-word direct summary box",
-        passed: hasAnswerBlock,
-        detail: "Perplexity, Google AI Overviews, and ChatGPT prioritize direct 40-60 word definitive summaries.",
-      },
-      {
-        id: "faq_schema",
-        label: "Conversational FAQ",
-        summary: hasFaq ? "Voice & LLM FAQ structure active" : "Add FAQ section for AI Q&A matching",
-        passed: hasFaq,
-        detail: "Conversational Q&A format allows LLMs to extract exact answers for conversational voice queries.",
-      },
-      {
-        id: "author_eeat",
-        label: "Author E-E-A-T Signal",
-        summary: hasAuthor ? "Expert author credited" : "Set specific verified author name",
-        passed: hasAuthor,
-        detail: "Explicit author names and credentials build topical authority required for AI search citations.",
-      },
-      {
-        id: "toc_scannability",
-        label: "Table of Contents",
-        summary: hasToc ? "Structured Table of Contents active" : "Enable Table of Contents in article",
-        passed: hasToc,
-        detail: "AI search engines extract headings directly from the Table of Contents as sub-entity anchor points.",
-      },
-      {
-        id: "product_entity",
-        label: "Commerce Entity Linking",
-        summary: hasProduct ? "Shopify product cards embedded" : "Embed featured product card",
-        passed: hasProduct,
-        detail: "Connecting articles directly to Shopify product entities powers AI shopping recommendations.",
-      },
-    ];
-
-    const passed = geoChecks.filter((c) => c.passed).length;
-    const geoScore = Math.round((passed / geoChecks.length) * 100);
-
-    return {
-      score: Math.max(60, geoScore),
-      checks: geoChecks,
-    };
-  }, [postData, blocks]);
-
-  const currentScore = activeTab === "seo" ? seoAudit.score : geoAudit.score;
-
-  // Horseshoe Gauge calculations
-  // Arc angles: from 135 deg to 405 deg (total 270 deg)
-  const radius = 72;
-  const strokeWidth = 14;
+const ScoreGaugeCard = ({
+  title,
+  shortLabel,
+  score = 0,
+  issueCount = 0,
+  active = false,
+  onClick,
+}) => {
+  const radius = 40;
+  const strokeWidth = 9;
   const circumference = 2 * Math.PI * radius;
   const arcLength = (270 / 360) * circumference;
-  const progressOffset = arcLength - (currentScore / 100) * arcLength;
+  const safeScore = Math.max(0, Math.min(100, Number(score) || 0));
+  const progressOffset = arcLength - (safeScore / 100) * arcLength;
+  const color = safeScore >= 80 ? "#16a34a" : safeScore >= 50 ? "#f59e0b" : "#ef4444";
 
-  const getScoreColor = (sc) => {
-    if (sc >= 80) return "#16a34a"; // Green
-    if (sc >= 60) return "#f59e0b"; // Orange/Amber
-    return "#ef4444"; // Red
-  };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      style={{
+        width: "100%",
+        backgroundColor: active ? "#ffffff" : "#f9fafb",
+        border: active ? "1px solid #111827" : "1px solid #e5e7eb",
+        borderRadius: "10px",
+        padding: "10px 6px 9px",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        cursor: "pointer",
+        outline: "none",
+        transition: "border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease",
+        boxShadow: active ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
+      }}
+    >
+      <Text as="span" variant="bodySm" fontWeight="semibold" tone="subdued">
+        {title}
+      </Text>
 
-  const handleRescan = () => {
-    setIsScanning(true);
-    setTimeout(() => {
-      setIsScanning(false);
-    }, 600);
-  };
+      <div style={{ position: "relative", width: "96px", height: "90px" }}>
+        <svg
+          width="96"
+          height="90"
+          viewBox="0 0 100 100"
+          style={{ transform: "rotate(135deg)", overflow: "visible" }}
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r={radius}
+            fill="transparent"
+            stroke="#e4e4e7"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${arcLength} ${circumference}`}
+            strokeLinecap="round"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r={radius}
+            fill="transparent"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${arcLength} ${circumference}`}
+            strokeDashoffset={progressOffset}
+            strokeLinecap="round"
+            style={{
+              transition: "stroke-dashoffset 0.45s ease, stroke 0.25s ease",
+            }}
+          />
+        </svg>
+
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            pointerEvents: "none",
+            paddingTop: "4px",
+          }}
+        >
+          <span
+            style={{
+              fontSize: "10.5px",
+              fontWeight: 600,
+              color: "#71717a",
+              marginBottom: "1px",
+            }}
+          >
+            {shortLabel}
+          </span>
+          <span
+            style={{
+              fontSize: "22px",
+              fontWeight: 800,
+              color: "#18181b",
+              lineHeight: "1",
+            }}
+          >
+            {safeScore}
+          </span>
+        </div>
+      </div>
+
+      <Text
+        as="span"
+        variant="bodySm"
+        fontWeight="medium"
+        tone={issueCount > 0 ? "critical" : "success"}
+      >
+        {issueCount > 0
+          ? `${issueCount} ${issueCount === 1 ? "issue" : "issues"}`
+          : "All passed"}
+      </Text>
+    </button>
+  );
+};
+
+export function ScratchSidebarSeo({
+  postData,
+  blocks = [],
+  onUpdatePostData,
+  onAuditPersisted,
+  onApplyQuickFix,
+}) {
+  const [activeTab, setActiveTab] = useState("seo"); // "seo" | "geo"
+  const [isScanning, setIsScanning] = useState(false);
+  const [fixingKey, setFixingKey] = useState(null);
+  const [scanError, setScanError] = useState(null);
+  const [scanNotice, setScanNotice] = useState(null);
+  const [fixBanner, setFixBanner] = useState(null);
+  const [customScanUrl, setCustomScanUrl] = useState(postData.liveUrl || "");
+  const [showLiveUrlInput, setShowLiveUrlInput] = useState(false);
+  const [serverAudit, setServerAudit] = useState(() => postData?.lastAudit || null);
+
+  // Real-time local preview before/between server scans
+  const localPreview = useMemo(() => {
+    const title = postData.seoTitle || postData.title || "";
+    const titleLength = title.trim().length;
+    const metaDesc = postData.metaDescription || "";
+    const metaDescLength = metaDesc.trim().length;
+    const hasImage = Boolean(postData.featuredImage);
+    const hasImageAlt = Boolean(postData.imageAlt?.trim());
+    const hasKeyword = Boolean(postData.keyword?.trim());
+    const hasHandle = Boolean(postData.handle?.trim());
+    const hasH1 =
+      blocks.some((b) => b.type === "heading" && b.level === "h1") ||
+      titleLength > 0;
+    const hasH2 = blocks.some(
+      (b) => b.type === "heading" && (b.level === "h2" || !b.level)
+    );
+    const wordCount = blocks.reduce((acc, b) => {
+      const txt = [b.text, b.title, b.question, b.answer]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      return acc + (txt ? txt.split(/\s+/).filter(Boolean).length : 0);
+    }, 0);
+
+    const hasExternalLink = blocks.some(
+      (b) =>
+        (b.text && (b.text.includes("http://") || b.text.includes("https://"))) ||
+        (b.url && /^https?:\/\/.+/.test(b.url))
+    );
+    const hasInternalLinks =
+      Array.isArray(postData.internalLinks) && postData.internalLinks.length > 0;
+    const hasAnswerBlock =
+      blocks.some((b) => b.type === "answer-block") ||
+      Boolean(postData.hasAnswerBlock);
+    const hasFaq =
+      blocks.some((b) => b.type === "faq" || b.type === "faq-accordion") ||
+      Boolean(postData.hasFaqSchema);
+    const hasTableOrList = blocks.some(
+      (b) => b.type === "table" || b.type === "list"
+    );
+    const hasAuthor = Boolean(
+      postData.author && postData.author !== "Default (Store Default)"
+    );
+
+    const seoItems = [
+      {
+        key: "page_title",
+        label: "Meta title",
+        bucket: "common",
+        lostScore: 12,
+        passed: titleLength >= 30 && titleLength <= 60,
+        message:
+          titleLength >= 30 && titleLength <= 60
+            ? `Optimal length (${titleLength} chars)`
+            : titleLength === 0
+            ? "Missing meta title"
+            : titleLength < 30
+            ? `Too short (${titleLength} chars, min 30)`
+            : `Too long (${titleLength} chars, max 60)`,
+        hint: "Keep your <title> between 30 and 60 characters for optimal SERP display.",
+      },
+      {
+        key: "page_description",
+        label: "Meta description",
+        bucket: "common",
+        lostScore: 8,
+        passed: metaDescLength >= 70 && metaDescLength <= 160,
+        message:
+          metaDescLength >= 70 && metaDescLength <= 160
+            ? `Optimal length (${metaDescLength} chars)`
+            : metaDescLength === 0
+            ? "Missing meta description"
+            : metaDescLength < 70
+            ? `Too short (${metaDescLength} chars, min 70)`
+            : `Too long (${metaDescLength} chars, max 160)`,
+        hint: "Provide a meta description between 70 and 160 characters.",
+      },
+      {
+        key: "page_h1",
+        label: "H1 heading",
+        bucket: "common",
+        lostScore: 10,
+        passed: hasH1,
+        message: hasH1 ? "H1 heading present" : "Missing H1 heading",
+        hint: "Include exactly one clear H1 heading representing the article topic.",
+      },
+      {
+        key: "page_heading",
+        label: "Heading structure",
+        bucket: "other",
+        lostScore: 5,
+        passed: hasH2,
+        message: hasH2 ? "Subheadings (H2/H3) present" : "Add H2 section headings",
+        hint: "Break content into logical H2/H3 subheadings.",
+      },
+      {
+        key: "wordCount",
+        label: "Word count",
+        bucket: "other",
+        lostScore: 7,
+        passed: wordCount >= 300,
+        message:
+          wordCount >= 300
+            ? `Good depth (${wordCount} words)`
+            : `Thin content (${wordCount} words, target >= 300)`,
+        hint: "Aim for at least 300–600+ words of helpful content.",
+      },
+      {
+        key: "page_image",
+        label: "Image alt attributes",
+        bucket: "common",
+        lostScore: 6,
+        passed: !hasImage || hasImageAlt,
+        message: !hasImage
+          ? "No featured image set"
+          : hasImageAlt
+          ? "Featured image alt text populated"
+          : "Featured image alt text missing",
+        hint: "Add descriptive alt text to all images.",
+      },
+      {
+        key: "page_url",
+        label: "URL handle",
+        bucket: "other",
+        lostScore: 4,
+        passed: hasHandle && !/[A-Z_\s]/.test(postData.handle || ""),
+        message: hasHandle ? "Clean hyphenated URL handle" : "Set custom URL slug",
+        hint: "Use lowercase, hyphen-separated handles.",
+      },
+      {
+        key: "page_internal_link",
+        label: "Internal links",
+        bucket: "other",
+        lostScore: 5,
+        passed: hasInternalLinks,
+        message: hasInternalLinks ? "Internal links configured" : "Add internal links",
+        hint: "Link to related store products or blog posts.",
+      },
+      {
+        key: "page_external_link",
+        label: "External citations",
+        bucket: "other",
+        lostScore: 3,
+        passed: hasExternalLink,
+        message: hasExternalLink
+          ? "External link found"
+          : "No external citation links found",
+        hint: "Cite authoritative external sources where relevant.",
+      },
+      {
+        key: "keyword_optimization",
+        label: "Focus keyword",
+        bucket: "other",
+        lostScore: 5,
+        passed: hasKeyword,
+        message: hasKeyword
+          ? `Target keyword: "${postData.keyword}"`
+          : "No focus keyword set",
+        hint: "Set a primary focus keyword and include it in title, H1, and intro.",
+      },
+    ];
+
+    const totalLost = seoItems.reduce(
+      (sum, item) => sum + (item.passed ? 0 : item.lostScore),
+      0
+    );
+    const seoScore = Math.max(0, 100 - totalLost);
+
+    const geoItems = [
+      {
+        key: "articleSchema",
+        label: "Article Schema",
+        targetType: "both",
+        bucket: "common",
+        weight: 20,
+        passed: titleLength > 0,
+        message: titleLength > 0 ? "BlogPosting JSON-LD ready" : "Add title for Article Schema",
+        hint: "Article structured data helps AI engines parse title, author, and dates.",
+      },
+      {
+        key: "faqSchema",
+        label: "FAQ Schema",
+        bucket: "common",
+        weight: 25,
+        passed: hasFaq,
+        message: hasFaq ? "FAQPage structured data ready" : "Missing FAQ block / FAQPage schema",
+        hint: "Add an FAQ Accordion block for direct AI Q&A extraction.",
+      },
+      {
+        key: "summaryBlock",
+        label: "Summary / Answer Block",
+        bucket: "other",
+        weight: 20,
+        passed: hasAnswerBlock,
+        message: hasAnswerBlock
+          ? "Direct Answer summary block present"
+          : "Missing summary block near top of post",
+        hint: "Add a concise 2–3 sentence Answer Block for AI overviews.",
+      },
+      {
+        key: "geoContentTypes",
+        label: "GEO Content Types (Tables & Lists)",
+        bucket: "other",
+        weight: 20,
+        passed: hasTableOrList,
+        message: hasTableOrList
+          ? "Tables or structured lists present"
+          : "Add comparison tables or bullet lists",
+        hint: "Tables and lists improve LLM fact extraction accuracy.",
+      },
+      {
+        key: "author_eeat_signals",
+        label: "Author E-E-A-T Attribution",
+        bucket: "other",
+        weight: 15,
+        passed: hasAuthor,
+        message: hasAuthor ? `Credited author: ${postData.author}` : "Set specific verified author",
+        hint: "Assign a real author name to strengthen E-E-A-T trust signals.",
+      },
+    ];
+
+    const maxGeoW = geoItems.reduce((s, c) => s + c.weight, 0);
+    const gotGeoW = geoItems.reduce((s, c) => s + (c.passed ? c.weight : 0), 0);
+    const geoScore = maxGeoW > 0 ? Math.round((gotGeoW / maxGeoW) * 100) : 100;
+
+    return {
+      seo: {
+        score: seoScore,
+        checklist: {
+          common: seoItems.filter((i) => !i.passed && i.bucket === "common"),
+          other: seoItems.filter((i) => !i.passed && i.bucket === "other"),
+          good: seoItems.filter((i) => i.passed),
+        },
+      },
+      geo: {
+        score: geoScore,
+        checklist: {
+          common: geoItems.filter((i) => !i.passed && i.bucket === "common"),
+          other: geoItems.filter((i) => !i.passed && i.bucket === "other"),
+          good: geoItems.filter((i) => i.passed),
+        },
+      },
+    };
+  }, [postData, blocks]);
+
+  const activeAudit = serverAudit || localPreview;
+  const seoChecklist = activeAudit.seo.checklist;
+  const geoChecklist = activeAudit.geo.checklist;
+  const seoIssueCount =
+    (seoChecklist?.common?.length || 0) + (seoChecklist?.other?.length || 0);
+  const geoIssueCount =
+    (geoChecklist?.common?.length || 0) + (geoChecklist?.other?.length || 0);
+  const currentChecklist =
+    activeTab === "seo" ? seoChecklist : geoChecklist;
+
+  const handleRunScan = useCallback(
+    async ({
+      overridePostData = null,
+      overrideBlocks = null,
+      preferDraft = false,
+    } = {}) => {
+      setIsScanning(true);
+      setScanError(null);
+      setScanNotice(null);
+      try {
+        const effectivePostData = overridePostData || postData;
+        const effectiveBlocks = overrideBlocks || blocks;
+        const targetUrl = preferDraft ? "" : customScanUrl.trim();
+        const response = await fetch("/api/audit/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: targetUrl || undefined,
+            postData: effectivePostData,
+            blocks: effectiveBlocks,
+            focusKeyword: effectivePostData.keyword || "",
+            blogId: effectivePostData.id || null,
+            shopifyArticleId: effectivePostData.shopifyArticleId || null,
+            pageType: effectivePostData.pageType || "blog",
+            scoringMode: "full",
+            includeBrokenLinks: Boolean(targetUrl),
+          }),
+        });
+
+        const rawText = await response.text();
+        let data = {};
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = { message: rawText };
+          }
+        }
+        if (!response.ok) {
+          throw new Error(
+            data?.message ||
+              (response.status >= 500
+                ? `Backend server unavailable or restarting (HTTP ${response.status}). Please retry in a second.`
+                : `HTTP ${response.status}`)
+          );
+        }
+        if (data.blocked) {
+          setScanError(
+            data.blockReason || "Target URL is blocked or password-protected."
+          );
+          return;
+        }
+
+        setServerAudit(data);
+        const auditPatch = {
+          ...(data.persistedBlogId ? { id: data.persistedBlogId } : {}),
+          seoScore: data.seo?.score,
+          geoScore: data.geo?.score,
+          lastAudit: data,
+          lastAuditedAt: data.scannedAt || new Date().toISOString(),
+          ...(targetUrl ? { liveUrl: targetUrl } : {}),
+        };
+        if (onAuditPersisted) {
+          onAuditPersisted(auditPatch);
+        } else if (onUpdatePostData) {
+          onUpdatePostData(auditPatch);
+        }
+        if (data.fallbackNote) {
+          setScanNotice(data.fallbackNote);
+        }
+      } catch (err) {
+        setScanError(err.message || "Failed to scan SEO & GEO.");
+      } finally {
+        setIsScanning(false);
+      }
+    },
+    [customScanUrl, postData, blocks, onAuditPersisted, onUpdatePostData]
+  );
+
+  const handleQuickFixItem = useCallback(
+    async (item) => {
+      const ruleKey = item?.key || item?.id;
+      if (!ruleKey) return;
+      setFixingKey(ruleKey);
+      setFixBanner(null);
+      try {
+        const result = applySeoQuickFix(ruleKey, postData, blocks);
+        if (!result) return;
+
+        const mergedPostData = {
+          ...postData,
+          ...(result.patchPostData || {}),
+        };
+        const mergedBlocks = result.nextBlocks || blocks;
+
+        if (onApplyQuickFix) {
+          onApplyQuickFix({
+            patchPostData: result.patchPostData,
+            nextBlocks: result.nextBlocks,
+          });
+        } else if (result.patchPostData && onUpdatePostData) {
+          onUpdatePostData(result.patchPostData);
+        }
+
+        setFixBanner(result.message || `Applied quick fix for ${item.label || ruleKey}.`);
+        await handleRunScan({
+          overridePostData: mergedPostData,
+          overrideBlocks: mergedBlocks,
+          preferDraft: true,
+        });
+      } finally {
+        setFixingKey(null);
+      }
+    },
+    [postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]
+  );
+
+  const fixableActiveItems = useMemo(() => {
+    const failed = [
+      ...(currentChecklist?.common || []),
+      ...(currentChecklist?.other || []),
+    ];
+    return failed.filter((it) => isAutoFixableRule(it.key || it.id));
+  }, [currentChecklist]);
+
+  const handleQuickFixAll = useCallback(async () => {
+    if (fixableActiveItems.length === 0) return;
+    setFixingKey("__all__");
+    setFixBanner(null);
+    try {
+      let curPost = { ...postData };
+      let curBlocks = JSON.parse(JSON.stringify(blocks));
+      let combinedPatch = {};
+      let fixedCount = 0;
+
+      for (const item of fixableActiveItems) {
+        const res = applySeoQuickFix(item.key || item.id, curPost, curBlocks);
+        if (res) {
+          fixedCount += 1;
+          if (res.patchPostData) {
+            combinedPatch = { ...combinedPatch, ...res.patchPostData };
+            curPost = { ...curPost, ...res.patchPostData };
+          }
+          if (res.nextBlocks) {
+            curBlocks = res.nextBlocks;
+          }
+        }
+      }
+
+      if (fixedCount > 0) {
+        if (onApplyQuickFix) {
+          onApplyQuickFix({
+            patchPostData: combinedPatch,
+            nextBlocks: curBlocks,
+          });
+        } else if (onUpdatePostData) {
+          onUpdatePostData(combinedPatch);
+        }
+        setFixBanner(`Applied ${fixedCount} quick fix(es) to your article draft.`);
+        await handleRunScan({
+          overridePostData: curPost,
+          overrideBlocks: curBlocks,
+          preferDraft: true,
+        });
+      }
+    } finally {
+      setFixingKey(null);
+    }
+  }, [fixableActiveItems, postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]);
 
   const languageOptions = [
     { label: "English (Primary)", value: "en" },
@@ -299,8 +590,8 @@ export function ScratchSidebarSeo({ postData, blocks = [] }) {
   return (
     <div
       style={{
-        width: "360px",
-        backgroundColor: "#ffffff",
+        width: "clamp(400px, 27vw, 450px)",
+        backgroundColor: "#f6f7f9",
         borderRight: "1px solid #e4e4e7",
         height: "calc(100vh - 56px)",
         display: "flex",
@@ -309,440 +600,151 @@ export function ScratchSidebarSeo({ postData, blocks = [] }) {
         position: "relative",
       }}
     >
-      {/* Sticky Language Selector Bar */}
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 10,
-          backgroundColor: "#ffffff",
-          padding: "12px 16px",
-          borderBottom: "1px solid #f1f2f4",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ flex: 1 }}>
-          <Select
-            label="Language"
-            labelHidden
-            options={languageOptions}
-            value={postData.language || "en"}
-            onChange={() => {}}
-          />
-        </div>
-
-        <Button
-          icon={LanguageIcon}
-          variant="tertiary"
-          accessibilityLabel="Translate language"
-        />
-      </div>
-
       {/* Scrollable Audit Content */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
           padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px",
         }}
       >
-        {/* SEO / GEO Segmented Sub-Nav */}
-        <div
-          style={{
-            backgroundColor: "#f4f4f5",
-            borderRadius: "8px",
-            padding: "3px",
-            display: "flex",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab("seo")}
-            style={{
-              flex: 1,
-              padding: "7px 0",
-              border: "none",
-              borderRadius: "6px",
-              backgroundColor: activeTab === "seo" ? "#ffffff" : "transparent",
-              color: activeTab === "seo" ? "#18181b" : "#71717a",
-              fontWeight: activeTab === "seo" ? 700 : 500,
-              fontSize: "13px",
-              cursor: "pointer",
-              boxShadow: activeTab === "seo" ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            SEO
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("geo")}
-            style={{
-              flex: 1,
-              padding: "7px 0",
-              border: "none",
-              borderRadius: "6px",
-              backgroundColor: activeTab === "geo" ? "#ffffff" : "transparent",
-              color: activeTab === "geo" ? "#18181b" : "#71717a",
-              fontWeight: activeTab === "geo" ? 700 : 500,
-              fontSize: "13px",
-              cursor: "pointer",
-              boxShadow: activeTab === "geo" ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            GEO
-          </button>
-        </div>
-
-        {/* Section Heading */}
-        <Text variant="headingSm" as="h3" fontWeight="bold">
-          {activeTab === "seo" ? "SEO Audit" : "GEO Audit"}
-        </Text>
-
-        {/* Circular Horseshoe Score Meter */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "8px 0 12px 0",
-          }}
-        >
-          <div style={{ position: "relative", width: "190px", height: "190px" }}>
-            <svg
-              width="190"
-              height="190"
-              viewBox="0 0 190 190"
-              style={{ transform: "rotate(135deg)", overflow: "visible" }}
-            >
-              {/* Background Track */}
-              <circle
-                cx="95"
-                cy="95"
-                r={radius}
-                fill="transparent"
-                stroke="#e4e4e7"
-                strokeWidth={strokeWidth}
-                strokeDasharray={`${arcLength} ${circumference}`}
-                strokeLinecap="round"
-              />
-              {/* Active Progress Track */}
-              <circle
-                cx="95"
-                cy="95"
-                r={radius}
-                fill="transparent"
-                stroke={getScoreColor(currentScore)}
-                strokeWidth={strokeWidth}
-                strokeDasharray={`${arcLength} ${circumference}`}
-                strokeDashoffset={progressOffset}
-                strokeLinecap="round"
-                style={{
-                  transition: "stroke-dashoffset 0.5s ease, stroke 0.3s ease",
-                }}
-              />
-            </svg>
-
-            {/* Centered Score Text */}
-            <div
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                pointerEvents: "none",
-              }}
-            >
-              <span
-                style={{
-                  fontSize: "12px",
-                  fontWeight: 500,
-                  color: "#71717a",
-                  marginBottom: "2px",
-                }}
-              >
-                {activeTab === "seo" ? "SEO score" : "GEO score"}
-              </span>
-              <span
-                style={{
-                  fontSize: "36px",
-                  fontWeight: 800,
-                  color: "#18181b",
-                  lineHeight: "1",
-                }}
-              >
-                {currentScore}
-              </span>
-            </div>
-          </div>
-
-          {/* Re-scan Button */}
-          <div style={{ marginTop: "-8px" }}>
-            <Button
-              size="slim"
-              loading={isScanning}
-              onClick={handleRescan}
-            >
-              Re-scan
-            </Button>
-          </div>
-        </div>
-
-        {/* Audit Breakdown Accordion Sections */}
-        {activeTab === "seo" ? (
-          <BlockStack gap="200">
-            {/* 1. Common Errors */}
-            <div style={{ borderBottom: "1px solid #f1f2f4", paddingBottom: "10px" }}>
-              <div
-                onClick={() => toggleSection("common")}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  cursor: "pointer",
-                  userSelect: "none",
-                }}
-              >
-                <InlineStack gap="200" blockAlign="center">
-                  <div
-                    style={{
-                      width: "18px",
-                      height: "18px",
-                      color: "#ef4444",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <XCircleIcon />
-                  </div>
-                  <Text variant="bodySm" fontWeight="bold">
-                    Common errors ({seoAudit.commonErrors.length})
-                  </Text>
-                </InlineStack>
-                <Icon source={expandedSections.common ? ChevronUpIcon : ChevronDownIcon} tone="subdued" />
+        <BlockStack gap="400">
+          {/* Top Language Polaris Card */}
+          <Card padding="300">
+            <InlineStack gap="200" blockAlign="center" wrap={false}>
+              <div style={{ flex: 1 }}>
+                <Select
+                  label="Language"
+                  labelHidden
+                  options={languageOptions}
+                  value={postData.language || "en"}
+                  onChange={(val) => onUpdatePostData?.({ language: val })}
+                />
               </div>
 
-              {expandedSections.common && (
-                <div style={{ marginTop: "8px", paddingLeft: "26px" }}>
-                  {seoAudit.commonErrors.length === 0 ? (
-                    <Text variant="bodyXs" tone="subdued">
-                      No common critical errors found.
-                    </Text>
-                  ) : (
-                    seoAudit.commonErrors.map((err) => (
-                      <div key={err.id} style={{ marginBottom: "8px" }}>
-                        <Text variant="bodySm" fontWeight="medium">
-                          • <strong>{err.label}</strong> {err.summary}
-                        </Text>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
+              <Button icon={LanguageTranslateIcon}>Translate</Button>
+            </InlineStack>
+          </Card>
 
-            {/* 2. Other Errors */}
-            <div style={{ borderBottom: "1px solid #f1f2f4", paddingBottom: "10px" }}>
-              <div
-                onClick={() => toggleSection("other")}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  cursor: "pointer",
-                  userSelect: "none",
-                }}
+          {/* Search Optimization Header + Polaris Card */}
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center">
+              <Text variant="headingMd" as="h5">
+                Search Optimization
+              </Text>
+              <Button
+                variant="plain"
+                size="slim"
+                onClick={() => setShowLiveUrlInput((v) => !v)}
+                ariaExpanded={showLiveUrlInput}
+                ariaControls="seo-live-url-collapsible"
               >
-                <InlineStack gap="200" blockAlign="center">
-                  <div
-                    style={{
-                      width: "18px",
-                      height: "18px",
-                      color: "#d97706",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <InfoIcon />
-                  </div>
-                  <Text variant="bodySm" fontWeight="bold">
-                    Other errors ({seoAudit.otherErrors.length})
-                  </Text>
-                </InlineStack>
-                <Icon source={expandedSections.other ? ChevronUpIcon : ChevronDownIcon} tone="subdued" />
-              </div>
+                {showLiveUrlInput ? "Hide URL" : "Live URL"}
+              </Button>
+            </InlineStack>
 
-              {expandedSections.other && (
-                <div style={{ marginTop: "12px", paddingLeft: "10px" }}>
-                  {seoAudit.otherErrors.length === 0 ? (
-                    <Text variant="bodyXs" tone="subdued">
-                      No secondary errors found.
-                    </Text>
-                  ) : (
-                    <BlockStack gap="200">
-                      {seoAudit.otherErrors.map((err) => (
-                        <div key={err.id} style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                          <div style={{ fontSize: "13px", color: "#18181b", lineHeight: "1.4" }}>
-                            <span style={{ color: "#d97706", marginRight: "6px" }}>•</span>
-                            <strong>{err.label}</strong> {err.summary}
-                          </div>
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => toggleDetail(err.id)}
-                              style={{
-                                background: "none",
-                                border: "none",
-                                color: "#2563eb",
-                                fontSize: "12px",
-                                fontWeight: 500,
-                                cursor: "pointer",
-                                padding: 0,
-                                marginLeft: "12px",
-                                textDecoration: "underline",
-                              }}
-                            >
-                              {expandedDetails[err.id] ? "Hide details" : "Show more"}
-                            </button>
-                          </div>
-                          {expandedDetails[err.id] && (
-                            <div
-                              style={{
-                                marginLeft: "12px",
-                                marginTop: "4px",
-                                padding: "8px 10px",
-                                backgroundColor: "#f8fafc",
-                                borderRadius: "6px",
-                                border: "1px solid #e2e8f0",
-                                fontSize: "12px",
-                                color: "#475569",
-                              }}
-                            >
-                              {err.detail}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </BlockStack>
-                  )}
-                </div>
-              )}
-            </div>
+            <Collapsible
+              open={showLiveUrlInput}
+              id="seo-live-url-collapsible"
+              transition={{ duration: "200ms", timingFunction: "ease-in-out" }}
+            >
+              <Card padding="300">
+                <TextField
+                  label="Live URL to scan (optional)"
+                  labelHidden
+                  placeholder="https://your-store.com/blogs/news/..."
+                  value={customScanUrl}
+                  onChange={setCustomScanUrl}
+                  autoComplete="off"
+                  helpText={
+                    customScanUrl.trim()
+                      ? "Scans live URL + robots.txt + llms.txt"
+                      : "Leave blank to scan current editor draft"
+                  }
+                />
+              </Card>
+            </Collapsible>
 
-            {/* 3. Good Checks */}
-            <div style={{ paddingBottom: "10px" }}>
-              <div
-                onClick={() => toggleSection("good")}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  cursor: "pointer",
-                  userSelect: "none",
-                }}
-              >
-                <InlineStack gap="200" blockAlign="center">
-                  <div
-                    style={{
-                      width: "18px",
-                      height: "18px",
-                      color: "#16a34a",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <CheckCircleIcon />
-                  </div>
-                  <Text variant="bodySm" fontWeight="bold">
-                    Good ({seoAudit.goodChecks.length})
-                  </Text>
-                </InlineStack>
-                <Icon source={expandedSections.good ? ChevronUpIcon : ChevronDownIcon} tone="subdued" />
-              </div>
+            {scanError && (
+              <Banner tone="warning" onDismiss={() => setScanError(null)}>
+                <p>{scanError}</p>
+              </Banner>
+            )}
 
-              {expandedSections.good && (
-                <div style={{ marginTop: "12px", paddingLeft: "10px" }}>
-                  <BlockStack gap="150">
-                    {seoAudit.goodChecks.map((item) => (
-                      <div key={item.id} style={{ fontSize: "13px", color: "#18181b", lineHeight: "1.4" }}>
-                        <span style={{ color: "#16a34a", marginRight: "6px" }}>•</span>
-                        <strong>{item.label}:</strong> {item.summary}
-                      </div>
-                    ))}
-                  </BlockStack>
-                </div>
-              )}
-            </div>
-          </BlockStack>
-        ) : (
-          /* GEO Audit Breakdown */
-          <BlockStack gap="250">
-            <Text variant="bodyXs" fontWeight="bold" tone="subdued">
-              GEO CITATION READINESS (AI SEARCH)
-            </Text>
+            {scanNotice && (
+              <Banner tone="info" onDismiss={() => setScanNotice(null)}>
+                <p>{scanNotice}</p>
+              </Banner>
+            )}
 
-            <BlockStack gap="200">
-              {geoAudit.checks.map((check) => (
-                <div
-                  key={check.id}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    border: "1px solid",
-                    borderColor: check.passed ? "#bbf7d0" : "#fed7aa",
-                    backgroundColor: check.passed ? "#f0fdf4" : "#fff7ed",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "4px",
-                  }}
+            {fixBanner && (
+              <Banner tone="success" onDismiss={() => setFixBanner(null)}>
+                <p>{fixBanner}</p>
+              </Banner>
+            )}
+
+            <Card padding="400">
+              <BlockStack gap="300">
+                <InlineGrid columns={2} gap="300">
+                  <ScoreGaugeCard
+                    title="Google Search"
+                    shortLabel="SEO"
+                    score={activeAudit.seo.score}
+                    issueCount={seoIssueCount}
+                    active={activeTab === "seo"}
+                    onClick={() => setActiveTab("seo")}
+                  />
+                  <ScoreGaugeCard
+                    title="AI Search"
+                    shortLabel="GEO"
+                    score={activeAudit.geo.score}
+                    issueCount={geoIssueCount}
+                    active={activeTab === "geo"}
+                    onClick={() => setActiveTab("geo")}
+                  />
+                </InlineGrid>
+
+                <Button
+                  fullWidth
+                  icon={RefreshIcon}
+                  loading={isScanning}
+                  onClick={handleRunScan}
                 >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodySm" fontWeight="bold">
-                      {check.label}
-                    </Text>
-                    <span
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: 700,
-                        padding: "2px 8px",
-                        borderRadius: "10px",
-                        backgroundColor: check.passed ? "#dcfce7" : "#ffedd5",
-                        color: check.passed ? "#15803d" : "#c2410c",
-                      }}
-                    >
-                      {check.passed ? "Optimized" : "Needed"}
-                    </span>
-                  </InlineStack>
-                  <Text variant="bodyXs" tone="subdued">
-                    {check.summary}
-                  </Text>
-                  <Text variant="bodyXs" tone="subdued">
-                    {check.detail}
-                  </Text>
-                </div>
-              ))}
-            </BlockStack>
+                  {isScanning ? "Scanning SEO & GEO..." : "Re-scan SEO & GEO"}
+                </Button>
+              </BlockStack>
+            </Card>
           </BlockStack>
-        )}
+
+          {/* Checklist Section Header + Polaris Card Collapsibles */}
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center">
+              <Text variant="bodySm" fontWeight="semibold" tone="subdued">
+                {activeTab === "seo"
+                  ? `Google Search Checklist${seoIssueCount > 0 ? ` (${seoIssueCount} ${seoIssueCount === 1 ? "issue" : "issues"})` : ""}`
+                  : `AI Search Checklist${geoIssueCount > 0 ? ` (${geoIssueCount} ${geoIssueCount === 1 ? "issue" : "issues"})` : ""}`}
+              </Text>
+              {fixableActiveItems.length > 0 && (
+                <Button
+                  size="micro"
+                  icon={MagicIcon}
+                  loading={fixingKey === "__all__"}
+                  onClick={handleQuickFixAll}
+                >
+                  Quick fix all
+                </Button>
+              )}
+            </InlineStack>
+
+            <AuditChecklistView
+              key={activeTab}
+              checklist={currentChecklist}
+              compact
+              onQuickFix={handleQuickFixItem}
+              fixingKey={fixingKey}
+            />
+          </BlockStack>
+        </BlockStack>
       </div>
     </div>
   );

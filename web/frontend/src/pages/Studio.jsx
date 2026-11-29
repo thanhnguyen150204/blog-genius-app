@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Page,
   BlockStack,
@@ -9,6 +10,7 @@ import {
   TextField,
   Select,
   ProgressBar,
+  Banner,
 } from "@shopify/polaris";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import {
@@ -16,20 +18,32 @@ import {
   StudioTableSubNav,
   StudioTable,
   StudioPagination,
+  StudioTableSkeleton,
   CreatePostTypeModal,
-  ArticleDetailsModal,
   AiGeneratorSetupView,
   ScratchBuilderView,
 } from "../components/studio";
-import { initialStudioPosts } from "../mock/studioData";
 
 export default function Studio() {
   const shopify = useAppBridge();
+  const location = useLocation();
+  const incomingBrief = location.state?.brief;
 
   // Navigation / view mode: 'list' | 'ai-setup' | 'scratch-builder'
-  const [viewMode, setViewMode] = useState("list");
+  const [viewMode, setViewMode] = useState(incomingBrief ? "ai-setup" : "list");
 
-  const [posts, setPosts] = useState(initialStudioPosts);
+  useEffect(() => {
+    if (incomingBrief) {
+      setViewMode("ai-setup");
+    }
+  }, [incomingBrief]);
+
+  const [posts, setPosts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [authWarning, setAuthWarning] = useState(null);
+  const [dataSource, setDataSource] = useState("");
+  const [shopHost, setShopHost] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
@@ -46,42 +60,64 @@ export default function Studio() {
     };
   }, []);
 
-  useEffect(() => {
-    const fetchBlogs = async () => {
-      try {
-        const res = await fetch("/api/blogs");
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.blogs) && data.blogs.length > 0) {
-            const mappedPosts = data.blogs.map((b) => ({
-              id: b._id,
-              title: b.title,
-              status: b.status === "published" ? "Published" : "Draft",
-              author: b.author || "Default (Store Default)",
-              keyword: (b.keywords && b.keywords[0]) || "",
-              lastModified: new Date(b.updatedAt || b.createdAt).toLocaleDateString(),
-              bodyHtml: b.content,
-              blocks: b.blocks || [],
-              outline: b.outline || [],
-              seoScore: b.seoScore ?? 85,
-              geoScore: b.geoScore ?? 88,
-              isAiGenerated: b.aiGenerated ?? false,
-              featuredImage: b.featuredImage || null,
-            }));
-            setPosts(mappedPosts);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to load blogs from MongoDB:", err);
+  const fetchBlogs = async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    setAuthWarning(null);
+    try {
+      const res = await fetch("/api/blogs?limit=250");
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.message || `HTTP ${res.status}`);
       }
-    };
+      const list = Array.isArray(data.blogs) ? data.blogs : [];
+      const mappedPosts = list.map((b) => ({
+        id: b._id || b.id,
+        shopifyArticleId: b.shopifyArticleId || null,
+        shopifyBlogId: b.shopifyBlogId || null,
+        blogCategory: b.blogCategory || "News",
+        blogHandle: b.blogHandle || "news",
+        handle: b.handle || b.slug || "",
+        title: b.title || "Untitled Article",
+        seoTitle: b.metaTitle || b.title || "",
+        metaDescription: b.metaDescription || "",
+        excerpt: b.excerpt || "",
+        tags: b.tags || (Array.isArray(b.keywords) ? b.keywords.join(", ") : ""),
+        status: b.status === "published" ? "Published" : "Draft",
+        author: b.author || "Default (Store Default)",
+        keyword: (b.keywords && b.keywords[0]) || "",
+        lastModified: new Date(b.updatedAt || b.createdAt || Date.now()).toLocaleDateString(),
+        bodyHtml: b.bodyHtml || b.content || "",
+        blocks: b.blocks || [],
+        outline: b.outline || [],
+        seoScore: typeof b.seoScore === "number" ? b.seoScore : null,
+        geoScore: typeof b.geoScore === "number" ? b.geoScore : null,
+        lastAudit: b.lastAudit || null,
+        lastAuditedAt: b.lastAuditedAt || null,
+        liveUrl: b.liveUrl || "",
+        featuredImage: b.featuredImage || null,
+        imageAlt: b.imageAlt || "",
+        isAiGenerated: b.aiGenerated ?? false,
+        source: b.source || data.source || "database",
+      }));
+      setPosts(mappedPosts);
+      setDataSource(data.source || "");
+      setShopHost(data.primaryHost || "");
+      setAuthWarning(data.authWarning || null);
+    } catch (err) {
+      console.error("Failed to load articles from Shopify GraphQL / MongoDB:", err);
+      setLoadError(err.message || "Failed to load articles.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
+  useEffect(() => {
     fetchBlogs();
   }, []);
 
   // Modals state
   const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
-  const [activeDetailPost, setActiveDetailPost] = useState(null);
   const [editingScratchPost, setEditingScratchPost] = useState(null);
   const [isBulkAuthorModalOpen, setIsBulkAuthorModalOpen] = useState(false);
   const [bulkAuthorOption, setBulkAuthorOption] = useState("Default (Store Default)");
@@ -273,7 +309,6 @@ export default function Studio() {
 
   const handleCompleteScratchSave = async (savedPost) => {
     try {
-      // Check if ID is an existing 24-character hexadecimal MongoDB ID
       const isMongoId = savedPost.id && /^[0-9a-fA-F]{24}$/.test(savedPost.id);
       const url = isMongoId ? `/api/blogs/${savedPost.id}` : "/api/blogs";
       const method = isMongoId ? "PUT" : "POST";
@@ -287,6 +322,9 @@ export default function Studio() {
         status: (savedPost.status || "Draft").toLowerCase() === "published" ? "published" : "draft",
         seoScore: savedPost.seoScore ?? 85,
         geoScore: savedPost.geoScore ?? 88,
+        liveUrl: savedPost.liveUrl || null,
+        shopifyArticleId: savedPost.shopifyArticleId || null,
+        shopifyBlogId: savedPost.shopifyBlogId || null,
         aiGenerated: Boolean(savedPost.isAiGenerated),
         blocks: savedPost.blocks || [],
         outline: savedPost.outline || [],
@@ -305,6 +343,7 @@ export default function Studio() {
         const persistedPost = {
           ...savedPost,
           id: resData.blog._id,
+          source: savedPost.shopifyArticleId ? "synced" : "database",
           lastModified: "Just now",
         };
 
@@ -318,7 +357,9 @@ export default function Studio() {
           return [persistedPost, ...prev];
         });
 
+        setEditingScratchPost(persistedPost);
         shopify.toast?.show(`Saved blog "${persistedPost.title}"`);
+        return persistedPost;
       } else {
         throw new Error(resData.message || "Failed to persist blog to database");
       }
@@ -333,10 +374,9 @@ export default function Studio() {
         }
         return [savedPost, ...prev];
       });
+      setEditingScratchPost(savedPost);
+      return savedPost;
     }
-
-    setEditingScratchPost(null);
-    setViewMode("list");
   };
 
   const handleEditPost = (post) => {
@@ -345,7 +385,27 @@ export default function Studio() {
   };
 
   const handleViewPost = (post) => {
-    setActiveDetailPost(post);
+    const isPublished = (post?.status || "").toLowerCase() === "published";
+    if (isPublished) {
+      const storefrontUrl =
+        post.liveUrl ||
+        (shopHost && post.handle
+          ? `https://${shopHost}/blogs/${post.blogHandle || "news"}/${post.handle}`
+          : "");
+      if (!storefrontUrl) {
+        shopify.toast?.show("Storefront URL is not available for this article yet.", {
+          isError: true,
+        });
+        return;
+      }
+      window.open(storefrontUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const previewUrl = `${window.location.origin}/preview/article/${encodeURIComponent(post.id)}${
+      shopHost ? `?shop=${encodeURIComponent(shopHost)}` : ""
+    }`;
+    window.open(previewUrl, "_blank", "noopener,noreferrer");
   };
 
   const handleDuplicatePost = (post) => {
@@ -374,23 +434,41 @@ export default function Studio() {
 
     shopify.toast?.show(`Deleted blog "${post.title}"`);
   };
-  const handleUpdatePost = (updatedPost) => {
-    setPosts((prev) => prev.map((p) => (p.id === updatedPost.id ? updatedPost : p)));
-    setActiveDetailPost(updatedPost);
-    shopify.toast?.show(`Updated "${updatedPost.title}"`);
-  };
 
   // Render AI Generator Setup Screen
   if (viewMode === "ai-setup") {
     return (
       <Page>
         <AiGeneratorSetupView
+          initialBrief={incomingBrief}
           onBack={() => setViewMode("list")}
           onCompleteGeneration={handleCompleteAiGeneration}
         />
       </Page>
     );
   }
+
+  const handleAuditSavedFromEditor = (patch) => {
+    if (!patch) return;
+    setEditingScratchPost((prev) => (prev ? { ...prev, ...patch } : prev));
+    setPosts((prev) =>
+      prev.map((p) => {
+        const matchesId =
+          (patch.prevId && p.id === patch.prevId) ||
+          (patch.id && p.id === patch.id) ||
+          (patch.shopifyArticleId && p.shopifyArticleId === patch.shopifyArticleId);
+        if (!matchesId) return p;
+        return {
+          ...p,
+          ...(patch.id ? { id: patch.id } : {}),
+          ...(typeof patch.seoScore === "number" ? { seoScore: patch.seoScore } : {}),
+          ...(typeof patch.geoScore === "number" ? { geoScore: patch.geoScore } : {}),
+          ...(patch.lastAudit ? { lastAudit: patch.lastAudit } : {}),
+          ...(patch.liveUrl ? { liveUrl: patch.liveUrl } : {}),
+        };
+      })
+    );
+  };
 
   // Render Scratch Builder Screen
   if (viewMode === "scratch-builder") {
@@ -402,6 +480,7 @@ export default function Studio() {
           setViewMode("list");
         }}
         onCompleteSave={handleCompleteScratchSave}
+        onAuditSaved={handleAuditSavedFromEditor}
       />
     );
   }
@@ -411,8 +490,6 @@ export default function Studio() {
     <Page>
       <div
         style={{
-          maxWidth: "1200px",
-          margin: "0 auto",
           width: "100%",
           paddingBottom: "32px",
           position: "relative",
@@ -476,59 +553,87 @@ export default function Studio() {
           </div>
         )}
         <BlockStack gap="400">
-          {/* Header */}
-          <StudioHeader onCreateContent={() => setIsTypeModalOpen(true)} />
+          <StudioHeader
+            onCreateContent={() => setIsTypeModalOpen(true)}
+            onRefresh={fetchBlogs}
+            isRefreshing={isLoading}
+            dataSource={dataSource}
+          />
 
-          {/* Main Table Card + Pagination */}
-          <div>
-            <Card padding="0">
-              <BlockStack gap="0">
-                <StudioTableSubNav
-                  selectedStatus={selectedStatus}
-                  onSelectStatus={(status) => {
-                    setSelectedStatus(status);
-                    setCurrentPage(1);
-                  }}
-                  searchQuery={searchQuery}
-                  onSearchChange={(val) => {
-                    setSearchQuery(val);
-                    setCurrentPage(1);
-                  }}
-                  posts={posts}
-                />
+          {loadError && (
+            <Banner
+              tone="critical"
+              action={{ content: "Retry", onAction: fetchBlogs }}
+              onDismiss={() => setLoadError(null)}
+            >
+              <p>Could not load articles: {loadError}</p>
+            </Banner>
+          )}
 
-                <StudioTable
-                  posts={paginatedPosts}
-                  selectedIds={selectedIds}
-                  onToggleSelect={handleToggleSelect}
-                  onToggleSelectAll={handleToggleSelectAll}
-                  onEditPost={handleEditPost}
-                  onViewPost={handleViewPost}
-                  onDuplicatePost={handleDuplicatePost}
-                  onDeletePost={handleDeletePost}
-                  onBulkPublish={handleBulkPublish}
-                  onBulkUnpublish={handleBulkUnpublish}
-                  onBulkEditAuthor={handleOpenBulkAuthor}
-                  onBulkDelete={handleBulkDelete}
-                />
-              </BlockStack>
-            </Card>
+          {authWarning && (
+            <Banner
+              tone="warning"
+              title="Showing development sample articles"
+              onDismiss={() => setAuthWarning(null)}
+            >
+              <p>{authWarning}</p>
+            </Banner>
+          )}
 
-            {/* Pagination directly below card */}
-            {filteredPosts.length > 0 && (
-              <div style={{ marginTop: "8px" }}>
-                <StudioPagination
-                  currentPage={currentPage}
-                  totalPages={totalPages}
-                  onPreviousPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  onNextPage={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                />
-              </div>
-            )}
-          </div>
+          {isLoading ? (
+            <StudioTableSkeleton rows={6} />
+          ) : (
+            <div>
+              <Card padding="0">
+                <BlockStack gap="0">
+                  <StudioTableSubNav
+                    selectedStatus={selectedStatus}
+                    onSelectStatus={(status) => {
+                      setSelectedStatus(status);
+                      setCurrentPage(1);
+                    }}
+                    searchQuery={searchQuery}
+                    onSearchChange={(val) => {
+                      setSearchQuery(val);
+                      setCurrentPage(1);
+                    }}
+                    posts={posts}
+                  />
+
+                  <StudioTable
+                    posts={paginatedPosts}
+                    selectedIds={selectedIds}
+                    onToggleSelect={handleToggleSelect}
+                    onToggleSelectAll={handleToggleSelectAll}
+                    onEditPost={handleEditPost}
+                    onViewPost={handleViewPost}
+                    onDuplicatePost={handleDuplicatePost}
+                    onDeletePost={handleDeletePost}
+                    onBulkPublish={handleBulkPublish}
+                    onBulkUnpublish={handleBulkUnpublish}
+                    onBulkEditAuthor={handleOpenBulkAuthor}
+                    onBulkDelete={handleBulkDelete}
+                  />
+                </BlockStack>
+              </Card>
+
+              {/* Pagination directly below card */}
+              {filteredPosts.length > 0 && (
+                <div style={{ marginTop: "8px" }}>
+                  <StudioPagination
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalItems={filteredPosts.length}
+                    pageSize={pageSize}
+                    onPreviousPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    onNextPage={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </BlockStack>
 
-        {/* 2-Choice Creation Modal */}
         <CreatePostTypeModal
           open={isTypeModalOpen}
           onClose={() => setIsTypeModalOpen(false)}
@@ -543,15 +648,6 @@ export default function Studio() {
           }}
         />
 
-        {/* Article Details & Quick Audit Modal */}
-        <ArticleDetailsModal
-          open={Boolean(activeDetailPost)}
-          post={activeDetailPost}
-          onClose={() => setActiveDetailPost(null)}
-          onUpdatePost={handleUpdatePost}
-        />
-
-        {/* Bulk Edit Author Modal */}
         <Modal
           open={isBulkAuthorModalOpen}
           onClose={() => setIsBulkAuthorModalOpen(false)}

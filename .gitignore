@@ -14,8 +14,7 @@ node_modules
 database.sqlite
 
 .env
-.env.*
-!.env.example
+
 
 # Project docs & plans
 PROJECT_PLAN.md
@@ -45,6 +44,18 @@ yarn-error.log*
 
 # Toml files
 shopify.app.*.toml
+
+# AI Models & Weights
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.zip
+ai_services/research_qlora/serve/adapter/*.safetensors
+ai_services/research_qlora/serve/adapter/*.json
+ai_services/research_qlora/serve/adapter/chat_template.jinja
+ai_services/research_qlora/serve/adapter/README.md
+!ai_services/research_qlora/serve/adapter/.gitkeep
 
 # Private study notes & learning guides
 docs/

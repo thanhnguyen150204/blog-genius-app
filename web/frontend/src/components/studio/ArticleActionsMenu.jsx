@@ -3,6 +3,7 @@ import { Popover, Icon } from "@shopify/polaris";
 import {
   MenuHorizontalIcon,
   ViewIcon,
+  ExternalIcon,
   EditIcon,
   DuplicateIcon,
   DeleteIcon,
@@ -75,10 +76,12 @@ export function ArticleActionsMenu({
     </button>
   );
 
+  const isPublished = (post?.status || "").toLowerCase() === "published";
+
   const menuItems = [
     {
-      label: "Preview",
-      icon: ViewIcon,
+      label: isPublished ? "View" : "Preview",
+      icon: isPublished ? ExternalIcon : ViewIcon,
       action: () => handleAction(onView),
       color: "#27272a",
       iconColor: "#3f3f46",

@@ -82,12 +82,16 @@ module.exports = {
       files: [
         ".eslintrc.cjs",
         "vite.config.{js,ts}",
+        "web/frontend/vite.config.{js,ts}",
         ".graphqlrc.{js,ts}",
         "shopify.server.{js,ts}",
         "**/*.server.{js,ts}",
+        "web/backend/**/*.js",
+        "web/graphql/**/*.js",
       ],
       env: {
         node: true,
+        es2022: true,
       },
     },
   ],

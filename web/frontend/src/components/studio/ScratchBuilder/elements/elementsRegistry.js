@@ -259,14 +259,17 @@ export const ELEMENT_TOOLS = [
     defaultPayload: {
       type: "product-card",
       title: "Alpine Explorer Pro Edition",
-      subtitle: "High-performance all-mountain board",
+      vendor: "Featured",
+      subtitle: "High-performance all-mountain board engineered for precision edge control.",
       price: "$499.00",
       compareAtPrice: "$599.00",
-      rating: 4.9,
-      reviewCount: 38,
       imageUrl: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&auto=format&fit=crop&q=80",
-      productHandle: "alpine-explorer-pro",
-      badge: "Best Seller",
+      images: [
+        "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&auto=format&fit=crop&q=80",
+      ],
+      productHandle: "",
+      buttonBg: "#111827",
+      buttonTextColor: "#FFFFFF",
     },
   },
   {

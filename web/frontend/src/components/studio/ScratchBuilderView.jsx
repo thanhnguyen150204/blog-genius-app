@@ -11,10 +11,14 @@ import { ScratchSidebarExport } from "./ScratchBuilder/ScratchSidebarExport";
 import { ScratchCanvas } from "./ScratchBuilder/ScratchCanvas";
 import { ScratchImageLibraryModal } from "./ScratchBuilder/ScratchImageLibraryModal";
 import { ElementInspectorSidebar } from "./ScratchBuilder/elements/ElementInspectorSidebar";
+import { parseHtmlToBlocks } from "../../utils/htmlToBlocksParser";
+
+const cloneSnapshot = (val) => JSON.parse(JSON.stringify(val));
 
 export function ScratchBuilderView({
   onBack,
   onCompleteSave,
+  onAuditSaved,
   initialPost = null,
 }) {
   const shopify = useAppBridge();
@@ -49,6 +53,8 @@ export function ScratchBuilderView({
 
   const initialPostData = {
     id: initialPost?.id || `post-${Date.now()}`,
+    shopifyArticleId: initialPost?.shopifyArticleId || null,
+    shopifyBlogId: initialPost?.shopifyBlogId || null,
     title: initialPost?.title || "This is the blog post title 4",
     status: initialPost?.status || "Draft",
     visibility: initialPost?.visibility || "visible",
@@ -73,6 +79,9 @@ export function ScratchBuilderView({
     language: "en",
     seoScore: initialPost?.seoScore ?? 85,
     geoScore: initialPost?.geoScore ?? 88,
+    lastAudit: initialPost?.lastAudit || null,
+    lastAuditedAt: initialPost?.lastAuditedAt || null,
+    liveUrl: initialPost?.liveUrl || "",
     tableOfContents: initialPost?.tableOfContents || {
       enabled: true,
       title: "Table of Contents",
@@ -289,6 +298,15 @@ export function ScratchBuilderView({
       return parsed;
     }
 
+    // Parse live Shopify / Tapita HTML body into native ScratchBuilder blocks
+    const rawHtmlBody = post?.bodyHtml || post?.content || "";
+    if (typeof rawHtmlBody === "string" && rawHtmlBody.trim()) {
+      const htmlBlocks = parseHtmlToBlocks(rawHtmlBody);
+      if (htmlBlocks.length > 0) {
+        return htmlBlocks;
+      }
+    }
+
     // Default rich, in-depth article mock with multiple H2s and long comprehensive paragraphs
     return [
       {
@@ -358,19 +376,17 @@ export function ScratchBuilderView({
     ];
   };
 
-  const initialBlocks = parseOutlineToBlocks(initialPost);
-
-  const [postData, setPostData] = useState(initialPostData);
-  const [blocks, setBlocks] = useState(initialBlocks);
-  const savedStateRef = useRef({ postData: initialPostData, blocks: initialBlocks });
+  const [postData, setPostData] = useState(() => cloneSnapshot(initialPostData));
+  const [blocks, setBlocks] = useState(() => cloneSnapshot(parseOutlineToBlocks(initialPost)));
+  const savedStateRef = useRef(null);
+  if (!savedStateRef.current) {
+    savedStateRef.current = cloneSnapshot({ postData, blocks });
+  }
   const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState(null);
 
-  const [history, setHistory] = useState([
-    {
-      postData: initialPostData,
-      blocks: initialBlocks,
-    },
-  ]);
+  const [history, setHistory] = useState(() => [cloneSnapshot({ postData, blocks })]);
   const [historyIndex, setHistoryIndex] = useState(0);
 
   const [activeTab, setActiveTab] = useState("post");
@@ -378,55 +394,157 @@ export function ScratchBuilderView({
   const [viewport, setViewport] = useState("desktop");
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
   const [isAiImageModalOpen, setIsAiImageModalOpen] = useState(false);
+  const [imageModalTarget, setImageModalTarget] = useState(null);
+
+  const openLibraryModalFor = (target = null) => {
+    setImageModalTarget(target);
+    setIsLibraryModalOpen(true);
+  };
+
+  const openAiModalFor = (target = null) => {
+    setImageModalTarget(target);
+    setIsAiImageModalOpen(true);
+  };
+
+  const handleSelectImageFromModal = (url) => {
+    if (!url) return;
+    if (!imageModalTarget || imageModalTarget === "featured") {
+      handlePostDataChange({ featuredImage: url });
+      return;
+    }
+    const { blockIndex, field } = imageModalTarget;
+    if (blockIndex === null || blockIndex === undefined || !blocks[blockIndex]) {
+      handlePostDataChange({ featuredImage: url });
+      return;
+    }
+    const targetBlock = blocks[blockIndex];
+    if (targetBlock.type === "image-gallery") {
+      const nextImages = [...(targetBlock.images || []), { url, alt: "Gallery image" }];
+      handleUpdateBlock(blockIndex, { ...targetBlock, images: nextImages });
+    } else if (targetBlock.type === "image" || field === "url") {
+      handleUpdateBlock(blockIndex, { ...targetBlock, url, imageUrl: url });
+    } else if (targetBlock.type === "product" || targetBlock.type === "product-card") {
+      const nextImages = Array.isArray(targetBlock.images)
+        ? [url, ...targetBlock.images.filter((i) => i !== url)]
+        : [url];
+      handleUpdateBlock(blockIndex, { ...targetBlock, imageUrl: url, images: nextImages });
+    } else {
+      handleUpdateBlock(blockIndex, { ...targetBlock, [field || "imageUrl"]: url });
+    }
+  };
+
+  const isSameSnapshot = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   const pushHistory = (newPostData, newBlocks) => {
+    const snap = cloneSnapshot({ postData: newPostData, blocks: newBlocks });
+    const currentSnap = history[historyIndex];
+    if (currentSnap && isSameSnapshot(currentSnap, snap)) {
+      return;
+    }
     setHistory((prev) => {
       const sliced = prev.slice(0, historyIndex + 1);
-      return [...sliced, { postData: newPostData, blocks: newBlocks }];
+      return [...sliced, snap];
     });
     setHistoryIndex((prev) => prev + 1);
-    setIsDirty(true);
+    const dirtyFromSaved = !isSameSnapshot(snap, savedStateRef.current);
+    setIsDirty(dirtyFromSaved);
+    if (dirtyFromSaved) {
+      setSaveFeedback(null);
+    }
   };
 
   const handlePostDataChange = (patch) => {
-    setPostData((prev) => {
-      const updated = { ...prev, ...patch };
-      pushHistory(updated, blocks);
-      return updated;
-    });
+    const hasActualDiff = Object.keys(patch || {}).some(
+      (k) => JSON.stringify(postData[k]) !== JSON.stringify(patch[k])
+    );
+    if (!hasActualDiff) return;
+    const updated = { ...postData, ...patch };
+    setPostData(updated);
+    pushHistory(updated, blocks);
+  };
+
+  const handleHydrateBlock = (index, hydratedBlock) => {
+    setBlocks((prev) => prev.map((b, i) => (i === index ? hydratedBlock : b)));
+    if (savedStateRef.current?.blocks) {
+      savedStateRef.current = {
+        ...savedStateRef.current,
+        blocks: savedStateRef.current.blocks.map((b, i) =>
+          i === index ? cloneSnapshot(hydratedBlock) : b
+        ),
+      };
+    }
+    setHistory((prev) =>
+      prev.map((entry, idx) =>
+        idx === 0
+          ? {
+            ...entry,
+            blocks: entry.blocks.map((b, i) =>
+              i === index ? cloneSnapshot(hydratedBlock) : b
+            ),
+          }
+          : entry
+      )
+    );
+  };
+
+  const handleAuditPersisted = (auditPatch) => {
+    if (!auditPatch) return;
+    const prevId = postData.id;
+    const updatedPost = { ...postData, ...auditPatch };
+    setPostData(updatedPost);
+    if (savedStateRef.current) {
+      savedStateRef.current = {
+        ...savedStateRef.current,
+        postData: { ...savedStateRef.current.postData, ...auditPatch },
+      };
+    }
+    if (onAuditSaved) {
+      onAuditSaved({
+        ...auditPatch,
+        prevId,
+        shopifyArticleId: updatedPost.shopifyArticleId,
+      });
+    }
+  };
+
+  const handleApplyQuickFix = ({ patchPostData, nextBlocks }) => {
+    const nextPost = patchPostData ? { ...postData, ...patchPostData } : postData;
+    const updatedBlocks = Array.isArray(nextBlocks) ? nextBlocks : blocks;
+    if (patchPostData) setPostData(nextPost);
+    if (Array.isArray(nextBlocks)) setBlocks(updatedBlocks);
+    pushHistory(nextPost, updatedBlocks);
   };
 
   const handleDiscard = () => {
-    setPostData(savedStateRef.current.postData);
-    setBlocks(savedStateRef.current.blocks);
-    setHistory((prev) => [
-      ...prev,
-      {
-        postData: savedStateRef.current.postData,
-        blocks: savedStateRef.current.blocks,
-      },
-    ]);
-    setHistoryIndex((prev) => prev + 1);
+    const restored = cloneSnapshot(savedStateRef.current);
+    setPostData(restored.postData);
+    setBlocks(restored.blocks);
+    setHistory([cloneSnapshot(restored)]);
+    setHistoryIndex(0);
+    setSelectedBlockIndex(null);
     setIsDirty(false);
+    setSaveFeedback(null);
   };
 
   const handleUndo = () => {
     if (historyIndex > 0) {
       const nextIndex = historyIndex - 1;
+      const target = history[nextIndex];
       setHistoryIndex(nextIndex);
-      setPostData(history[nextIndex].postData);
-      setBlocks(history[nextIndex].blocks);
-      setIsDirty(true);
+      setPostData(target.postData);
+      setBlocks(target.blocks);
+      setIsDirty(!isSameSnapshot(target, savedStateRef.current));
     }
   };
 
   const handleRedo = () => {
     if (historyIndex < history.length - 1) {
       const nextIndex = historyIndex + 1;
+      const target = history[nextIndex];
       setHistoryIndex(nextIndex);
-      setPostData(history[nextIndex].postData);
-      setBlocks(history[nextIndex].blocks);
-      setIsDirty(true);
+      setPostData(target.postData);
+      setBlocks(target.blocks);
+      setIsDirty(!isSameSnapshot(target, savedStateRef.current));
     }
   };
 
@@ -468,6 +586,8 @@ export function ScratchBuilderView({
   };
 
   const handleUpdateBlock = (index, updatedBlock) => {
+    if (index < 0 || index >= blocks.length) return;
+    if (isSameSnapshot(blocks[index], updatedBlock)) return;
     const updatedBlocks = blocks.map((b, i) => (i === index ? updatedBlock : b));
     setBlocks(updatedBlocks);
     pushHistory(postData, updatedBlocks);
@@ -509,47 +629,174 @@ export function ScratchBuilderView({
     handlePostDataChange({ status: nextStatus });
   };
 
-  const handleSave = () => {
-    savedStateRef.current = { postData, blocks };
-    setIsDirty(false);
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const compiledHtml = blocks
+        .map((b) => {
+          if (b.type === "heading") {
+            const tag = b.level || "h2";
+            return `<${tag}>${b.html || b.text || ""}</${tag}>`;
+          }
+          if (b.type === "quote") {
+            return `<blockquote>${b.html || b.text || ""}</blockquote>`;
+          }
+          if (b.type === "list") {
+            const tag = b.style === "numbered" ? "ol" : "ul";
+            return `<${tag}>${(b.items || [])
+              .map((it) => `<li>${typeof it === "string" ? it : it.html || it.text || ""}</li>`)
+              .join("")}</${tag}>`;
+          }
+          if (b.type === "table") {
+            const headers = (b.headers || []).map((h) => `<th>${h}</th>`).join("");
+            const rowsHtml = (b.data || b.rows || [])
+              .map((r) => `<tr>${(r || []).map((c) => `<td>${c}</td>`).join("")}</tr>`)
+              .join("");
+            return `<table><thead><tr>${headers}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+          }
+          if (b.type === "image") {
+            const src = b.url || b.imageUrl || "";
+            return src
+              ? `<figure><img src="${src}" alt="${b.alt || b.imageAlt || ""}" />${b.caption ? `<figcaption>${b.caption}</figcaption>` : ""
+              }</figure>`
+              : "";
+          }
+          if (b.type === "image-text") {
+            const img = b.imageUrl
+              ? `<img src="${b.imageUrl}" alt="${b.imageAlt || ""}" />`
+              : "";
+            return `<div class="tp-image-text">${img}<div>${b.html || b.text || ""}</div></div>`;
+          }
+          if (b.type === "image-gallery") {
+            const imgs = (b.images || [])
+              .map((im) => `<img src="${im.url}" alt="${im.alt || ""}" />`)
+              .join("");
+            return `<div class="tp-image-gallery">${imgs}</div>`;
+          }
+          if (b.type === "video") {
+            return b.videoUrl
+              ? `<div class="tp-video" data-video-url="${b.videoUrl}">${b.title || ""}</div>`
+              : "";
+          }
+          if (b.type === "answer-block") {
+            return `<div class="tp-answer-block geo-answer-block"><p><strong>${b.title || "Direct Summary"
+              }:</strong> ${b.text}</p></div>`;
+          }
+          if (b.type === "product" || b.type === "product-card") {
+            return `<div class="product-card" data-product-handle="${b.productHandle || ""}"><h3>${b.title || "Product"
+              }</h3><p>${b.price || ""}</p></div>`;
+          }
+          if (b.type === "collection" || b.type === "collection-card") {
+            return `<div class="collection-card" data-collection-handle="${b.collectionHandle || ""
+              }"><h3>${b.title || "Collection"}</h3><p>${b.description || ""}</p></div>`;
+          }
+          if (b.type === "product-grid") {
+            const items = (b.products || [])
+              .map((p) => `<div class="product-grid-item"><h4>${p.title}</h4><p>${p.price || ""}</p></div>`)
+              .join("");
+            return `<div class="product-grid"><h3>${b.title || "Featured Products"}</h3>${items}</div>`;
+          }
+          if (b.type === "button") {
+            return `<p><a href="${b.url || "#"}" class="tp-btn"${b.nofollow ? ' rel="nofollow"' : ""
+              }${b.openInNewTab ? ' target="_blank"' : ""}>${b.buttonLabel || b.text || "Shop now"}</a></p>`;
+          }
+          if (b.type === "custom-html") {
+            return b.html || b.code || "";
+          }
+          if (b.type === "faq" || b.type === "faq-accordion") {
+            const faqItems =
+              Array.isArray(b.items) && b.items.length > 0
+                ? b.items
+                : [{ question: b.question || "", answer: b.answer || "" }];
+            const faqBaseId = b.id || `faq-${Date.now()}`;
+            const faqHtml = faqItems
+              .map((it, idx) => {
+                const itemUid = `${faqBaseId}_faq_${idx}`;
+                const qHtml = it.questionHtml || it.question || "";
+                const aRaw = it.answerHtml || it.answer || "";
+                const aHtml = /<(p|div|ul|ol|blockquote)\b/i.test(aRaw) ? aRaw : `<p>${aRaw}</p>`;
+                return `<div class="tptb-faq-item ${idx === 0 ? "active" : ""}" id="${itemUid}" style="background-color: ${b.bgColor || "#ffffff"}; border: 1px solid ${b.borderColor || "#e5e7eb"}; border-radius: 10px; overflow: hidden;">
+  <div class="tptb-faq-question" onclick="window.tptToggleFaq('${itemUid}')" style="display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; cursor: pointer; font-weight: 600; font-size: 16px; color: ${b.questionColor || "#111827"};">
+    <span class="tptb-faq-question-text">${qHtml}</span>
+    <svg class="tptb-faq-icon" viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+  </div>
+  <div class="tptb-faq-answer"><div class="tptb-faq-answer-inner"><div class="tptb-faq-answer-content" style="padding: 4px 20px 16px; border-top: 1px solid #f3f4f6; font-size: 15px; line-height: 1.65; color: ${b.answerColor || "#374151"};">${aHtml}</div></div></div>
+</div>`;
+              })
+              .join("\n");
+            return `<div class="spb-item type_faq_accordion"><div class="tptb-faq-accordion" id="faq-accordion-${faqBaseId}" style="width: 100%; margin: 12px 0;"><div class="tptb-faq-list" style="display: flex; flex-direction: column; gap: 12px;">${faqHtml}</div></div><style>.tptb-faq-answer{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .3s cubic-bezier(.4,0,.2,1),opacity .25s ease}.tptb-faq-item.active .tptb-faq-answer{grid-template-rows:1fr;opacity:1}.tptb-faq-answer-inner{overflow:hidden}.tptb-faq-item.active .tptb-faq-icon{transform:rotate(180deg)}.tptb-faq-icon{transition:transform .3s ease}</style><script>if(!window.tptToggleFaq){window.tptToggleFaq=function(id){var el=document.getElementById(id);if(el)el.classList.toggle('active');};}</script></div>`;
+          }
+          if (b.type === "callout") {
+            return `<div class="callout-box"><strong>${b.title}</strong><p>${b.text}</p></div>`;
+          }
+          if (b.type === "fact-highlight") {
+            return `<div class="fact-highlight-card"><h4>${b.headerTitle || "FACT HIGHLIGHT"}</h4><p>${b.html || b.text || ""
+              }</p></div>`;
+          }
+          if (b.type === "company-hero") {
+            return `<div class="company-hero"><h2>${b.title || ""}</h2><p>${b.tagline || ""
+              }</p></div>`;
+          }
+          if (b.type === "contact-grid") {
+            return `<div class="contact-grid"><h3>${b.title || ""}</h3>${(b.channels || [])
+              .map((c) => `<div><strong>${c.label}:</strong> ${c.value}</div>`)
+              .join("")}</div>`;
+          }
+          if (b.type === "social-strip") {
+            return `<div class="social-strip">${(b.channels || [])
+              .map((c) => `<a href="${c.url || "#"}">${c.name || c.platform}</a>`)
+              .join(" ")}</div>`;
+          }
+          return `<p>${b.html || b.text || ""}</p>`;
+        })
+        .filter(Boolean)
+        .join("\n");
 
-    const compiledHtml = blocks
-      .map((b) => {
-        if (b.type === "heading") return `<${b.level}>${b.text}</${b.level}>`;
-        if (b.type === "answer-block")
-          return `<div class="geo-answer-block"><p><strong>Direct Summary:</strong> ${b.text}</p></div>`;
-        if (b.type === "product")
-          return `<div class="product-card"><h3>${b.title}</h3><p>${b.price}</p></div>`;
-        if (b.type === "faq")
-          return `<div class="faq-item"><h4>Q: ${b.question}</h4><p>A: ${b.answer}</p></div>`;
-        if (b.type === "callout")
-          return `<div class="callout-box"><strong>${b.title}</strong><p>${b.text}</p></div>`;
-        return `<p>${b.text}</p>`;
-      })
-      .join("\n");
+      const outlineSections = blocks
+        .filter((b) => b.type === "heading" || b.type === "answer-block")
+        .map((b, i) => ({
+          id: String(i + 1),
+          level: b.level || "h2",
+          title: b.title || b.text,
+        }));
 
-    const outlineSections = blocks
-      .filter((b) => b.type === "heading" || b.type === "answer-block")
-      .map((b, i) => ({
-        id: String(i + 1),
-        level: b.level || "h2",
-        title: b.title || b.text,
-      }));
+      const savedPost = {
+        ...initialPost,
+        ...postData,
+        blocks,
+        mode: "scratch",
+        isAiGenerated: initialPost?.isAiGenerated ?? false,
+        source: initialPost?.shopifyArticleId ? "synced" : "database",
+        creationMode: "scratch",
+        outline: outlineSections.length > 0 ? outlineSections : initialPost?.outline || [],
+        bodyHtml: compiledHtml || "<p>This is a sample paragraph</p>",
+        lastModified: "Just now",
+        isNew: initialPost ? initialPost.isNew : true,
+      };
 
-    const savedPost = {
-      ...initialPost,
-      ...postData,
-      blocks,
-      mode: "scratch",
-      isAiGenerated: initialPost?.isAiGenerated ?? true,
-      creationMode: "scratch",
-      outline: outlineSections.length > 0 ? outlineSections : initialPost?.outline || [],
-      bodyHtml: compiledHtml || "<p>This is a sample paragraph</p>",
-      lastModified: "Just now",
-      isNew: initialPost ? initialPost.isNew : true,
-    };
+      const persisted = await Promise.resolve(onCompleteSave(savedPost));
+      const nextPostData =
+        persisted?.id && persisted.id !== postData.id
+          ? { ...postData, id: persisted.id }
+          : postData;
 
-    onCompleteSave(savedPost);
+      if (nextPostData !== postData) {
+        setPostData(nextPostData);
+      }
+
+      const cleanSnap = cloneSnapshot({ postData: nextPostData, blocks });
+      savedStateRef.current = cleanSnap;
+      setHistory([cloneSnapshot(cleanSnap)]);
+      setHistoryIndex(0);
+      setIsDirty(false);
+      setSaveFeedback("Saved successfully");
+      setTimeout(() => {
+        setSaveFeedback((prev) => (prev === "Saved successfully" ? null : prev));
+      }, 2800);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -569,8 +816,8 @@ export function ScratchBuilderView({
         overflow: "hidden",
       }}
     >
-      {/* Floating Unsaved Changes Contextual Save Bar matching Shopify standard */}
-      {isDirty && (
+      {/* Floating Unsaved Changes / Saved Feedback Contextual Bar */}
+      {(isDirty || saveFeedback) && (
         <div
           style={{
             position: "fixed",
@@ -578,53 +825,58 @@ export function ScratchBuilderView({
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 1000001,
-            backgroundColor: "#000000",
+            backgroundColor: isDirty ? "#000000" : "#15803d",
             color: "#ffffff",
-            padding: "4px 6px 4px 16px",
+            padding: isDirty ? "4px 6px 4px 16px" : "6px 16px",
             borderRadius: "24px",
             display: "flex",
             alignItems: "center",
             gap: "12px",
-            boxShadow: "0 4px 18px rgba(0, 0, 0, 0.4)",
+            boxShadow: "0 4px 18px rgba(0, 0, 0, 0.35)",
           }}
         >
           <span style={{ fontSize: "13px", fontWeight: "500", color: "#ffffff" }}>
-            Unsaved changes
+            {isDirty ? "Unsaved changes" : saveFeedback}
           </span>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <button
-              type="button"
-              onClick={handleDiscard}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#ffffff",
-                fontSize: "13px",
-                fontWeight: "600",
-                cursor: "pointer",
-                padding: "4px 10px",
-                borderRadius: "14px",
-              }}
-            >
-              Discard
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              style={{
-                backgroundColor: "#ffffff",
-                color: "#000000",
-                border: "none",
-                fontSize: "13px",
-                fontWeight: "700",
-                cursor: "pointer",
-                padding: "4px 14px",
-                borderRadius: "14px",
-              }}
-            >
-              Save
-            </button>
-          </div>
+          {isDirty && (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <button
+                type="button"
+                onClick={handleDiscard}
+                disabled={isSaving}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#ffffff",
+                  fontSize: "13px",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                  padding: "4px 10px",
+                  borderRadius: "14px",
+                }}
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isSaving}
+                style={{
+                  backgroundColor: "#ffffff",
+                  color: "#000000",
+                  border: "none",
+                  fontSize: "13px",
+                  fontWeight: "700",
+                  cursor: isSaving ? "wait" : "pointer",
+                  padding: "4px 14px",
+                  borderRadius: "14px",
+                  opacity: isSaving ? 0.7 : 1,
+                }}
+              >
+                {isSaving ? "Saving..." : "Save"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -655,15 +907,25 @@ export function ScratchBuilderView({
               onBack={() => setSelectedBlockIndex(null)}
               onDeleteBlock={() => handleDeleteBlock(selectedBlockIndex)}
               onDuplicateBlock={() => handleDuplicateBlock(selectedBlockIndex)}
-              onOpenLibraryModal={() => setIsLibraryModalOpen(true)}
-              onOpenAiImageModal={() => setIsAiImageModalOpen(true)}
+              onOpenLibraryModal={() =>
+                openLibraryModalFor({
+                  blockIndex: selectedBlockIndex,
+                  field: blocks[selectedBlockIndex]?.type === "image" ? "url" : "imageUrl",
+                })
+              }
+              onOpenAiImageModal={() =>
+                openAiModalFor({
+                  blockIndex: selectedBlockIndex,
+                  field: blocks[selectedBlockIndex]?.type === "image" ? "url" : "imageUrl",
+                })
+              }
             />
           ) : (
             <ScratchSidebarPostSettings
               postData={postData}
               onChange={handlePostDataChange}
-              onOpenLibraryModal={() => setIsLibraryModalOpen(true)}
-              onOpenAiImageModal={() => setIsAiImageModalOpen(true)}
+              onOpenLibraryModal={() => openLibraryModalFor("featured")}
+              onOpenAiImageModal={() => openAiModalFor("featured")}
               isEditMode={Boolean(initialPost)}
             />
           )
@@ -682,7 +944,13 @@ export function ScratchBuilderView({
         )}
 
         {activeTab === "seo" && (
-          <ScratchSidebarSeo postData={postData} blocks={blocks} />
+          <ScratchSidebarSeo
+            postData={postData}
+            blocks={blocks}
+            onUpdatePostData={handlePostDataChange}
+            onAuditPersisted={handleAuditPersisted}
+            onApplyQuickFix={handleApplyQuickFix}
+          />
         )}
 
         {activeTab === "export" && (
@@ -698,13 +966,14 @@ export function ScratchBuilderView({
           onPostDataChange={handlePostDataChange}
           blocks={blocks}
           onUpdateBlock={handleUpdateBlock}
+          onHydrateBlock={handleHydrateBlock}
           onDeleteBlock={handleDeleteBlock}
           onInsertBlock={handleInsertBlock}
           onDuplicateBlock={handleDuplicateBlock}
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
-          onOpenLibraryModal={() => setIsLibraryModalOpen(true)}
-          onOpenAiImageModal={() => setIsAiImageModalOpen(true)}
+          onOpenLibraryModal={(target) => openLibraryModalFor(target || "featured")}
+          onOpenAiImageModal={(target) => openAiModalFor(target || "featured")}
           viewport={viewport}
           selectedBlockIndex={selectedBlockIndex}
           onSelectBlock={(idx) => {
@@ -719,19 +988,14 @@ export function ScratchBuilderView({
       <ScratchImageLibraryModal
         open={isLibraryModalOpen}
         onClose={() => setIsLibraryModalOpen(false)}
-        onSelectImage={(url) => handlePostDataChange({ featuredImage: url })}
+        onSelectImage={handleSelectImageFromModal}
         isAiMode={false}
       />
 
       <ScratchImageLibraryModal
         open={isAiImageModalOpen}
         onClose={() => setIsAiImageModalOpen(false)}
-        onSelectImage={(url, _filename, fallbackUrl) =>
-          handlePostDataChange({
-            featuredImage: url,
-            imageFallbackUrl: fallbackUrl || null,
-          })
-        }
+        onSelectImage={handleSelectImageFromModal}
         isAiMode={true}
         postTitle={postData.title}
         currentImageUrl={postData.featuredImage}

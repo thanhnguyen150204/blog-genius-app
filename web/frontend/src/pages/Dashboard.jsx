@@ -151,7 +151,7 @@ export default function Dashboard() {
 
   return (
     <Page>
-      <div style={{ maxWidth: "1200px", margin: "0 auto", width: "100%", paddingBottom: "32px" }}>
+      <div style={{ width: "100%", paddingBottom: "32px" }}>
         <BlockStack gap="500">
           <DashboardHeader />
 

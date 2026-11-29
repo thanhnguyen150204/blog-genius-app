@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   BlockStack,
   InlineStack,
@@ -18,7 +18,7 @@ import { PostTitleAndOutlineSettings } from "./PostTitleAndOutlineSettings";
 import { getSavedKeywords } from "../../../utils/savedKeywordsStorage";
 import { ProductPicker, CollectionPicker } from "../../common";
 
-export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
+export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrief }) {
   const [language, setLanguage] = useState("English(US)");
   const [writingStyle, setWritingStyle] = useState("Default");
   const [voiceTone, setVoiceTone] = useState("Default");
@@ -46,6 +46,39 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
   const [showCollectionModal, setShowCollectionModal] = useState(false);
 
   const [errors, setErrors] = useState({ keywords: false, title: false });
+
+  // Auto pre-fill from Content Brief when navigated from Keywords page (Module 1 -> Module 2)
+  useEffect(() => {
+    if (initialBrief) {
+      if (initialBrief.language) {
+        const isVi = String(initialBrief.language).toLowerCase().startsWith("vi");
+        setLanguage(isVi ? "Vietnamese" : "English(US)");
+      }
+      if (initialBrief.primary_keyword) {
+        const kws = [
+          initialBrief.primary_keyword,
+          ...(initialBrief.secondary_keywords || []),
+        ];
+        setKeywords(kws);
+        setErrors((prev) => ({ ...prev, keywords: false }));
+      }
+      if (initialBrief.business_desc) {
+        setBusinessDesc(initialBrief.business_desc);
+      }
+      if (initialBrief.target_audience) {
+        setTargetCustomer(initialBrief.target_audience);
+      }
+      if (initialBrief.geo_blueprint?.answer_block_focus) {
+        setInsertSectionSummary(true);
+      }
+      if (initialBrief.recommended_style) {
+        setWritingStyle(initialBrief.recommended_style);
+      }
+      if (initialBrief.recommended_tone) {
+        setVoiceTone(initialBrief.recommended_tone);
+      }
+    }
+  }, [initialBrief]);
 
   const handleKeywordsChange = (newKeywords) => {
     setKeywords(newKeywords);
@@ -83,19 +116,20 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
   };
 
   const savedPool = getSavedKeywords();
-  const suggestedKeywords = [
-    ...savedPool.map((kw) => ({
-      kw,
-      volume: "3.5K/mo",
-      kd: "Low",
-    })),
-    { kw: "Mother and baby care", volume: "8.2K/mo", kd: "Low" },
-    { kw: "organic baby clothes online", volume: "5.4K/mo", kd: "Low" },
-    { kw: "safe baby skincare products", volume: "4.1K/mo", kd: "Medium" },
-    { kw: "postpartum essentials for moms", volume: "6.8K/mo", kd: "Low" },
-    { kw: "maternity fashion trends 2026", volume: "3.9K/mo", kd: "Low" },
-    { kw: "shopify seo guide 2026", volume: "4.5K/mo", kd: "Low" },
-  ].filter((item, index, self) => index === self.findIndex((t) => t.kw.toLowerCase() === item.kw.toLowerCase()));
+  const briefKeywords = [
+    ...(initialBrief?.primary_keyword ? [initialBrief.primary_keyword] : []),
+    ...(Array.isArray(initialBrief?.secondary_keywords) ? initialBrief.secondary_keywords : []),
+  ];
+  // Strictly use real saved keywords and current brief keywords — no hardcoded mock data
+  const combinedKwPool = Array.from(
+    new Set([...savedPool, ...briefKeywords].filter(Boolean))
+  );
+
+  const suggestedKeywords = combinedKwPool.map((kw) => ({
+    kw,
+    volume: "High Intent",
+    kd: "Targeted",
+  }));
 
   const handleSelectSuggestedKeyword = (kw) => {
     setKeywords((prev) => {
@@ -196,7 +230,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
 
       const generatedPostTitle = title.trim();
       const kwString = Array.isArray(keywords) ? keywords.join(", ") : (keywords || "");
-      
+
       // Dynamic topic-relevant featured image:
       // 1. User uploaded custom product reference image if provided
       // 2. AI-generated image specifically based on the blog post topic from backend
@@ -213,8 +247,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
         mode: "ai",
         isAiGenerated: true,
         creationMode: "ai",
-        intent: "Informational",
-        type: "Informational",
+        intent: initialBrief?.dominant_intent || "Informational",
+        type: initialBrief?.recommended_content_type || "Informational",
         author: "AI Assistant",
         lastModified: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
         isNew: true,
@@ -384,34 +418,39 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration }) {
             <Text variant="bodySm" tone="subdued">
               Click on high-opportunity keyword sets discovered by our GEO &amp; SEO intelligence engine:
             </Text>
-            <BlockStack gap="150">
-              {suggestedKeywords.map((item) => (
-                <div
-                  key={item.kw}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 14px",
-                    border: "1px solid #e4e4e7",
-                    borderRadius: "8px",
-                    backgroundColor: "#fafafa",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => handleSelectSuggestedKeyword(item.kw)}
-                >
-                  <Text variant="bodySm" fontWeight="semibold">
-                    {item.kw}
-                  </Text>
-                  <InlineStack gap="200" align="center">
-                    <Text variant="bodyXs" tone="subdued">
-                      Vol: {item.volume}
+            {suggestedKeywords.length > 0 ? (
+              <BlockStack gap="150">
+                {suggestedKeywords.map((item) => (
+                  <div
+                    key={item.kw}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "10px 14px",
+                      border: "1px solid #e4e4e7",
+                      borderRadius: "8px",
+                      backgroundColor: "#fafafa",
+                      cursor: "pointer",
+                    }}
+                    onClick={() => handleSelectSuggestedKeyword(item.kw)}
+                  >
+                    <Text variant="bodySm" fontWeight="semibold">
+                      {item.kw}
                     </Text>
-                    <Badge tone="success">{item.kd} KD</Badge>
-                  </InlineStack>
-                </div>
-              ))}
-            </BlockStack>
+                    <InlineStack gap="200" align="center">
+                      <Badge tone="success">{item.kd}</Badge>
+                    </InlineStack>
+                  </div>
+                ))}
+              </BlockStack>
+            ) : (
+              <div style={{ textAlign: "center", padding: "28px 16px", backgroundColor: "#f9fafb", borderRadius: "8px" }}>
+                <Text variant="bodySm" tone="subdued">
+                  No saved keywords found. You can discover, analyze, and save keywords from the <strong>Keywords Suggestion</strong> module to use them here.
+                </Text>
+              </div>
+            )}
           </BlockStack>
         </Modal.Section>
       </Modal>

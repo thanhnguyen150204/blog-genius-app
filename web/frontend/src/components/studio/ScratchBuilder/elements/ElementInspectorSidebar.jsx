@@ -272,11 +272,16 @@ export function ElementInspectorSidebar({
     onUpdateBlock({
       ...block,
       title: product.title,
-      subtitle: product.description ? product.description.slice(0, 90) + "..." : "High-performance store product",
+      vendor: product.vendor || "",
+      subtitle: product.description || "High-performance store product",
+      descriptionHtml: product.descriptionHtml || product.description || "",
       price: product.price,
+      compareAtPrice: product.compareAtPrice || "",
       imageUrl: product.imageUrl,
+      images: product.images || (product.imageUrl ? [product.imageUrl] : []),
+      variants: product.variants || [],
       productHandle: product.handle,
-      badge: product.inventory > 0 ? "In Stock" : "Out of Stock",
+      badge: product.vendor || (product.inventory > 0 ? "In Stock" : "Out of Stock"),
     });
   };
 
@@ -367,7 +372,7 @@ export function ElementInspectorSidebar({
   return (
     <div
       style={{
-        width: "360px",
+        width: "clamp(400px, 27vw, 450px)",
         backgroundColor: "#ffffff",
         borderRight: "1px solid #e4e4e7",
         height: "calc(100vh - 56px)",
@@ -1308,7 +1313,7 @@ export function ElementInspectorSidebar({
 
                 <ColorSwatchInput
                   label="Add to cart Background color"
-                  value={block.buttonBg || "#4A4AF4"}
+                  value={block.buttonBg || "#111827"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonBg: hex })}
                 />
 
@@ -1318,19 +1323,6 @@ export function ElementInspectorSidebar({
                   onChange={(hex) => onUpdateBlock({ ...block, buttonTextColor: hex })}
                 />
               </div>
-            </CollapsibleCard>
-
-            <CollapsibleCard
-              title="Checkout Button"
-              isOpen={openSections.checkoutButton !== false}
-              onToggle={() => toggleSection("checkoutButton")}
-            >
-              <Checkbox
-                label="Show checkout button (Shop Pay)"
-                helpText="Note: Only enable this option if your store has Shop Pay activated."
-                checked={Boolean(block.showShopPay)}
-                onChange={(val) => onUpdateBlock({ ...block, showShopPay: val })}
-              />
             </CollapsibleCard>
           </>
         )}

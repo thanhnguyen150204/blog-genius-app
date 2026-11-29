@@ -1,5 +1,6 @@
 export { default as AiInfoSection } from "./AiInfoSection";
 export { default as KnowledgeBaseSection } from "./KnowledgeBaseSection";
+export { default as StorefrontPasswordSection } from "./StorefrontPasswordSection";
 export { default as GlobalStylesSection } from "./GlobalStylesSection";
 export { default as ClaudeApiKeySection } from "./ClaudeApiKeySection";
 export { default as AiModelSection } from "./ClaudeApiKeySection";

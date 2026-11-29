@@ -14,6 +14,18 @@ const shopSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    refreshToken: {
+      type: String,
+      default: null,
+    },
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
+    refreshTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
     scope: {
       type: String,
       default: "",
@@ -35,6 +47,10 @@ const shopSchema = new mongoose.Schema(
       type: String,
       enum: ["free", "pro", "enterprise"],
       default: "free",
+    },
+    storefrontPassword: {
+      type: String,
+      default: "",
     },
     isActive: {
       type: Boolean,
