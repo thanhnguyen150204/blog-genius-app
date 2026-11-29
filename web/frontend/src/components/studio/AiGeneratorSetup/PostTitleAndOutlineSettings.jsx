@@ -8,6 +8,7 @@ import {
   Icon,
   Modal,
   ProgressBar,
+  Spinner,
 } from "@shopify/polaris";
 import {
   MagicIcon,
@@ -65,6 +66,8 @@ export function PostTitleAndOutlineSettings({
   title = "",
   onTitleChange,
   onGenerateTitle,
+  isGeneratingTitle = false,
+  titleCandidates = [],
   outline = [],
   onOutlineChange,
   keywords = "",
@@ -161,11 +164,12 @@ export function PostTitleAndOutlineSettings({
           </Text>
           <button
             type="button"
+            disabled={isGeneratingTitle}
             onClick={onGenerateTitle}
             style={{
               background: "none",
               border: "none",
-              cursor: "pointer",
+              cursor: isGeneratingTitle ? "not-allowed" : "pointer",
               padding: "2px 0",
               display: "flex",
               alignItems: "center",
@@ -173,13 +177,25 @@ export function PostTitleAndOutlineSettings({
               color: "#64748b",
               fontSize: "12px",
               fontWeight: 400,
+              opacity: isGeneratingTitle ? 0.7 : 1,
               transition: "color 0.15s ease",
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = "#18181b")}
+            onMouseEnter={(e) => {
+              if (!isGeneratingTitle) e.currentTarget.style.color = "#18181b";
+            }}
             onMouseLeave={(e) => (e.currentTarget.style.color = "#64748b")}
           >
-            <span>Generate title</span>
-            <Icon source={MagicIcon} tone="subdued" />
+            {isGeneratingTitle ? (
+              <>
+                <Spinner size="small" />
+                <span>Generating...</span>
+              </>
+            ) : (
+              <>
+                <span>Generate title</span>
+                <Icon source={MagicIcon} tone="subdued" />
+              </>
+            )}
           </button>
         </div>
 
@@ -218,6 +234,33 @@ export function PostTitleAndOutlineSettings({
             }}
           />
         </div>
+
+        {titleCandidates.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+            {titleCandidates.slice(0, 5).map((cand, idx) => {
+              const isSelected = cand.title === title;
+              return (
+                <button
+                  key={cand.title}
+                  type="button"
+                  onClick={() => onTitleChange && onTitleChange(cand.title)}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: isSelected ? "1px solid #005bd3" : "1px solid #d4d4d8",
+                    backgroundColor: isSelected ? "#eff6ff" : "#fafafa",
+                    color: isSelected ? "#005bd3" : "#3f3f46",
+                    fontSize: "12px",
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  #{idx + 1} {cand.title} ({cand.seoScore} SEO • {cand.length} chars)
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {error && (
           <div
