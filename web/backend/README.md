@@ -12,7 +12,6 @@ web/backend/
 ├── index.js                              # Entry point Express (PORT mặc định: 3001)
 ├── docker-compose.yml                    # Container MongoDB 7 (cổng 27017)
 ├── .env.example                          # File mẫu biến môi trường (copy thành .env)
-├── modal_ai_server.py                    # Script deploy cả 3 model GGUF lên Modal T4 GPU (URL cố định 24/7)
 ├── database/db.js                        # Kết nối MongoDB
 ├── middleware/shopifyAuth.middleware.js  # Xác thực Shopify Session JWT hoặc DEV_SHOP_DOMAIN
 ├── model/                                # Mongoose Schemas (Blog, Shop, Account, UserProfile)
@@ -274,8 +273,6 @@ Bạn **không cần tạo tài khoản Hugging Face, không cần cài Ollama, 
 4. Chạy `yarn dev`:
    * Nếu Colab Server đang bật: chức năng **Generate title** (`AiGeneratorSetupView`) và **Improve with AI** (`ScratchSidebarPostSettings`) sẽ gọi trực tiếp vào model fine-tuned của nhóm (`source: "finetuned-qwen-qlora"`).
    * Nếu Colab Server chưa bật: Backend **tự động chuyển sang Cloud Fallback** (`GEMINI_API_KEY` / `DEEPSEEK_API_KEY` / `QWEN_API_KEY` / `OPENAI_API_KEY`) để bạn vẫn phát triển giao diện bình thường không bị lỗi.
-
-*(Tùy chọn nâng cao nếu có thẻ tín dụng hợp lệ với Stripe: dùng [modal_ai_server.py](file:///d:/blog-genius/web/backend/modal_ai_server.py) theo lệnh `python -m modal deploy web/backend/modal_ai_server.py`).*
 
 ---
 
