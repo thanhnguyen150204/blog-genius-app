@@ -161,9 +161,6 @@ const checkDuplicatesInDb = async ({ shopDomain, blogId, title, description }) =
   }
 };
 
-/**
- * Evaluates all 36 SEO criteria from extracted page + domain signals.
- */
 export const evaluateSeoCriteria = async ({
   signals,
   domainSignals,
@@ -353,22 +350,7 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 8. llmsTxt (Shared SEO & GEO)
-  const llmsInfo = domainSignals?.llms;
-  const llmsPass = !llmsInfo || llmsInfo.exists;
-  criteria.push(
-    makeSeoItem({
-      key: "llmsTxt",
-      label: "LLMs.txt",
-      targetType: "both",
-      passed: llmsPass,
-      bucket: "other",
-      lostScore: 3,
-      msgPass: "Valid /llms.txt file found on domain",
-      msgFail: "Missing LLMs.txt",
-      hint: "Add an /llms.txt Markdown file at the root domain to guide AI engines to your primary pages.",
-    })
-  );
+  // 8. (llms.txt removed from SEO scoring per modern Google guidelines)
 
   // 9. page_viewport
   const viewportValid = signals.viewports.some((v) =>
@@ -434,7 +416,12 @@ export const evaluateSeoCriteria = async ({
   const titleCount = signals.titles.length;
   const titleVal = signals.titles[0] || "";
   const titleLen = titleVal.length;
-  const titlePass = titleCount === 1 && titleLen >= 30 && titleLen <= 60;
+  const cleanKw = (focusKeyword || "").trim().toLowerCase();
+  const hasKwInTitle = !cleanKw || titleVal.toLowerCase().includes(cleanKw);
+  const kwNearFront =
+    !cleanKw || titleVal.toLowerCase().indexOf(cleanKw) <= 35;
+  const titlePass =
+    titleCount === 1 && titleLen >= 30 && titleLen <= 60 && hasKwInTitle;
   criteria.push(
     makeSeoItem({
       key: "page_title",
@@ -442,7 +429,10 @@ export const evaluateSeoCriteria = async ({
       passed: titlePass,
       bucket: "common",
       lostScore: 12,
-      msgPass: `Optimal meta title length (${titleLen} chars)`,
+      msgPass:
+        cleanKw && kwNearFront
+          ? `Optimal meta title (${titleLen} chars, keyword near front)`
+          : `Optimal meta title length (${titleLen} chars)`,
       msgFail:
         titleCount === 0
           ? "Missing meta title"
@@ -450,8 +440,10 @@ export const evaluateSeoCriteria = async ({
           ? `Multiple meta titles (${titleCount})`
           : titleLen < 30
           ? `Too short meta title (${titleLen} chars, min 30)`
-          : `Too long meta title (${titleLen} chars, max 60)`,
-      hint: "Keep exactly one <title> tag between 30 and 60 characters for optimal SERP display.",
+          : titleLen > 60
+          ? `Too long meta title (${titleLen} chars, max 60 / ~600px)`
+          : `Focus keyword "${focusKeyword}" missing from meta title`,
+      hint: "Keep one <title> tag between 30–60 chars (~600px max) with your primary keyword placed near the beginning.",
       data: titleCount
         ? { dataType: "array", tagType: "title", value: signals.titles }
         : null,
@@ -749,7 +741,16 @@ export const evaluateSeoCriteria = async ({
   // 26. page_internal_link
   const internalLinks = signals.links.filter((l) => l.isInternal);
   const nofollowInternal = internalLinks.filter((l) => l.isNofollow);
-  const internalPass = internalLinks.length >= 1 && nofollowInternal.length === 0;
+  const utmInternal = internalLinks.filter((l) =>
+    /[?&]utm_/i.test(l.resolvedUrl || l.href || "")
+  );
+  const commercialInternal = internalLinks.filter((l) =>
+    /\/(products|collections)\//i.test(l.resolvedUrl || l.href || "")
+  );
+  const internalPass =
+    internalLinks.length >= 1 &&
+    nofollowInternal.length === 0 &&
+    utmInternal.length === 0;
   criteria.push(
     makeSeoItem({
       key: "page_internal_link",
@@ -757,19 +758,28 @@ export const evaluateSeoCriteria = async ({
       passed: internalPass,
       bucket: "other",
       lostScore: 5,
-      msgPass: `${internalLinks.length} dofollow internal link(s) found`,
+      msgPass:
+        commercialInternal.length > 0
+          ? `${internalLinks.length} dofollow internal link(s) found (${commercialInternal.length} to products/collections)`
+          : `${internalLinks.length} dofollow internal link(s) found`,
       msgFail:
         internalLinks.length === 0
           ? "No internal links found on page"
-          : `${nofollowInternal.length} internal link(s) marked nofollow`,
-      hint: "Add relevant internal links to other store pages/articles without rel=\"nofollow\".",
-      data: nofollowInternal.length
-        ? {
-            dataType: "array",
-            tagType: "link",
-            value: nofollowInternal.map((l) => ({ href: l.resolvedUrl, text: l.text })),
-          }
-        : null,
+          : nofollowInternal.length > 0
+          ? `${nofollowInternal.length} internal link(s) marked nofollow`
+          : `${utmInternal.length} internal link(s) contain ?utm_ parameters`,
+      hint: "Link to relevant Shopify products/collections and related posts using clean canonical URLs without rel=\"nofollow\" or ?utm_ parameters.",
+      data:
+        nofollowInternal.length || utmInternal.length
+          ? {
+              dataType: "array",
+              tagType: "link",
+              value: [...nofollowInternal, ...utmInternal].map((l) => ({
+                href: l.resolvedUrl,
+                text: l.text,
+              })),
+            }
+          : null,
     })
   );
 

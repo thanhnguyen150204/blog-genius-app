@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import * as shopRepo from "../repo/shop.repo.js";
+import Account from "../model/account.model.js";
 
 const TOKEN_EXCHANGE_COOLDOWN_MS = 60 * 1000;
 const tokenExchangeCooldowns = new Map();
@@ -17,31 +18,57 @@ export const extractShopDomainFromRequest = (req) => {
   const authHeader = req.headers?.authorization;
   let shopDomain = null;
   let sessionToken = null;
+  let appAccountId = null;
   let tokenInvalid = false;
 
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    sessionToken = authHeader.split(" ")[1];
-    const secret = process.env.SHOPIFY_API_SECRET;
+    const rawToken = authHeader.split(" ")[1];
+    const shopifySecret = process.env.SHOPIFY_API_SECRET;
+    const appJwtSecret =
+      process.env.JWT_ACCESS_SECRET || "default_jwt_secret";
 
-    if (secret) {
+    let handled = false;
+
+    if (shopifySecret) {
       try {
-        const decoded = jwt.verify(sessionToken, secret, {
+        const decoded = jwt.verify(rawToken, shopifySecret, {
           algorithms: ["HS256"],
         });
         if (decoded?.dest) {
           shopDomain = normalizeShopDomain(decoded.dest);
+          sessionToken = rawToken;
+          handled = true;
         }
       } catch {
-        tokenInvalid = true;
+        // ignore
       }
-    } else {
+    }
+
+    if (!handled) {
       try {
-        const decoded = jwt.decode(sessionToken);
-        if (decoded?.dest) {
-          shopDomain = normalizeShopDomain(decoded.dest);
+        const appDecoded = jwt.verify(rawToken, appJwtSecret);
+        if (appDecoded?.account_id) {
+          appAccountId = appDecoded.account_id;
+          if (appDecoded.shopDomain) {
+            shopDomain = normalizeShopDomain(appDecoded.shopDomain);
+          }
+          handled = true;
         }
       } catch {
-        tokenInvalid = true;
+        if (!shopifySecret) {
+          try {
+            const decoded = jwt.decode(rawToken);
+            if (decoded?.dest) {
+              shopDomain = normalizeShopDomain(decoded.dest);
+              sessionToken = rawToken;
+              handled = true;
+            }
+          } catch {
+            tokenInvalid = true;
+          }
+        } else {
+          tokenInvalid = true;
+        }
       }
     }
   }
@@ -58,7 +85,7 @@ export const extractShopDomainFromRequest = (req) => {
     }
   }
 
-  return { shopDomain, sessionToken, tokenInvalid };
+  return { shopDomain, sessionToken, appAccountId, tokenInvalid };
 };
 
 export const exchangeSessionTokenForOfflineAccess = async (
@@ -137,7 +164,7 @@ export const exchangeSessionTokenForOfflineAccess = async (
 
 export const verifyShopifySession = async (req, res, next) => {
   try {
-    const { shopDomain, sessionToken, tokenInvalid } =
+    let { shopDomain, sessionToken, appAccountId, tokenInvalid } =
       extractShopDomainFromRequest(req);
 
     if (tokenInvalid && process.env.NODE_ENV === "production") {
@@ -145,6 +172,14 @@ export const verifyShopifySession = async (req, res, next) => {
         success: false,
         message: "Invalid or expired Shopify session token",
       });
+    }
+
+    let linkedAccount = null;
+    if (appAccountId) {
+      linkedAccount = await Account.findById(appAccountId);
+      if (!shopDomain && linkedAccount?.shopDomain) {
+        shopDomain = normalizeShopDomain(linkedAccount.shopDomain);
+      }
     }
 
     if (!shopDomain) {
@@ -155,24 +190,57 @@ export const verifyShopifySession = async (req, res, next) => {
     }
 
     let shop = await shopRepo.findActiveByDomain(shopDomain);
+    const hasRealShopToken = (s) =>
+      Boolean(s && s.accessToken && s.accessToken !== "dev_mock_access_token");
 
-    // Perform Token Exchange automatically when sessionToken is present and shop lacks a real token
-    if (
-      sessionToken &&
-      (!shop || !shop.accessToken || shop.accessToken === "dev_mock_access_token")
-    ) {
+    if (sessionToken && !hasRealShopToken(shop)) {
       const exchanged = await exchangeSessionTokenForOfflineAccess(
         shopDomain,
         sessionToken
       );
-      if (exchanged) shop = exchanged;
+      if (exchanged) {
+        shop = exchanged;
+        await Account.updateMany(
+          { shopDomain },
+          {
+            $set: {
+              shopifyAccessToken: exchanged.accessToken,
+              shopifyScope: exchanged.scope || "",
+              shopifyConnectedAt: new Date(),
+            },
+          }
+        );
+      }
     }
 
-    if (!shop && process.env.NODE_ENV !== "production") {
+    if (!hasRealShopToken(shop)) {
+      const accountSource =
+        linkedAccount ||
+        (await Account.findOne({
+          shopDomain,
+          shopifyAccessToken: { $nin: [null, "", "dev_mock_access_token"] },
+        }));
+
+      if (
+        accountSource?.shopifyAccessToken &&
+        accountSource.shopifyAccessToken !== "dev_mock_access_token"
+      ) {
+        shop = await shopRepo.upsertShop({
+          shopDomain,
+          accessToken: accountSource.shopifyAccessToken,
+          scope: accountSource.shopifyScope || "",
+          email: accountSource.email,
+        });
+      }
+    }
+
+    if (!hasRealShopToken(shop) && process.env.NODE_ENV !== "production") {
+      const devToken =
+        process.env.DEV_SHOPIFY_ACCESS_TOKEN?.trim() || "dev_mock_access_token";
       shop = await shopRepo.upsertShop({
         shopDomain,
-        accessToken: "dev_mock_access_token",
-        scope: "read_content,write_content",
+        accessToken: devToken,
+        scope: process.env.SCOPES || "read_content,write_content",
         shopName: "Development Store",
       });
     }
@@ -186,6 +254,7 @@ export const verifyShopifySession = async (req, res, next) => {
 
     req.shopDomain = shopDomain;
     req.shop = shop;
+    if (linkedAccount) req.account = linkedAccount;
 
     next();
   } catch (error) {

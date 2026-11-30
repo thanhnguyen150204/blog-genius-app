@@ -7,10 +7,6 @@ import {
   ElementCategorySection,
 } from "./elements";
 
-/**
- * ScratchSidebarElements renders the Element toolbox panel.
- * Each item acts as a modular tool to insert and format blog post content.
- */
 export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
   const [selectedLanguage, setSelectedLanguage] = useState("en");
 
@@ -23,11 +19,9 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
   ];
 
   const handleToolClick = (tool) => {
-    // Notify tool inspector if registered
     if (onSelectTool) {
       onSelectTool(tool);
     }
-    // Insert corresponding block into the blog post canvas
     if (onInsertBlock && tool.defaultPayload) {
       onInsertBlock({
         ...tool.defaultPayload,
@@ -43,6 +37,8 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
         backgroundColor: "#ffffff",
         borderRight: "1px solid #e4e4e7",
         overflowY: "auto",
+        overflowX: "hidden",
+        scrollbarGutter: "stable",
         height: "calc(100vh - 56px)",
         padding: "16px 14px 28px 14px",
         display: "flex",
@@ -52,7 +48,6 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
         userSelect: "none",
       }}
     >
-      {/* Top Header: Language Switcher & Translation Action */}
       <div
         style={{
           display: "flex",
@@ -139,7 +134,6 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
         </Tooltip>
       </div>
 
-      {/* Sidebar Panel Title */}
       <div
         style={{
           fontSize: "20px",
@@ -152,7 +146,6 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool }) {
         Element
       </div>
 
-      {/* Categories & 4-Column Tool Grids */}
       <div style={{ display: "flex", flexDirection: "column" }}>
         {ELEMENT_CATEGORIES.map((category, index) => {
           const categoryTools = ELEMENT_TOOLS.filter(

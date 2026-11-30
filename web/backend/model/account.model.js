@@ -38,6 +38,24 @@ const accountSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        shopDomain: {
+            type: String,
+            lowercase: true,
+            trim: true,
+            default: null,
+        },
+        shopifyAccessToken: {
+            type: String,
+            default: null,
+        },
+        shopifyScope: {
+            type: String,
+            default: "",
+        },
+        shopifyConnectedAt: {
+            type: Date,
+            default: null,
+        },
     },
     {
         timestamps: { createdAt: "created_at", updatedAt: "updated_at" },

@@ -19,5 +19,10 @@ export {
   GET_SHOPIFY_ARTICLE_BY_ID_QUERY,
 } from "./queries/blog.queries.js";
 
-export { CREATE_SHOPIFY_ARTICLE_MUTATION } from "./mutations/article.mutations.js";
+export {
+  CREATE_SHOPIFY_ARTICLE_MUTATION,
+  UPDATE_SHOPIFY_ARTICLE_MUTATION,
+  SET_SHOPIFY_METAFIELDS_MUTATION,
+  CREATE_URL_REDIRECT_MUTATION,
+} from "./mutations/article.mutations.js";
 

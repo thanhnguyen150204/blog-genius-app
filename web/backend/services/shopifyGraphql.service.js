@@ -11,6 +11,9 @@ import {
   GET_ALL_STORE_ARTICLES_QUERY,
   GET_SHOPIFY_ARTICLE_BY_ID_QUERY,
   CREATE_SHOPIFY_ARTICLE_MUTATION,
+  UPDATE_SHOPIFY_ARTICLE_MUTATION,
+  SET_SHOPIFY_METAFIELDS_MUTATION,
+  CREATE_URL_REDIRECT_MUTATION,
 } from "../../graphql/index.js";
 
 export { executeShopifyGraphQL };
@@ -368,4 +371,87 @@ export const publishArticleToShopify = async (shopDomain, articleInput) => {
   }
 
   return payload?.article || null;
+};
+
+export const updateArticleOnShopify = async (
+  shopDomain,
+  shopifyArticleId,
+  articleInput
+) => {
+  if (!shopifyArticleId) return null;
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    UPDATE_SHOPIFY_ARTICLE_MUTATION,
+    { id: shopifyArticleId, article: articleInput }
+  );
+
+  const payload = result?.data?.articleUpdate;
+  if (payload?.userErrors && payload.userErrors.length > 0) {
+    const errorMsg = payload.userErrors.map((e) => e.message).join(", ");
+    throw new Error(`Shopify Article Update Error: ${errorMsg}`);
+  }
+
+  return payload?.article || null;
+};
+
+export const setArticleSeoMetafields = async (
+  shopDomain,
+  ownerId,
+  { seoTitle, metaDescription } = {}
+) => {
+  if (!ownerId) return [];
+  const metafields = [];
+  if (typeof seoTitle === "string" && seoTitle.trim()) {
+    metafields.push({
+      ownerId,
+      namespace: "global",
+      key: "title_tag",
+      type: "single_line_text_field",
+      value: seoTitle.trim(),
+    });
+  }
+  if (typeof metaDescription === "string" && metaDescription.trim()) {
+    metafields.push({
+      ownerId,
+      namespace: "global",
+      key: "description_tag",
+      type: "single_line_text_field",
+      value: metaDescription.trim(),
+    });
+  }
+  if (metafields.length === 0) return [];
+
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    SET_SHOPIFY_METAFIELDS_MUTATION,
+    { metafields }
+  );
+
+  const payload = result?.data?.metafieldsSet;
+  if (payload?.userErrors && payload.userErrors.length > 0) {
+    const errorMsg = payload.userErrors.map((e) => e.message).join(", ");
+    throw new Error(`Shopify Metafields Error: ${errorMsg}`);
+  }
+
+  return payload?.metafields || [];
+};
+
+export const createUrlRedirectOnShopify = async (
+  shopDomain,
+  { path, target } = {}
+) => {
+  if (!path || !target || path === target) return null;
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    CREATE_URL_REDIRECT_MUTATION,
+    { urlRedirect: { path, target } }
+  );
+
+  const payload = result?.data?.urlRedirectCreate;
+  if (payload?.userErrors && payload.userErrors.length > 0) {
+    const errorMsg = payload.userErrors.map((e) => e.message).join(", ");
+    throw new Error(`Shopify Redirect Error: ${errorMsg}`);
+  }
+
+  return payload?.urlRedirect || null;
 };

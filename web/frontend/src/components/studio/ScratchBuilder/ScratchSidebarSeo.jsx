@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   Card,
   BlockStack,
@@ -13,7 +13,9 @@ import {
 } from "@shopify/polaris";
 import { LanguageTranslateIcon, RefreshIcon, MagicIcon } from "@shopify/polaris-icons";
 import { AuditChecklistView } from "../../audit/AuditChecklistView";
+import { InlineSeoFixForm } from "../../audit/InlineSeoFixForm";
 import { applySeoQuickFix, isAutoFixableRule } from "../../../utils/seoQuickFixer";
+import { SkeletonBox, SkeletonCircle, SkeletonPill } from "../../common/Skeleton";
 
 const ScoreGaugeCard = ({
   title,
@@ -28,8 +30,40 @@ const ScoreGaugeCard = ({
   const circumference = 2 * Math.PI * radius;
   const arcLength = (270 / 360) * circumference;
   const safeScore = Math.max(0, Math.min(100, Number(score) || 0));
-  const progressOffset = arcLength - (safeScore / 100) * arcLength;
-  const color = safeScore >= 80 ? "#16a34a" : safeScore >= 50 ? "#f59e0b" : "#ef4444";
+  const [displayScore, setDisplayScore] = useState(0);
+  const currentScoreRef = useRef(0);
+
+  useEffect(() => {
+    const startVal = currentScoreRef.current;
+    const endVal = safeScore;
+    if (startVal === endVal) return;
+
+    const duration = 850;
+    const startTime = performance.now();
+    let frameId;
+
+    const animate = (now) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextVal = Math.round(startVal + (endVal - startVal) * eased);
+
+      currentScoreRef.current = nextVal;
+      setDisplayScore(nextVal);
+
+      if (progress < 1) {
+        frameId = requestAnimationFrame(animate);
+      }
+    };
+
+    frameId = requestAnimationFrame(animate);
+    return () => {
+      if (frameId) cancelAnimationFrame(frameId);
+    };
+  }, [safeScore]);
+
+  const progressOffset = arcLength - (displayScore / 100) * arcLength;
+  const color = displayScore >= 80 ? "#16a34a" : displayScore >= 50 ? "#f59e0b" : "#ef4444";
 
   return (
     <button
@@ -83,7 +117,7 @@ const ScoreGaugeCard = ({
             strokeDashoffset={progressOffset}
             strokeLinecap="round"
             style={{
-              transition: "stroke-dashoffset 0.45s ease, stroke 0.25s ease",
+              transition: "stroke 0.25s ease",
             }}
           />
         </svg>
@@ -116,9 +150,10 @@ const ScoreGaugeCard = ({
               fontWeight: 800,
               color: "#18181b",
               lineHeight: "1",
+              fontVariantNumeric: "tabular-nums",
             }}
           >
-            {safeScore}
+            {displayScore}
           </span>
         </div>
       </div>
@@ -148,6 +183,9 @@ export function ScratchSidebarSeo({
   const [isScanning, setIsScanning] = useState(false);
   const [fixingKey, setFixingKey] = useState(null);
   const [scanError, setScanError] = useState(null);
+  const [showPasswordFix, setShowPasswordFix] = useState(false);
+  const [storefrontPasswordInput, setStorefrontPasswordInput] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
   const [scanNotice, setScanNotice] = useState(null);
   const [fixBanner, setFixBanner] = useState(null);
   const [customScanUrl, setCustomScanUrl] = useState(postData.liveUrl || "");
@@ -488,6 +526,94 @@ export function ScratchSidebarSeo({
     [customScanUrl, postData, blocks, onAuditPersisted, onUpdatePostData]
   );
 
+  const handleInlineSaveAndSync = useCallback(
+    async ({
+      ruleKey,
+      patchPostData = {},
+      nextBlocks = null,
+      createRedirect = false,
+      oldHandle = "",
+      message = "",
+    }) => {
+      setFixingKey(ruleKey);
+      setFixBanner(null);
+      try {
+        const mergedPostData = {
+          ...postData,
+          ...(patchPostData || {}),
+        };
+        const mergedBlocks = nextBlocks || blocks;
+
+        if (onApplyQuickFix) {
+          onApplyQuickFix({
+            patchPostData,
+            nextBlocks,
+          });
+        } else if (patchPostData && Object.keys(patchPostData).length > 0 && onUpdatePostData) {
+          onUpdatePostData(patchPostData);
+        }
+
+        let syncMsg = message || `Saved fix for ${ruleKey}.`;
+        try {
+          const syncRes = await fetch("/api/blogs/sync-seo-fix", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              blogId: postData.id || postData._id || null,
+              shopifyArticleId: postData.shopifyArticleId || null,
+              postData: mergedPostData,
+              patchPostData,
+              blocks: mergedBlocks,
+              createRedirect,
+              oldHandle,
+              blogHandle: postData.blogHandle || "news",
+            }),
+          });
+          const syncData = await syncRes.json().catch(() => ({}));
+          if (syncData?.shopifySynced) {
+            syncMsg = `${syncMsg} (Saved to DB & synced to Shopify)`;
+            await new Promise((r) => setTimeout(r, 600));
+          } else if (syncData?.dbSaved) {
+            syncMsg = `${syncMsg} (Saved to DB)`;
+          }
+        } catch {
+          // Ignore 
+        }
+
+        setFixBanner(syncMsg);
+        await handleRunScan({
+          overridePostData: mergedPostData,
+          overrideBlocks: mergedBlocks,
+          preferDraft: !mergedPostData.liveUrl,
+        });
+      } finally {
+        setFixingKey(null);
+      }
+    },
+    [postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]
+  );
+
+  const handleSaveStorefrontPassword = useCallback(async () => {
+    if (!storefrontPasswordInput.trim()) return;
+    setSavingPassword(true);
+    try {
+      const res = await fetch("/api/shop/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storefrontPassword: storefrontPasswordInput.trim(),
+        }),
+      });
+      if (res.ok) {
+        setShowPasswordFix(false);
+        setFixBanner("Storefront Password saved to DB. Re-scanning live HTML...");
+        await handleRunScan();
+      }
+    } finally {
+      setSavingPassword(false);
+    }
+  }, [storefrontPasswordInput, handleRunScan]);
+
   const handleQuickFixItem = useCallback(
     async (item) => {
       const ruleKey = item?.key || item?.id;
@@ -600,16 +726,16 @@ export function ScratchSidebarSeo({
         position: "relative",
       }}
     >
-      {/* Scrollable Audit Content */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarGutter: "stable",
           padding: "16px",
         }}
       >
         <BlockStack gap="400">
-          {/* Top Language Polaris Card */}
           <Card padding="300">
             <InlineStack gap="200" blockAlign="center" wrap={false}>
               <div style={{ flex: 1 }}>
@@ -626,7 +752,6 @@ export function ScratchSidebarSeo({
             </InlineStack>
           </Card>
 
-          {/* Search Optimization Header + Polaris Card */}
           <BlockStack gap="300">
             <InlineStack align="space-between" blockAlign="center">
               <Text variant="headingMd" as="h5">
@@ -672,10 +797,52 @@ export function ScratchSidebarSeo({
             )}
 
             {scanNotice && (
-              <Banner tone="info" onDismiss={() => setScanNotice(null)}>
+              <Banner
+                tone="info"
+                onDismiss={() => setScanNotice(null)}
+                action={
+                  /password/i.test(scanNotice)
+                    ? {
+                        content: showPasswordFix
+                          ? "Hide Password"
+                          : "Enter Password",
+                        onAction: () => setShowPasswordFix((v) => !v),
+                      }
+                    : undefined
+                }
+              >
                 <p>{scanNotice}</p>
               </Banner>
             )}
+
+            <Collapsible
+              open={showPasswordFix}
+              id="seo-storefront-password-collapsible"
+              transition={{ duration: "180ms", timingFunction: "ease-in-out" }}
+            >
+              <Card padding="300">
+                <BlockStack gap="200">
+                  <TextField
+                    label="Storefront Password"
+                    value={storefrontPasswordInput}
+                    onChange={setStorefrontPasswordInput}
+                    placeholder="Enter your Shopify storefront password"
+                    autoComplete="off"
+                  />
+                  <InlineStack align="end">
+                    <Button
+                      size="micro"
+                      variant="primary"
+                      loading={savingPassword}
+                      disabled={!storefrontPasswordInput.trim()}
+                      onClick={handleSaveStorefrontPassword}
+                    >
+                      Save &amp; Re-scan Live HTML
+                    </Button>
+                  </InlineStack>
+                </BlockStack>
+              </Card>
+            </Collapsible>
 
             {fixBanner && (
               <Banner tone="success" onDismiss={() => setFixBanner(null)}>
@@ -685,24 +852,48 @@ export function ScratchSidebarSeo({
 
             <Card padding="400">
               <BlockStack gap="300">
-                <InlineGrid columns={2} gap="300">
-                  <ScoreGaugeCard
-                    title="Google Search"
-                    shortLabel="SEO"
-                    score={activeAudit.seo.score}
-                    issueCount={seoIssueCount}
-                    active={activeTab === "seo"}
-                    onClick={() => setActiveTab("seo")}
-                  />
-                  <ScoreGaugeCard
-                    title="AI Search"
-                    shortLabel="GEO"
-                    score={activeAudit.geo.score}
-                    issueCount={geoIssueCount}
-                    active={activeTab === "geo"}
-                    onClick={() => setActiveTab("geo")}
-                  />
-                </InlineGrid>
+                {isScanning ? (
+                  <InlineGrid columns={2} gap="300">
+                    {[0, 1].map((idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          padding: "12px 10px",
+                          borderRadius: "10px",
+                          border: "1px solid #e4e4e7",
+                          backgroundColor: "#ffffff",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: "8px",
+                        }}
+                      >
+                        <SkeletonBox width="84px" height="14px" />
+                        <SkeletonCircle size={82} />
+                        <SkeletonBox width="56px" height="13px" />
+                      </div>
+                    ))}
+                  </InlineGrid>
+                ) : (
+                  <InlineGrid columns={2} gap="300">
+                    <ScoreGaugeCard
+                      title="Google Search"
+                      shortLabel="SEO"
+                      score={activeAudit.seo.score}
+                      issueCount={seoIssueCount}
+                      active={activeTab === "seo"}
+                      onClick={() => setActiveTab("seo")}
+                    />
+                    <ScoreGaugeCard
+                      title="AI Search"
+                      shortLabel="GEO"
+                      score={activeAudit.geo.score}
+                      issueCount={geoIssueCount}
+                      active={activeTab === "geo"}
+                      onClick={() => setActiveTab("geo")}
+                    />
+                  </InlineGrid>
+                )}
 
                 <Button
                   fullWidth
@@ -716,34 +907,108 @@ export function ScratchSidebarSeo({
             </Card>
           </BlockStack>
 
-          {/* Checklist Section Header + Polaris Card Collapsibles */}
-          <BlockStack gap="300">
-            <InlineStack align="space-between" blockAlign="center">
-              <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                {activeTab === "seo"
-                  ? `Google Search Checklist${seoIssueCount > 0 ? ` (${seoIssueCount} ${seoIssueCount === 1 ? "issue" : "issues"})` : ""}`
-                  : `AI Search Checklist${geoIssueCount > 0 ? ` (${geoIssueCount} ${geoIssueCount === 1 ? "issue" : "issues"})` : ""}`}
-              </Text>
-              {fixableActiveItems.length > 0 && (
-                <Button
-                  size="micro"
-                  icon={MagicIcon}
-                  loading={fixingKey === "__all__"}
-                  onClick={handleQuickFixAll}
-                >
-                  Quick fix all
-                </Button>
-              )}
-            </InlineStack>
+          {isScanning ? (
+            <BlockStack gap="300">
+              <InlineStack align="space-between" blockAlign="center">
+                <SkeletonBox width="165px" height="16px" />
+                <SkeletonPill width="84px" height="22px" />
+              </InlineStack>
 
-            <AuditChecklistView
-              key={activeTab}
-              checklist={currentChecklist}
-              compact
-              onQuickFix={handleQuickFixItem}
-              fixingKey={fixingKey}
-            />
-          </BlockStack>
+              <Card padding="400">
+                <BlockStack gap="300">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <InlineStack gap="200" blockAlign="center">
+                      <SkeletonCircle size={18} />
+                      <SkeletonBox width="120px" height="15px" />
+                    </InlineStack>
+                    <SkeletonBox width="16px" height="16px" />
+                  </InlineStack>
+
+                  {[0, 1, 2, 3].map((row) => (
+                    <div
+                      key={row}
+                      style={{
+                        paddingTop: "8px",
+                        borderTop: "1px solid #f1f5f9",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "6px",
+                      }}
+                    >
+                      <InlineStack gap="200" blockAlign="center">
+                        <SkeletonCircle size={8} />
+                        <SkeletonPill width="38px" height="18px" />
+                        <SkeletonBox width="180px" height="14px" />
+                      </InlineStack>
+                      <SkeletonBox width="85%" height="12px" />
+                      <InlineStack gap="200" blockAlign="center">
+                        <SkeletonBox width="64px" height="12px" />
+                        <SkeletonPill width="72px" height="22px" />
+                      </InlineStack>
+                    </div>
+                  ))}
+                </BlockStack>
+              </Card>
+
+              <Card padding="400">
+                <InlineStack align="space-between" blockAlign="center">
+                  <InlineStack gap="200" blockAlign="center">
+                    <SkeletonCircle size={18} />
+                    <SkeletonBox width="110px" height="15px" />
+                  </InlineStack>
+                  <SkeletonBox width="16px" height="16px" />
+                </InlineStack>
+              </Card>
+
+              <Card padding="400">
+                <InlineStack align="space-between" blockAlign="center">
+                  <InlineStack gap="200" blockAlign="center">
+                    <SkeletonCircle size={18} />
+                    <SkeletonBox width="130px" height="15px" />
+                  </InlineStack>
+                  <SkeletonBox width="16px" height="16px" />
+                </InlineStack>
+              </Card>
+            </BlockStack>
+          ) : (
+            <BlockStack gap="300">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text variant="bodySm" fontWeight="semibold" tone="subdued">
+                  {activeTab === "seo"
+                    ? `Google Search Checklist${seoIssueCount > 0 ? ` (${seoIssueCount} ${seoIssueCount === 1 ? "issue" : "issues"})` : ""}`
+                    : `AI Search Checklist${geoIssueCount > 0 ? ` (${geoIssueCount} ${geoIssueCount === 1 ? "issue" : "issues"})` : ""}`}
+                </Text>
+                {fixableActiveItems.length > 0 && (
+                  <Button
+                    size="micro"
+                    icon={MagicIcon}
+                    loading={fixingKey === "__all__"}
+                    onClick={handleQuickFixAll}
+                  >
+                    Quick fix all
+                  </Button>
+                )}
+              </InlineStack>
+
+              <AuditChecklistView
+                key={activeTab}
+                checklist={currentChecklist}
+                compact
+                onQuickFix={handleQuickFixItem}
+                fixingKey={fixingKey}
+                canInlineFix={isAutoFixableRule}
+                renderInlineFix={(item, { close }) => (
+                  <InlineSeoFixForm
+                    item={item}
+                    postData={postData}
+                    blocks={blocks}
+                    onSaveAndSync={handleInlineSaveAndSync}
+                    onClose={close}
+                  />
+                )}
+              />
+            </BlockStack>
+          )}
         </BlockStack>
       </div>
     </div>

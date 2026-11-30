@@ -123,18 +123,18 @@ export function ScratchSidebarExport({ postData, onChange }) {
         />
       </div>
 
-      {/* Scrollable Content */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarGutter: "stable",
           padding: "16px",
           display: "flex",
           flexDirection: "column",
           gap: "16px",
         }}
       >
-        {/* Title */}
         <Text variant="headingSm" as="h3" fontWeight="bold">
           Social Share
         </Text>
@@ -149,7 +149,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
           </Banner>
         )}
 
-        {/* Warning / Status Card */}
         {!appEmbedEnabled ? (
           <div
             style={{
@@ -159,7 +158,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
               boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
             }}
           >
-            {/* Amber/Yellow Top Section */}
             <div
               style={{
                 backgroundColor: "#f59e0b",
@@ -185,7 +183,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
               </div>
             </div>
 
-            {/* Card Action Area */}
             <div
               style={{
                 padding: "12px 16px",
@@ -240,7 +237,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
           </div>
         )}
 
-        {/* Checkbox: Show Social Media Sharing Buttons */}
         <div
           style={{
             opacity: appEmbedEnabled ? 1 : 0.6,
@@ -255,7 +251,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
           />
         </div>
 
-        {/* Detailed Sharing Settings when enabled */}
         {appEmbedEnabled && socialConfig.showShareButtons && (
           <BlockStack gap="300">
             <Divider />
