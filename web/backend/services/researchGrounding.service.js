@@ -7,6 +7,10 @@ import {
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+// Shared numeric + technical/measurement unit pattern used for both extraction and verification
+export const NUMERIC_SPEC_REGEX_SOURCE =
+  "\\b(\\d+(?:[.,]\\d+)?)\\s*(?:x|lần|times|giờ|h\\b|ngày|tháng|năm|tuần|phút|giây|mah|dpi|hz|gram|g\\b|kg|mm|cm|inch(?:es)?|nits?|watts?|w\\b|atm|mg|ml|spf|nút|buttons?|hours?|days?|months?|years?|triệu|nghìn|đồng|vnđ|k\\b)";
+
 // In-memory cache for Serper.dev Page 1 SERP results (20m TTL to preserve credits)
 const serperResultCache = new Map();
 
@@ -369,8 +373,10 @@ export async function fetchAndExtractArticleEvidence(
       )
     );
 
-    const hasNumericOrUnitRe =
-      /\d+(?:[.,]\d+)?\s*(?:%|dpi|hz|mah|gram|g\b|kg|mm|cm|giờ|h\b|phút|giây|mg|ml|spf|pa\+|iso|fda|triệu|nghìn|đồng|vnđ|usd|\$|năm|tuần|ngày|nút|k\b)/i;
+    const hasNumericOrUnitRe = new RegExp(
+      `\\d+(?:[.,]\\d+)?\\s*(?:%|pa\\+|iso|fda|usd|\\$)|${NUMERIC_SPEC_REGEX_SOURCE}`,
+      "i"
+    );
     const hasFactCueRe =
       /\b(?:nghiên cứu|thử nghiệm|khảo sát|theo |chứng nhận|tiêu chuẩn|thông số|độ phân giải|trọng lượng|thời lượng|dung lượng|tỉ lệ|tỷ lệ|study|research|test|spec|certified|standard|report|according to|benchmark)\b/i;
     const noiseRe =
