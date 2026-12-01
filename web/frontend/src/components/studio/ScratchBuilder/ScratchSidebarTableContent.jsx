@@ -47,7 +47,6 @@ export function ScratchSidebarTableContent({
     });
   };
 
-  // Extract detected headings from blocks
   const getDetectedHeadings = () => {
     const excluded = (toc.excludedHeadingTypes || []).map((t) => t.toLowerCase());
     return blocks
@@ -105,7 +104,6 @@ export function ScratchSidebarTableContent({
         });
         setStatusFeedback("Applied Global Table of Contents style!");
       } else {
-        // Apply high-converting standard default global type
         const defaultGlobal = {
           enabled: true,
           title: "Table of Contents",
@@ -176,7 +174,6 @@ export function ScratchSidebarTableContent({
         position: "relative",
       }}
     >
-      {/* Sticky Language Selector Bar */}
       <div
         style={{
           position: "sticky",
@@ -208,18 +205,18 @@ export function ScratchSidebarTableContent({
         />
       </div>
 
-      {/* Scrollable Form Content */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarGutter: "stable",
           padding: "16px",
           display: "flex",
           flexDirection: "column",
           gap: "16px",
         }}
       >
-        {/* Header with Title & Quick Action Icons */}
         <InlineStack align="space-between" blockAlign="center">
           <Text variant="headingSm" as="h3" fontWeight="bold">
             Table Content
@@ -269,7 +266,6 @@ export function ScratchSidebarTableContent({
           </Box>
         )}
 
-        {/* Checkbox to Toggle Table of Contents */}
         <Checkbox
           label="Show Table of Content in article"
           checked={Boolean(toc.enabled)}
@@ -282,7 +278,6 @@ export function ScratchSidebarTableContent({
           </Text>
         ) : (
           <BlockStack gap="300">
-            {/* Title */}
             <TextField
               label="Title"
               value={toc.title !== undefined ? toc.title : "Table of Contents"}
@@ -291,7 +286,6 @@ export function ScratchSidebarTableContent({
               autoComplete="off"
             />
 
-            {/* Text Color */}
             <BlockStack gap="100">
               <Text variant="bodySm" tone="subdued">
                 Text color
@@ -330,7 +324,6 @@ export function ScratchSidebarTableContent({
               </InlineStack>
             </BlockStack>
 
-            {/* Numbering / List Style */}
             <Select
               label="Numbering / List style"
               options={listStyleOptions}
@@ -338,7 +331,6 @@ export function ScratchSidebarTableContent({
               onChange={(val) => updateToc({ listStyle: val })}
             />
 
-            {/* Indentation */}
             <Select
               label="Indentation"
               options={indentationOptions}
@@ -346,7 +338,6 @@ export function ScratchSidebarTableContent({
               onChange={(val) => updateToc({ indentation: val })}
             />
 
-            {/* Layout */}
             <Select
               label="Layout"
               options={layoutOptions}
@@ -354,14 +345,12 @@ export function ScratchSidebarTableContent({
               onChange={(val) => updateToc({ layout: val })}
             />
 
-            {/* Collapsible */}
             <Checkbox
               label="Collapsible"
               checked={Boolean(toc.collapsible)}
               onChange={(val) => updateToc({ collapsible: val })}
             />
 
-            {/* Exclude Heading Types */}
             <TextField
               label="Exclude heading types"
               value={
@@ -377,7 +366,6 @@ export function ScratchSidebarTableContent({
               }
             />
 
-            {/* Headings List Section */}
             <BlockStack gap="150">
               <InlineStack align="space-between" blockAlign="center">
                 <Text variant="bodySm" fontWeight="bold">
@@ -450,7 +438,6 @@ export function ScratchSidebarTableContent({
         )}
       </div>
 
-      {/* Exclude Heading Types Modal */}
       <Modal
         open={isExcludeModalOpen}
         onClose={() => setIsExcludeModalOpen(false)}

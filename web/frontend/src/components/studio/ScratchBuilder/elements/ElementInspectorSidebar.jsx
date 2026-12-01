@@ -381,6 +381,8 @@ export function ElementInspectorSidebar({
         flexShrink: 0,
         boxSizing: "border-box",
         overflowY: "auto",
+        overflowX: "hidden",
+        scrollbarGutter: "stable",
         userSelect: "none",
       }}
     >

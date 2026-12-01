@@ -75,7 +75,14 @@ export default function Auth() {
             if (data.token) {
                 localStorage.setItem("bg_auth_token", data.token);
                 localStorage.setItem("bg_user", JSON.stringify(data.user));
-                navigate("/studio");
+
+                if (data.requireShopifyOAuth && data.shopifyOAuthUrl) {
+                    const redirectParam = encodeURIComponent("/");
+                    window.location.href = `${data.shopifyOAuthUrl}&redirect=${redirectParam}`;
+                    return;
+                }
+
+                navigate("/");
             }
         } catch (err) {
             setErrorMessage(err.message);

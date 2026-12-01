@@ -440,13 +440,16 @@ export const compileDraftToHtml = ({
   }
 
   if (postData.enableOrgSchema) {
+    const customSameAs = Array.isArray(postData.sameAs) && postData.sameAs.length > 0
+      ? postData.sameAs
+      : [`https://${cleanHost}`];
     scripts.push(
       `<script type="application/ld+json">${JSON.stringify({
         "@context": "https://schema.org",
         "@type": "Organization",
         name: cleanHost.replace(/\.myshopify\.com$/i, ""),
         url: `https://${cleanHost}`,
-        sameAs: [`https://${cleanHost}`],
+        sameAs: customSameAs,
       })}</script>`
     );
   }
@@ -469,10 +472,16 @@ export const compileDraftToHtml = ({
     );
   }
 
-  const bodyHtml =
+  const rawBodyHtml =
     bodyChunks.length > 0
       ? bodyChunks.join("\n")
       : postData.bodyHtml || postData.content || "";
+  const cleanBodyHtml = rawBodyHtml
+    .replace(/<!--\s*bloggenius-schema-start\s*-->[\s\S]*?<!--\s*bloggenius-schema-end\s*-->/gi, "")
+    .trim();
+  const schemaBlock = `<!-- bloggenius-schema-start -->\n${scripts.join("\n")}\n<!-- bloggenius-schema-end -->`;
+  const articleBodyWithSchemas = `${cleanBodyHtml}\n${schemaBlock}`.trim();
+  const bodyHtml = cleanBodyHtml;
 
   const html = `<!doctype html>
 <html lang="${escapeHtml(postData.language || "en")}">
@@ -520,7 +529,7 @@ export const compileDraftToHtml = ({
 </body>
 </html>`;
 
-  return { html, syntheticUrl };
+  return { html, syntheticUrl, articleBodyWithSchemas };
 };
 
 const flattenJsonLdNodes = (parsed) => {

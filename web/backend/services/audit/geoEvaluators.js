@@ -9,9 +9,8 @@ export const CORE6_GEO_WEIGHTS = {
 
 export const FULL13_GEO_WEIGHTS = {
   aiCrawlers: 25,
-  llmsTxt: 5,
   ssr_html_readability: 5,
-  ai_meta_directives: 0, // Gate check
+  ai_meta_directives: 0,
   articleSchema: 15,
   faqSchema: 15,
   org_entity_schema: 5,
@@ -20,7 +19,8 @@ export const FULL13_GEO_WEIGHTS = {
   question_headings: 3,
   fact_citation_density: 2,
   postRefreshed: 5,
-  author_eeat_signals: 5,
+  author_eeat_signals: 10,
+  comparison_transparency: 5,
 };
 
 const makeGeoItem = ({
@@ -68,9 +68,6 @@ const computeWeightedScore = (criteriaList, weightMap) => {
   return maxWeight > 0 ? Math.round((achievedWeight / maxWeight) * 100) : 100;
 };
 
-/**
- * Evaluates all 13 GEO criteria for AI Search Readiness.
- */
 export const evaluateGeoCriteria = ({
   signals,
   domainSignals,
@@ -91,26 +88,21 @@ export const evaluateGeoCriteria = ({
   const robotsInfo = domainSignals?.robots;
   const llmsInfo = domainSignals?.llms;
 
-  // 1. aiCrawlers
   const aiPass = !robotsInfo || robotsInfo.aiCrawlersUnblocked;
   const blockedBots = robotsInfo?.blockedAiBots || [];
 
-  // 2. llmsTxt
   const llmsPass = !llmsInfo || llmsInfo.exists;
 
-  // 3. ssr_html_readability
   const rawWords = rawHtmlStats?.wordCount ?? signals.wordCount;
   const rawHasH1 = rawHtmlStats?.hasH1 ?? signals.h1List.length > 0;
   const ssrPass = rawWords >= 200 && rawHasH1;
 
-  // 4. ai_meta_directives (Gate)
   const combinedRobots = [...signals.metaRobots, signals.xRobotsTag].join(" ");
   const hasAiBlockDirective = /\b(noai|noimageai|nosnippet|noindex)\b/i.test(
     combinedRobots
   );
   const aiMetaGatePass = !fetchMeta.isBlocked && !hasAiBlockDirective;
 
-  // 5. articleSchema (or Product schema for product pages)
   const hasPrimarySchema =
     pageType === "product"
       ? Boolean(signals.productNode)
@@ -120,7 +112,6 @@ export const evaluateGeoCriteria = ({
             (signals.articleNode.datePublished || signals.articleNode.dateModified)
         );
 
-  // 6. faqSchema
   const hasFaqSchema = Boolean(
     signals.faqNode &&
       Array.isArray(signals.faqNode.mainEntity) &&
@@ -129,33 +120,57 @@ export const evaluateGeoCriteria = ({
       )
   );
 
-  // 7. org_entity_schema
   const hasOrgEntity = Boolean(
     (signals.orgNode && signals.orgNode.name && signals.hasSameAs) ||
       (signals.articleNode?.publisher?.name && signals.hasSameAs)
   );
 
-  // 8. summaryBlock
   const hasSummary = signals.hasSummaryBlock;
 
-  // 9. geoContentTypes
   const hasGeoTypes = signals.hasStructuredTable || signals.hasStructuredList;
 
-  // 10. question_headings
   const hasQuestionHeadings = signals.questionHeadings.length >= 1;
 
-  // 11. fact_citation_density
   const hasFactsOrCitations =
     signals.numericFactCount >= 2 || signals.articleOutboundCitations >= 1;
 
-  // 12. postRefreshed (<= 90 days)
   const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
   const isFresh =
     typeof signals.freshnessTimestamp === "number" &&
     Date.now() - signals.freshnessTimestamp <= ninetyDaysMs;
 
-  // 13. author_eeat_signals
-  const hasAuthorEeat = Boolean(signals.authorName);
+  const resolvedAuthorName = (
+    typeof signals.authorName === "string"
+      ? signals.authorName
+      : signals.authorName?.name || ""
+  ).trim();
+  const GENERIC_AUTHOR_NAMES = new Set([
+    "admin",
+    "administrator",
+    "editorial",
+    "editorial team",
+    "nhóm biên tập",
+    "team",
+    "store default",
+    "default",
+    "default (store default)",
+    "bloggenius",
+    "staff",
+    "guest",
+    "author",
+  ]);
+  const isGenericAuthor =
+    !resolvedAuthorName ||
+    GENERIC_AUTHOR_NAMES.has(resolvedAuthorName.toLowerCase());
+  const hasAuthorEeat = Boolean(resolvedAuthorName && !isGenericAuthor);
+
+  const titleAndKw = `${signals.titles?.[0] || ""} ${signals.h1List?.[0] || ""} ${options?.focusKeyword || ""}`;
+  const isComparisonPost =
+    /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
+      titleAndKw
+    );
+  const hasComparisonTransparency =
+    hasGeoTypes && (mode === "draft" ? true : isFresh);
 
   const criteriaList = [
     makeGeoItem({
@@ -168,17 +183,6 @@ export const evaluateGeoCriteria = ({
       msgPass: "robots.txt allows AI search crawlers (GPTBot, ClaudeBot, PerplexityBot)",
       msgFail: `robots.txt blocks AI crawlers (${blockedBots.join(", ")})`,
       hint: "Allow GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, and Google-Extended in robots.txt.",
-    }),
-    makeGeoItem({
-      key: "llmsTxt",
-      label: "LLMs.txt",
-      targetType: "both",
-      passed: llmsPass,
-      bucket: "other",
-      weight: FULL13_GEO_WEIGHTS.llmsTxt,
-      msgPass: "Valid /llms.txt found at root domain",
-      msgFail: "Missing /llms.txt file",
-      hint: "Add an /llms.txt Markdown index at your root domain for LLM discovery.",
     }),
     makeGeoItem({
       key: "ssr_html_readability",
@@ -302,10 +306,26 @@ export const evaluateGeoCriteria = ({
       passed: hasAuthorEeat,
       bucket: "other",
       weight: FULL13_GEO_WEIGHTS.author_eeat_signals,
-      msgPass: `Author credited (${signals.authorName})`,
-      msgFail: "Missing verified author attribution",
-      hint: "Assign a named author (and Person schema) instead of generic store defaults.",
+      msgPass: `Verified author credited (${resolvedAuthorName})`,
+      msgFail: isGenericAuthor && resolvedAuthorName
+        ? `Generic author name "${resolvedAuthorName}" hurts E-E-A-T trust`
+        : "Missing verified real author attribution",
+      hint: "Use a real named author with bio & Person schema (never generic names like \"Admin\", \"Editorial Team\", or \"Store Default\").",
     }),
+    ...(isComparisonPost
+      ? [
+          makeGeoItem({
+            key: "comparison_transparency",
+            label: "Comparison Transparency",
+            passed: hasComparisonTransparency,
+            bucket: "other",
+            weight: FULL13_GEO_WEIGHTS.comparison_transparency,
+            msgPass: "Comparison article includes structured tables/lists and fresh date signals",
+            msgFail: "Comparison/review post missing structured comparison table or fresh criteria",
+            hint: "On comparison/best-of posts, include a clear comparison table, evaluation criteria, and updated date for higher AI citation odds.",
+          }),
+        ]
+      : []),
   ];
 
   const fullScore = computeWeightedScore(criteriaList, FULL13_GEO_WEIGHTS);

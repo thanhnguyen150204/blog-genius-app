@@ -419,18 +419,18 @@ export function ScratchSidebarPostSettings({
         />
       </div>
 
-      {/* Scrollable Form Content */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarGutter: "stable",
           padding: "16px",
           display: "flex",
           flexDirection: "column",
           gap: "20px",
         }}
       >
-        {/* Post Visibility */}
         <BlockStack gap="150">
           <Text variant="headingSm" as="h3" fontWeight="bold">
             Post
@@ -484,9 +484,7 @@ export function ScratchSidebarPostSettings({
                     onChange={(newVal) => onChange({ setVisibilityDate: newVal })}
                   />
 
-                  {/* Date Picker and Time Picker always displayed when Hidden */}
                   <BlockStack gap="200">
-                    {/* Date Picker Input & Popover */}
                     <div
                       ref={datePopoverRef}
                       style={{ position: "relative", width: "100%" }}
@@ -575,7 +573,6 @@ export function ScratchSidebarPostSettings({
                       )}
                     </div>
 
-                    {/* Time Picker Input & Popover */}
                     <div
                       ref={timePopoverRef}
                       style={{ position: "relative", width: "100%" }}
@@ -712,7 +709,6 @@ export function ScratchSidebarPostSettings({
           </BlockStack>
         </BlockStack>
 
-        {/* Featured Image */}
         <BlockStack gap="200">
           <InlineStack align="space-between">
             <Text variant="bodySm" fontWeight="bold">

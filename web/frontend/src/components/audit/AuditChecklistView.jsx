@@ -113,9 +113,12 @@ function ChecklistBucket({
   compact = false,
   onQuickFix = null,
   fixingKey = null,
+  renderInlineFix = null,
+  canInlineFix = null,
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen && items.length > 0);
   const [expandedDetails, setExpandedDetails] = useState({});
+  const [openFixKey, setOpenFixKey] = useState(null);
   const collapsibleId = useId();
 
   useEffect(() => {
@@ -124,6 +127,10 @@ function ChecklistBucket({
 
   const toggleDetail = (key) => {
     setExpandedDetails((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleInlineFix = (key) => {
+    setOpenFixKey((prev) => (prev === key ? null : key));
   };
 
   const dotColor =
@@ -192,78 +199,97 @@ function ChecklistBucket({
                   label && msg && label.toLowerCase() === msg.toLowerCase();
 
                 return (
-                  <BlockStack key={itemKey} gap="100">
+                  <div
+                    key={itemKey}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "4px",
+                      paddingBottom: idx < items.length - 1 ? "10px" : "0",
+                      borderBottom:
+                        idx < items.length - 1 ? "1px solid #f1f5f9" : "none",
+                    }}
+                  >
                     <div
                       style={{
                         display: "flex",
                         alignItems: "flex-start",
+                        justifyContent: "space-between",
                         gap: "8px",
-                        fontSize: "13px",
-                        lineHeight: "1.45",
                       }}
                     >
-                      <span
+                      <div
                         style={{
-                          display: "inline-block",
-                          width: "4px",
-                          height: "4px",
-                          minWidth: "4px",
-                          borderRadius: "999px",
-                          backgroundColor: dotColor,
-                          marginTop: "8px",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          minWidth: 0,
+                          flex: 1,
                         }}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        {badge && (
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              padding: "0 6px",
-                              marginRight: "6px",
-                              height: "18px",
-                              borderRadius: "5px",
-                              fontSize: "10.5px",
-                              fontWeight: 600,
-                              backgroundColor: badge.bg,
-                              color: badge.color,
-                              verticalAlign: "middle",
-                            }}
-                          >
-                            {badge.label}
-                          </span>
-                        )}
-                        {label && !isSameText ? (
-                          <>
-                            <Text as="span" variant="bodyMd" fontWeight="semibold">
-                              {label}
-                            </Text>{" "}
-                            <Text as="span" variant="bodyMd" tone="subdued">
-                              {msg}
-                            </Text>
-                          </>
-                        ) : (
-                          <Text as="span" variant="bodyMd" fontWeight="semibold">
-                            {msg || label}
-                          </Text>
-                        )}
-                        {typeof item.weight === "number" && item.weight > 0 && (
-                          <Text as="span" variant="bodyXs" tone="subdued">
-                            {" "}({item.weight}%)
-                          </Text>
-                        )}
-                        {tone !== "success" &&
-                          typeof item.lostScore === "number" &&
-                          item.lostScore > 0 && (
-                          <Text as="span" variant="bodyXs" tone="critical">
-                            {" "}(-{item.lostScore} pts)
-                          </Text>
-                        )}
+                      >
+                        <span
+                          style={{
+                            display: "inline-block",
+                            width: "6px",
+                            height: "6px",
+                            minWidth: "6px",
+                            borderRadius: "999px",
+                            backgroundColor: dotColor,
+                          }}
+                        />
+                        <span
+                          style={{
+                            fontSize: "13px",
+                            fontWeight: 600,
+                            color: "#0f172a",
+                            lineHeight: "1.35",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          {label || msg}
+                        </span>
                       </div>
+
+                      {badge && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            padding: "0 6px",
+                            height: "18px",
+                            borderRadius: "5px",
+                            fontSize: "10.5px",
+                            fontWeight: 600,
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            flexShrink: 0,
+                            marginTop: "1px",
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                      )}
                     </div>
 
-                    {(hasDetails || (tone !== "success" && onQuickFix && isAutoFixableRule(itemKey))) && (
-                      <div style={{ paddingLeft: "12px" }}>
+                    {label && msg && !isSameText && (
+                      <div
+                        style={{
+                          paddingLeft: "14px",
+                          fontSize: "12px",
+                          color: "#64748b",
+                          lineHeight: "1.45",
+                          wordBreak: "break-word",
+                        }}
+                      >
+                        {msg}
+                      </div>
+                    )}
+
+                    {(hasDetails ||
+                      (tone !== "success" &&
+                        ((renderInlineFix && (!canInlineFix || canInlineFix(itemKey))) ||
+                          (onQuickFix && isAutoFixableRule(itemKey))))) && (
+                      <div style={{ paddingLeft: "14px", marginTop: "2px" }}>
                         <InlineStack gap="300" blockAlign="center">
                           {hasDetails && (
                             <Button
@@ -275,6 +301,19 @@ function ChecklistBucket({
                             </Button>
                           )}
                           {tone !== "success" &&
+                            renderInlineFix &&
+                            (!canInlineFix || canInlineFix(itemKey)) ? (
+                            <Button
+                              size="micro"
+                              icon={MagicIcon}
+                              pressed={openFixKey === itemKey}
+                              loading={fixingKey === itemKey}
+                              onClick={() => toggleInlineFix(itemKey)}
+                            >
+                              {openFixKey === itemKey ? "Close fix" : "Fix"}
+                            </Button>
+                          ) : (
+                            tone !== "success" &&
                             onQuickFix &&
                             isAutoFixableRule(itemKey) && (
                               <Button
@@ -285,15 +324,43 @@ function ChecklistBucket({
                               >
                                 Quick fix
                               </Button>
-                            )}
+                            )
+                          )}
                         </InlineStack>
                       </div>
                     )}
 
+                    {tone !== "success" &&
+                      renderInlineFix &&
+                      (!canInlineFix || canInlineFix(itemKey)) && (
+                        <Collapsible
+                          open={openFixKey === itemKey}
+                          id={`inline-fix-${collapsibleId}-${idx}`}
+                          transition={{ duration: "180ms", timingFunction: "ease-in-out" }}
+                        >
+                          {openFixKey === itemKey && (
+                            <div
+                              style={{
+                                marginLeft: "14px",
+                                marginTop: "6px",
+                                padding: "10px 12px",
+                                backgroundColor: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: "8px",
+                              }}
+                            >
+                              {renderInlineFix(item, {
+                                close: () => setOpenFixKey(null),
+                              })}
+                            </div>
+                          )}
+                        </Collapsible>
+                      )}
+
                     {expandedDetails[itemKey] && (
                       <div
                         style={{
-                          marginLeft: "12px",
+                          marginLeft: "14px",
                           padding: "8px 10px",
                           backgroundColor: "#f3f4f6",
                           borderRadius: "6px",
@@ -307,7 +374,7 @@ function ChecklistBucket({
                         {renderEvidenceItems(item.data)}
                       </div>
                     )}
-                  </BlockStack>
+                  </div>
                 );
               })}
             </BlockStack>
@@ -323,6 +390,8 @@ export function AuditChecklistView({
   compact = false,
   onQuickFix = null,
   fixingKey = null,
+  renderInlineFix = null,
+  canInlineFix = null,
 }) {
   const common = checklist?.common || [];
   const other = checklist?.other || [];
@@ -338,6 +407,8 @@ export function AuditChecklistView({
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
+        renderInlineFix={renderInlineFix}
+        canInlineFix={canInlineFix}
       />
       <ChecklistBucket
         title="Other errors"
@@ -347,6 +418,8 @@ export function AuditChecklistView({
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
+        renderInlineFix={renderInlineFix}
+        canInlineFix={canInlineFix}
       />
       <ChecklistBucket
         title="Good"

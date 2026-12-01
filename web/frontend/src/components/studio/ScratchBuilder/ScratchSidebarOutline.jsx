@@ -9,6 +9,8 @@ export function ScratchSidebarOutline({ blocks = [], onMoveUp, onMoveDown, onDel
         backgroundColor: "#ffffff",
         borderRight: "1px solid #e4e4e7",
         overflowY: "auto",
+        overflowX: "hidden",
+        scrollbarGutter: "stable",
         height: "calc(100vh - 56px)",
         padding: "16px",
         display: "flex",

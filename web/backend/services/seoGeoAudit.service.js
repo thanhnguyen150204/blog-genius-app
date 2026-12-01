@@ -23,8 +23,12 @@ export const runSeoGeoAudit = async ({
   includeBrokenLinks = true,
   includeCwv = false,
 } = {}) => {
+  const startedAt = Date.now();
   const normalizedUrl = url ? normalizeInputUrl(url) : null;
   let mode = normalizedUrl ? "url" : "draft";
+  console.log(
+    `[SEO/GEO Audit] Start scan | mode=${mode} | shop=${shopDomain || "n/a"} | url=${normalizedUrl || "draft"} | keyword="${focusKeyword || postData?.keyword || ""}"`
+  );
   let fetchMeta = {
     httpStatus: 200,
     redirectChain: [],
@@ -43,6 +47,10 @@ export const runSeoGeoAudit = async ({
       let passwordAttempted = false;
       let passwordInvalid = false;
 
+      console.log(
+        `[SEO/GEO Audit] Live fetch | status=${fetched.httpStatus} | blocked=${fetched.isBlocked} | reason=${fetched.blockReason || "none"}`
+      );
+
       if (
         fetched.isBlocked &&
         fetched.blockReason === "Storefront is password-protected" &&
@@ -54,6 +62,9 @@ export const runSeoGeoAudit = async ({
         const savedPassword = shopRecord?.storefrontPassword?.trim();
         if (savedPassword) {
           passwordAttempted = true;
+          console.log(
+            `[SEO/GEO Audit] Storefront password found for ${shopDomain} -> authenticating...`
+          );
           const targetOrigin = new URL(normalizedUrl).origin;
           const cookieHeader = await authenticateStorefrontPassword(
             targetOrigin,
@@ -63,9 +74,19 @@ export const runSeoGeoAudit = async ({
             fetched = await fetchUrlWithRedirects(normalizedUrl, {
               cookieHeader,
             });
+            console.log(
+              `[SEO/GEO Audit] Storefront password auth SUCCESS | retry status=${fetched.httpStatus} | blocked=${fetched.isBlocked}`
+            );
           } else {
             passwordInvalid = true;
+            console.warn(
+              `[SEO/GEO Audit] Storefront password auth FAILED for ${shopDomain} (invalid password)`
+            );
           }
+        } else {
+          console.log(
+            `[SEO/GEO Audit] No storefrontPassword stored in DB for ${shopDomain}`
+          );
         }
       }
 
@@ -85,7 +106,6 @@ export const runSeoGeoAudit = async ({
           postData || (Array.isArray(blocks) && blocks.length > 0)
         );
         if (canFallbackToAdminOrDraft) {
-          // Use Shopify Admin GraphQL API (never blocked by storefront password) + editor content
           let adminPostData = postData ? { ...postData } : {};
           if (shopDomain && postData?.shopifyArticleId) {
             const adminArticle = await getShopArticleById(
@@ -106,6 +126,7 @@ export const runSeoGeoAudit = async ({
             : fetched.blockReason === "Storefront is password-protected"
             ? "Storefront is password-protected (add your Storefront Password in Settings to scan live HTML); audited via Shopify Admin API & editor content."
             : `${fetched.blockReason || "Live URL blocked"}; audited via Shopify Admin API & editor content.`;
+          console.log(`[SEO/GEO Audit] Fallback -> ${fallbackNote}`);
 
           const compiled = compileDraftToHtml({
             postData: adminPostData,
@@ -119,6 +140,9 @@ export const runSeoGeoAudit = async ({
               : "");
           finalUrl = adminPostData.liveUrl || finalUrl || compiled.syntheticUrl;
         } else {
+          console.warn(
+            `[SEO/GEO Audit] Blocked in ${Date.now() - startedAt}ms | reason=${fetched.blockReason} | url=${finalUrl}`
+          );
           return {
             success: false,
             blocked: true,
@@ -203,6 +227,16 @@ export const runSeoGeoAudit = async ({
       })
     ),
   ]);
+
+  const seoIssuesCount = Array.isArray(seo?.checks)
+    ? seo.checks.filter((c) => !c.passed).length
+    : seo?.issueCount ?? "?";
+  const geoIssuesCount = Array.isArray(geo?.checks)
+    ? geo.checks.filter((c) => !c.passed).length
+    : geo?.issueCount ?? "?";
+  console.log(
+    `[SEO/GEO Audit] Done in ${Date.now() - startedAt}ms | finalMode=${mode} | SEO=${seo?.score ?? "n/a"} (${seoIssuesCount} issues) | GEO=${geo?.score ?? "n/a"} (${geoIssuesCount} issues) | words=${signals.wordCount}`
+  );
 
   return {
     success: true,
