@@ -6,6 +6,7 @@ import {
   fetchGoogleNewsRss,
   resolveAndVerifyUrl,
   fetchAndExtractArticleEvidence,
+  NUMERIC_SPEC_REGEX_SOURCE,
   isGeminiConfigured,
   isSerperConfigured,
 } from "./researchGrounding.service.js";
@@ -82,9 +83,7 @@ export function hasQuantitativeOrStudyClaim(text = "") {
   const s = String(text || "");
   return (
     /\b\d+(?:[.,]\d+)?\s*%/.test(s) ||
-    /\b\d+(?:[.,]\d+)?\s*(?:x|lần|times|giờ|ngày|tháng|năm|tuần|phút|giây|mah|dpi|hz|gram|g\b|kg|mm|cm|mg|ml|spf|nút|buttons?|hours?|days?|months?|years?|triệu|nghìn|đồng|vnđ|k\b)/i.test(
-      s
-    ) ||
+    new RegExp(NUMERIC_SPEC_REGEX_SOURCE, "i").test(s) ||
     /\b(?:nghiên cứu|báo cáo|khảo sát|thử nghiệm lâm sàng|tạp chí|chứng nhận|tiêu chuẩn|số liệu|thống kê)\b/i.test(
       s
     ) ||
@@ -300,9 +299,7 @@ function extractNumericClaims(pointText = "") {
     m[1].replace(",", ".")
   );
   const specClaims = Array.from(
-    pointText.matchAll(
-      /\b(\d+(?:[.,]\d+)?)\s*(?:x|lần|times|giờ|ngày|tháng|năm|tuần|phút|giây|mah|dpi|hz|gram|g\b|kg|mm|cm|mg|ml|spf|nút|buttons?|hours?|days?|months?|years?|triệu|nghìn|đồng|vnđ|k\b)/gi
-    )
+    pointText.matchAll(new RegExp(NUMERIC_SPEC_REGEX_SOURCE, "gi"))
   ).map((m) => m[1].replace(",", "."));
 
   return {
@@ -621,7 +618,7 @@ Return ONLY valid JSON matching this exact schema:
 
 STRICT ANTI-HALLUCINATION & E-E-A-T RULES:
 1. ZERO FABRICATED STATS: NEVER invent percentages, sample sizes, battery specs, prices, clinical studies, or certifications from memory.
-2. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block below ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block.
+2. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block below ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source is a category/listicle page covering multiple models (e.g., Watch D2 vs Watch Fit vs Band 11), strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across different models!
 3. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a needed sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
 4. Provide 3-4 well-structured "key_talking_points" (prefer at least 2 grounded citations when sources contain real facts/specs, plus 1-2 practical editorial strategy points). Keep each point concise so it acts as a clear roadmap for the article writer.
 5. ${
