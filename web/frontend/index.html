@@ -16,7 +16,27 @@
       href="https://cdn.shopify.com/static/fonts/inter/v4/styles.css"
     />
     <meta name="shopify-api-key" content="%SHOPIFY_API_KEY%" />
-    <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+    <script>
+      // Synchronously load App Bridge ONLY inside Shopify Admin context to prevent standalone crash
+      (function () {
+        var searchParams = new URLSearchParams(window.location.search);
+        if (searchParams.get("standalone") === "true") return;
+
+        var hasShopParam = Boolean(searchParams.get("shop"));
+        var hasCachedConfig = false;
+        var isShopifyReferrer = false;
+        try {
+          hasCachedConfig = Boolean(window.sessionStorage.getItem("app-bridge-config"));
+        } catch (e) {}
+        try {
+          isShopifyReferrer = /admin\.shopify\.com|\.myshopify\.com/i.test(document.referrer || "");
+        } catch (e) {}
+
+        if (hasShopParam || hasCachedConfig || isShopifyReferrer) {
+          document.write('<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"><\/script>');
+        }
+      })();
+    </script>
     <title>BlogGenius</title>
   </head>
   <body>

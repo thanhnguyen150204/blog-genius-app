@@ -1,4 +1,3 @@
-// web/backend/services/titleGeneration.service.js
 
 import dns from "node:dns";
 import {
@@ -6,6 +5,7 @@ import {
   GENERATE_SINGLE_TITLE_PROMPT,
   GENERATE_TITLES_CLOUD_JSON_PROMPT,
 } from "../../graphql/constants/prompts/titlePrompts.js";
+import { generateGeminiContent } from "./geminiClient.service.js";
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -218,44 +218,20 @@ async function callCloudTitleFallback(params) {
     throw new Error("Fine-tuned title endpoint is unavailable and no cloud AI key is configured.");
   }
 
-  const candidateModels = ["gemini-flash-lite-latest", "gemini-flash-latest"];
-  let lastError = null;
+  const { text: raw } = await generateGeminiContent({
+    apiKey: geminiKey,
+    contents: prompt,
+    responseMimeType: "application/json",
+    temperature: 0.7,
+    timeoutMs: 20000,
+  });
 
-  for (const model of candidateModels) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.7,
-            },
-          }),
-          signal: AbortSignal.timeout(15000),
-        }
-      );
-
-      if (!res.ok) {
-        lastError = new Error(`Gemini (${model}) returned HTTP ${res.status}`);
-        continue;
-      }
-
-      const data = await res.json();
-      const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-      const titles = parseCloudTitlesJson(raw);
-      if (titles.length > 0) {
-        return { provider: "gemini-fallback", titles };
-      }
-    } catch (err) {
-      lastError = err;
-    }
+  const titles = parseCloudTitlesJson(raw || "{}");
+  if (titles.length > 0) {
+    return { provider: "gemini-fallback", titles };
   }
 
-  throw lastError || new Error("Failed to generate titles from Cloud fallback providers.");
+  throw new Error("Failed to generate titles from Cloud fallback providers.");
 }
 
 const TITLE_ANGLE_VARIANTS = [

@@ -1,14 +1,30 @@
-// web/backend/services/articleGeneration.service.js
 
-import dns from "node:dns";
-import { GENERATE_SECTION_PROMPT } from "../../graphql/constants/prompts/sectionPrompts.js";
+import {
+    SECTION_SYSTEM_INSTRUCTION,
+    GENERATE_SECTION_CACHE_CONTEXT,
+    GENERATE_SECTION_PROMPT,
+} from "../../graphql/constants/prompts/sectionPrompts.js";
+import {
+    resolveGeminiModels,
+    generateGeminiContent,
+    tryCreateGeminiContextCache,
+    deleteGeminiContextCache,
+} from "./geminiClient.service.js";
 import { generateFeaturedImageService } from "./imageGeneration.service.js";
 
-// Force IPv4 first to prevent network delay
-dns.setDefaultResultOrder("ipv4first");
+/**
+ * Strip markdown wrappers or accidental leading heading tags returned by LLM.
+ */
+function sanitizeSectionHtml(rawText = "") {
+    return String(rawText || "")
+        .replace(/^```html\s*/i, "")
+        .replace(/```$/g, "")
+        .replace(/^\s*<h[1-3][^>]*>[\s\S]*?<\/h[1-3]>\s*/i, "")
+        .trim();
+}
 
 /**
- * Service to execute sequential Section Chaining with rolling context
+ * Service to execute sequential Section Chaining with rolling context via @google/genai SDK
  */
 export async function generateArticleService({ brief = {}, outline = [], onProgress = null }) {
     const apiKey = process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
@@ -20,87 +36,121 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
         throw new Error("Article outline is required to generate content.");
     }
 
-    const candidateModels = ["gemini-flash-lite-latest", "gemini-flash-latest"];
+    const candidateModels = resolveGeminiModels();
+    const cacheTargetModel = process.env.GEMINI_CACHE_MODEL?.trim() || candidateModels[0];
+    const tokenTotals = { prompt: 0, output: 0, cached: 0 };
     const generatedBlocks = [];
     let previousSummary = "";
     let blockCounter = 1;
+    let activeCacheName = null;
 
-    for (let i = 0; i < outline.length; i++) {
-        const section = outline[i];
-        const prompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief);
+    // Attempt explicit context caching once before loop; falls back smoothly if unsupported or below token floor
+    const cacheAttempt = await tryCreateGeminiContextCache({
+        apiKey,
+        model: cacheTargetModel,
+        displayName: `article-${Date.now()}`,
+        systemInstruction: SECTION_SYSTEM_INSTRUCTION,
+        contents: [{ role: "user", parts: [{ text: GENERATE_SECTION_CACHE_CONTEXT(brief) }] }],
+        ttl: "600s",
+    });
 
-        // 1. Add heading block to canvas
-        generatedBlocks.push({
-            id: `b-${blockCounter++}`,
-            type: "heading",
-            level: section.level ? section.level.toLowerCase() : "h2",
-            text: section.title,
-        });
+    if (cacheAttempt.cacheName) {
+        activeCacheName = cacheAttempt.cacheName;
+        console.info(`[ArticleGen] Explicit cache created (${cacheAttempt.model}): ${activeCacheName}`);
+    } else {
+        console.info(`[ArticleGen] Explicit cache skipped (${cacheAttempt.reason}); running full prompt on ${candidateModels[0]}.`);
+    }
 
-        // 2. Call Gemini with retry mechanism
-        let sectionHtml = "";
-        for (const model of candidateModels) {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
-            let success = false;
+    try {
+        for (let i = 0; i < outline.length; i++) {
+            const section = outline[i];
+            const prompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
+                usingCache: Boolean(activeCacheName),
+            });
 
-            for (let attempt = 1; attempt <= 2; attempt++) {
-                try {
-                    const response = await fetch(url, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            contents: [{ parts: [{ text: prompt }] }],
-                            generationConfig: { temperature: 0.7 },
-                        }),
-                        signal: AbortSignal.timeout(20000),
-                    });
+            // 1. Add heading block to canvas
+            generatedBlocks.push({
+                id: `b-${blockCounter++}`,
+                type: "heading",
+                level: section.level ? section.level.toLowerCase() : "h2",
+                text: section.title,
+            });
 
-                    if (response.ok) {
-                        const data = await response.json();
-                        sectionHtml = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-                        // Strip markdown wrappers if any
-                        sectionHtml = sectionHtml.replace(/^```html\s*/i, "").replace(/```$/g, "").trim();
-                        success = true;
-                        break;
+            // 2. Call Gemini via official @google/genai service (gemini-4-hydrogen first + fallback)
+            let sectionHtml = "";
+            try {
+                const { text, usage } = await generateGeminiContent({
+                    apiKey,
+                    models: activeCacheName ? [cacheAttempt.model] : candidateModels,
+                    contents: prompt,
+                    cachedContent: activeCacheName || undefined,
+                    temperature: 0.7,
+                    timeoutMs: 15000,
+                });
+
+                tokenTotals.prompt += usage.promptTokenCount || 0;
+                tokenTotals.output += usage.candidatesTokenCount || 0;
+                tokenTotals.cached += usage.cachedContentTokenCount || 0;
+                sectionHtml = sanitizeSectionHtml(text);
+            } catch (err) {
+                // If an active explicit cache call failed mid-run, retry uncached across full candidate chain
+                if (activeCacheName) {
+                    try {
+                        const fallbackPrompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
+                            usingCache: false,
+                        });
+                        const { text, usage } = await generateGeminiContent({
+                            apiKey,
+                            models: candidateModels,
+                            contents: fallbackPrompt,
+                            temperature: 0.7,
+                            timeoutMs: 30000,
+                        });
+                        tokenTotals.prompt += usage.promptTokenCount || 0;
+                        tokenTotals.output += usage.candidatesTokenCount || 0;
+                        tokenTotals.cached += usage.cachedContentTokenCount || 0;
+                        sectionHtml = sanitizeSectionHtml(text);
+                    } catch (fallbackErr) {
+                        console.warn(`[ArticleGen] Section ${i + 1} failed after fallback:`, fallbackErr.message);
                     }
-
-                    if ([503, 429].includes(response.status) && attempt < 2) {
-                        await new Promise((r) => setTimeout(r, 800));
-                    }
-                } catch (e) {
-                    if (attempt < 2) await new Promise((r) => setTimeout(r, 800));
+                } else {
+                    console.warn(`[ArticleGen] Section ${i + 1} failed:`, err.message);
                 }
             }
 
-            if (success) break;
-        }
+            // 3. Fallback text if all models fail
+            if (!sectionHtml) {
+                sectionHtml = `<p>Comprehensive analysis and practical insights regarding ${section.title}.</p>`;
+            }
 
-        // 3. Fallback text if network drops
-        if (!sectionHtml) {
-            sectionHtml = `<p>Comprehensive analysis and practical insights regarding ${section.title}.</p>`;
-        }
+            // 4. Convert section HTML into Canvas paragraph blocks
+            const paragraphs = sectionHtml
+                .split(/<\/p>/i)
+                .map((p) => p.replace(/<p[^>]*>/i, "").trim())
+                .filter(Boolean);
 
-        // 4. Convert section HTML into Canvas paragraph blocks
-        const paragraphs = sectionHtml
-            .split(/<\/p>/i)
-            .map((p) => p.replace(/<p[^>]*>/i, "").trim())
-            .filter(Boolean);
-
-        paragraphs.forEach((pText) => {
-            generatedBlocks.push({
-                id: `b-${blockCounter++}`,
-                type: "paragraph",
-                text: pText,
+            paragraphs.forEach((pText) => {
+                generatedBlocks.push({
+                    id: `b-${blockCounter++}`,
+                    type: "paragraph",
+                    text: pText,
+                });
             });
-        });
 
-        // 5. Update rolling summary for next section (first 250 characters)
-        previousSummary = sectionHtml.replace(/<[^>]*>/g, " ").slice(0, 250).trim();
+            // 5. Update rolling summary for next section (first 250 characters)
+            previousSummary = sectionHtml.replace(/<[^>]*>/g, " ").slice(0, 250).trim();
 
-        if (onProgress) {
-            onProgress(i + 1, outline.length, section.title);
+            if (onProgress) {
+                onProgress(i + 1, outline.length, section.title);
+            }
         }
+    } finally {
+        await deleteGeminiContextCache({ apiKey, cacheName: activeCacheName });
     }
+
+    console.info(
+        `[ArticleGen] ${outline.length} sections | tokens in=${tokenTotals.prompt} (cached=${tokenTotals.cached}), out=${tokenTotals.output}`
+    );
 
     // Auto-generate featured image matching the blog topic if user did not upload one
     let featuredImage = brief.productImage || null;

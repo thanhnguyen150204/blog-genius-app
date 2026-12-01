@@ -1,3 +1,5 @@
+import { listGeminiModels } from "./geminiClient.service.js";
+
 export async function validateProviderApiKey(provider, apiKey) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return {
@@ -101,46 +103,33 @@ export async function validateProviderApiKey(provider, apiKey) {
       }
 
       case "google": {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`,
-          {
-            method: "GET",
-            signal: AbortSignal.timeout(10000),
-          }
-        );
-
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          return {
-            valid: false,
-            error: data.error?.message || `Google API error: HTTP ${response.status}`,
-          };
-        }
-
-        const rawList = data.models || [];
-        const geminiModels = rawList
-          .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
-          .map((m) => {
-            const id = m.name.replace(/^models\//, "");
+        try {
+          const geminiModels = await listGeminiModels({ apiKey: cleanKey, timeoutMs: 10000 });
+          if (geminiModels.length === 0) {
             return {
-              label: m.displayName ? `${m.displayName} (${id})` : id,
-              value: id,
+              valid: false,
+              error: "No generateContent-compatible Gemini models found for this key.",
             };
-          });
+          }
 
-        if (geminiModels.length === 0) {
+          return {
+            valid: true,
+            provider: "google",
+            models: geminiModels,
+          };
+        } catch (err) {
+          let readableError = err?.message || "Google API validation failed";
+          try {
+            const parsed = JSON.parse(readableError);
+            if (parsed?.error?.message) readableError = parsed.error.message;
+          } catch (_) {
+            // Keep raw message when non-JSON
+          }
           return {
             valid: false,
-            error: "No generateContent-compatible Gemini models found for this key.",
+            error: readableError,
           };
         }
-
-        return {
-          valid: true,
-          provider: "google",
-          models: geminiModels,
-        };
       }
 
       case "deepseek": {

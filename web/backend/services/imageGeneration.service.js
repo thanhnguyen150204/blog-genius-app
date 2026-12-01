@@ -1,6 +1,6 @@
-// web/backend/services/imageGeneration.service.js
 
 import dns from "node:dns";
+import { generateGeminiContent } from "./geminiClient.service.js";
 
 // Force IPv4 first to prevent network delay
 dns.setDefaultResultOrder("ipv4first");
@@ -20,41 +20,28 @@ const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /**
- * Helper to call Gemini text model and parse JSON safely
+ * Helper to call Gemini text model via @google/genai SDK and parse JSON safely
  */
 async function callGeminiJson(prompt, apiKey, maxOutputTokens = 200) {
   if (!apiKey) return null;
-  const candidateModels = ["gemini-flash-lite-latest", "gemini-flash-latest"];
-
-  for (const model of candidateModels) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens,
-          },
-        }),
-        signal: AbortSignal.timeout(7000),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (rawText) {
-          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            return JSON.parse(jsonMatch[0]);
-          }
-        }
+  try {
+    const { text } = await generateGeminiContent({
+      apiKey,
+      contents: prompt,
+      responseMimeType: "application/json",
+      temperature: 0.35,
+      maxOutputTokens,
+      timeoutMs: 12000,
+    });
+    const rawText = String(text || "").trim();
+    if (rawText) {
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        return JSON.parse(jsonMatch[0]);
       }
-    } catch (e) {
-      // Try next candidate model
     }
+  } catch (e) {
+    // Non-fatal: Bing/Openverse image discovery proceeds without LLM queries/ranking
   }
   return null;
 }
@@ -184,7 +171,7 @@ async function isImageUrlReachable(url) {
     }
     const ok = res.ok || res.status === 206;
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    res.body?.cancel?.().catch(() => {});
+    res.body?.cancel?.().catch(() => { });
     return ok && contentType.startsWith("image/") && !contentType.includes("svg");
   } catch {
     return false;

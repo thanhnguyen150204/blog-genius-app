@@ -1,29 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const host = process.env.HOST
-  ? process.env.HOST.replace(/https?:\/\//, "")
-  : "localhost";
-
-let hmrConfig;
-if (process.env.HOST && process.env.HOST !== "localhost") {
-  hmrConfig = {
-    protocol: "wss",
-    host: host,
-    port: parseInt(process.env.FRONTEND_PORT) || 8002,
-    clientPort: 443,
-  };
-} else if (process.env.FRONTEND_PORT) {
-  hmrConfig = {
-    protocol: "ws",
-    host: "localhost",
-    port: 64999,
-    clientPort: 64999,
-  };
-} else {
-  hmrConfig = undefined;
-}
-
 const backendPort = process.env.BACKEND_PORT || "3001";
 const proxyTarget = `http://127.0.0.1:${backendPort}`;
 
@@ -49,7 +26,8 @@ export default defineConfig({
   server: {
     host: "localhost",
     port: parseInt(process.env.FRONTEND_PORT) || 8002,
-    hmr: hmrConfig,
+    // Derive HMR host/protocol from browser URL at runtime to avoid reload loops on port 64999 or tunnel mismatch
+    hmr: process.env.DISABLE_HMR === "true" ? false : true,
     proxy: {
       "^/api(/|(\\?.*)?$)": {
         target: proxyTarget,

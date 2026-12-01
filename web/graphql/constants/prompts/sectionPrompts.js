@@ -1,14 +1,43 @@
 
+// Static system instructions used when explicit context caching is active
+export const SECTION_SYSTEM_INSTRUCTION = `You are an expert SEO/GEO content writer crafting an authoritative blog post.
+Write in-depth, non-repetitive content for the assigned section while maintaining seamless flow from previous sections.
+Always output clean, valid HTML fragments only (<p>, <ul>, <li>, <table>, <strong>) without markdown code blocks (\`\`\`html) or repeating the main heading tag.`;
+
+/**
+ * Build shared static article context stored in Gemini Explicit Context Cache
+ * when the prompt crosses the model's minimum token threshold.
+ * Teammates can append long product specs or brand guidelines via brief.referenceContext.
+ */
+export const GENERATE_SECTION_CACHE_CONTEXT = (brief = {}) => `=== 2. GLOBAL ARTICLE BRIEF ===
+- Primary Keyword: "${brief.keyword || brief.title || "general topic"}"
+- Target Audience: "${brief.target_audience || "General Readers"}"
+- Tone of Voice: "${brief.tone_of_voice || "Professional & Informative"}"${
+    brief.referenceContext
+        ? `\n\n=== REFERENCE KNOWLEDGE & BRAND GUIDELINES ===\n${brief.referenceContext}`
+        : ""
+}`;
+
 /**
  * Section Chaining Prompt Generator
- * Generates structured content for a single section with rolling context
+ * Keeps full rich original instructions; omits Global Brief only when served from active context cache.
  */
-export const GENERATE_SECTION_PROMPT = (section, previousSummary = "", brief = {}) => {
+export const GENERATE_SECTION_PROMPT = (
+    section,
+    previousSummary = "",
+    brief = {},
+    { usingCache = false } = {}
+) => {
+    const titleLower = (section.title || "").toLowerCase();
     const isIntro = section.level === "h1" || section.id === "sec-1";
-    const isFaq = section.title.toLowerCase().includes("faq") || section.title.toLowerCase().includes("frequently");
-    const isComparison = section.title.toLowerCase().includes("matrix") ||
-        section.title.toLowerCase().includes("comparison") ||
-        section.title.toLowerCase().includes("versus");
+    const isFaq = titleLower.includes("faq") || titleLower.includes("frequently");
+    const isComparison = titleLower.includes("matrix") ||
+        titleLower.includes("comparison") ||
+        titleLower.includes("versus");
+
+    const globalBriefBlock = usingCache
+        ? ""
+        : `\n${GENERATE_SECTION_CACHE_CONTEXT(brief)}\n`;
 
     return `
 You are an expert SEO/GEO content writer crafting an authoritative blog post.
@@ -18,12 +47,7 @@ Write the in-depth content for the following specific section of the article.
 - Heading Level: ${section.level ? section.level.toUpperCase() : "H2"}
 - Section Title: "${section.title}"
 - Goal/Description: "${section.description || "In-depth explanation and analysis"}"
-
-=== 2. GLOBAL ARTICLE BRIEF ===
-- Primary Keyword: "${brief.keyword || brief.title || "general topic"}"
-- Target Audience: "${brief.target_audience || "General Readers"}"
-- Tone of Voice: "${brief.tone_of_voice || "Professional & Informative"}"
-
+${globalBriefBlock}
 === 3. ROLLING CONTEXT (PREVIOUS SECTION SUMMARY) ===
 ${previousSummary ? `Previous section covered: "${previousSummary}"\nEnsure smooth transition and avoid repeating facts from above.` : "This is the opening section of the article. Start strong."}
 

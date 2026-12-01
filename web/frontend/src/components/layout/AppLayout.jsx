@@ -22,10 +22,20 @@ export function isEmbeddedInShopify() {
   }
 
   try {
-    return window.top !== window.self;
+    if (window.sessionStorage.getItem("app-bridge-config")) return true;
+  } catch (e) {}
+
+  try {
+    if (/admin\.shopify\.com|\.myshopify\.com/i.test(document.referrer || "")) {
+      return true;
+    }
+  } catch (e) {}
+
+  try {
+    return window.top !== window.self && Boolean(window.shopify?.environment?.embedded);
   } catch (e) {
-    // Cross-origin access blocked = inside an external iframe (Shopify Admin)
-    return true;
+    // Cross-origin iframe — treat as Shopify embedded only if App Bridge initialized
+    return Boolean(window.shopify?.environment?.embedded);
   }
 }
 
