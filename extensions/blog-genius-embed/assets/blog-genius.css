@@ -1,0 +1,165 @@
+/* BlogGenius Lightweight Storefront Reader & GEO Styles */
+.bg-reading-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0%;
+  height: 3px;
+  z-index: 9999;
+  pointer-events: none;
+  background: var(--bg-accent-color, #111827);
+  transition: width 0.08s linear;
+}
+
+.tpt-toc a {
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.tpt-toc a:hover,
+.tpt-toc a.is-active {
+  text-decoration: underline !important;
+  opacity: 0.9;
+}
+
+/* Fallback FAQ accordion CSS in case theme/Shopify strips inline <style> */
+.tptb-faq-answer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.28s ease, opacity 0.22s ease;
+}
+
+.tptb-faq-item.active .tptb-faq-answer {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.tptb-faq-answer-inner {
+  overflow: hidden;
+}
+
+.tptb-faq-item.active .tptb-faq-icon {
+  transform: rotate(180deg);
+}
+
+.tptb-faq-icon {
+  transition: transform 0.25s ease;
+  flex-shrink: 0;
+}
+
+/* Floating / Embed Social Share Fallback */
+.bg-social-share-bar {
+  margin: 24px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bg-social-share-bar__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #374151;
+  margin-right: 4px;
+}
+
+.bg-social-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  color: #ffffff;
+  border: none;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.bg-social-btn:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+}
+
+/* Author E-E-A-T App Block */
+.bg-author-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px 20px;
+  margin: 24px 0;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.bg-author-card__avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 20px;
+  color: #334155;
+}
+
+.bg-author-card__meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.bg-author-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.bg-author-card__name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+  text-decoration: none;
+}
+
+.bg-author-card__badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.bg-author-card__role {
+  font-size: 13px;
+  color: #475569;
+  margin-bottom: 6px;
+}
+
+.bg-author-card__bio {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #334155;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .bg-author-card {
+    flex-direction: column;
+    gap: 12px;
+  }
+}

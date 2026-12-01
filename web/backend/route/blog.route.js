@@ -2,6 +2,7 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import { verifyShopifySession } from "../middleware/shopifyAuth.middleware.js";
 import * as blogService from "../services/blog.service.js";
+import * as authorService from "../services/author.service.js";
 import * as shopifyGraphqlService from "../services/shopifyGraphql.service.js";
 import { compileDraftToHtml } from "../services/audit/htmlAndSchemaParser.helper.js";
 
@@ -28,14 +29,23 @@ router.post("/sync-seo-fix", async (req, res, next) => {
       Boolean(compiledBodyHtml) ||
       Array.isArray(blocks) ||
       Boolean(
-        patchPostData.enableBreadcrumbSchema ||
-          patchPostData.enableSiteNameSchema ||
-          patchPostData.enableOrgSchema ||
-          patchPostData.enableArticleSchema ||
-          patchPostData.embedOrgSchema ||
-          patchPostData.sameAs ||
-          patchPostData.hasAnswerBlock
+        patchPostData.enableBreadcrumbSchema !== undefined ||
+          patchPostData.enableSiteNameSchema !== undefined ||
+          patchPostData.enableOrgSchema !== undefined ||
+          patchPostData.enableArticleSchema !== undefined ||
+          patchPostData.embedOrgSchema !== undefined ||
+          patchPostData.sameAs !== undefined ||
+          patchPostData.hasAnswerBlock !== undefined ||
+          patchPostData.hasFaqSchema !== undefined ||
+          patchPostData.updatedAt !== undefined ||
+          patchPostData.author !== undefined ||
+          patchPostData.authorId !== undefined ||
+          patchPostData.authorProfile !== undefined
       );
+
+    const resolvedAuthor = await authorService
+      .resolveAuthorProfileForBlog(req.shopDomain, mergedPostData)
+      .catch(() => null);
 
     let finalBodyHtml = compiledBodyHtml;
     if (!finalBodyHtml && shouldCompileBody) {
@@ -43,23 +53,71 @@ router.post("/sync-seo-fix", async (req, res, next) => {
         postData: mergedPostData,
         blocks: Array.isArray(blocks) ? blocks : mergedPostData.blocks || [],
         shopDomain: req.shopDomain,
+        authorProfile: resolvedAuthor,
       });
       finalBodyHtml = compiled.articleBodyWithSchemas;
     }
 
-    // 1. Save to MongoDB
     const dbPatch = {};
     if (typeof patchPostData.title === "string") dbPatch.title = patchPostData.title;
     if (typeof patchPostData.seoTitle === "string") dbPatch.metaTitle = patchPostData.seoTitle;
     if (typeof patchPostData.metaDescription === "string") {
       dbPatch.metaDescription = patchPostData.metaDescription;
     }
-    if (typeof patchPostData.handle === "string") dbPatch.slug = patchPostData.handle;
+    if (typeof patchPostData.handle === "string") {
+      dbPatch.slug = patchPostData.handle;
+      dbPatch.handle = patchPostData.handle;
+    }
     if (typeof patchPostData.author === "string") dbPatch.author = patchPostData.author;
+    if (patchPostData.authorId !== undefined) {
+      dbPatch.authorId =
+        patchPostData.authorId && mongoose.Types.ObjectId.isValid(patchPostData.authorId)
+          ? patchPostData.authorId
+          : null;
+    } else if (resolvedAuthor?._id) {
+      dbPatch.authorId = resolvedAuthor._id;
+    }
+    if (patchPostData.authorProfile !== undefined) {
+      dbPatch.authorProfile = patchPostData.authorProfile;
+    } else if (resolvedAuthor) {
+      dbPatch.authorProfile = resolvedAuthor;
+    }
     if (typeof patchPostData.excerpt === "string") dbPatch.excerpt = patchPostData.excerpt;
     if (typeof patchPostData.imageAlt === "string") dbPatch.imageAlt = patchPostData.imageAlt;
     if (typeof patchPostData.featuredImage === "string") {
       dbPatch.featuredImage = patchPostData.featuredImage;
+    }
+    if (Array.isArray(patchPostData.internalLinks)) {
+      dbPatch.internalLinks = patchPostData.internalLinks;
+    }
+    if (Array.isArray(patchPostData.sameAs)) {
+      dbPatch.sameAs = patchPostData.sameAs;
+    }
+    if (typeof patchPostData.enableArticleSchema === "boolean") {
+      dbPatch.enableArticleSchema = patchPostData.enableArticleSchema;
+    }
+    if (typeof patchPostData.enableBreadcrumbSchema === "boolean") {
+      dbPatch.enableBreadcrumbSchema = patchPostData.enableBreadcrumbSchema;
+    }
+    if (typeof patchPostData.enableSiteNameSchema === "boolean") {
+      dbPatch.enableSiteNameSchema = patchPostData.enableSiteNameSchema;
+    }
+    if (typeof patchPostData.enableOrgSchema === "boolean") {
+      dbPatch.enableOrgSchema = patchPostData.enableOrgSchema;
+    } else if (typeof patchPostData.embedOrgSchema === "boolean") {
+      dbPatch.enableOrgSchema = patchPostData.embedOrgSchema;
+    }
+    if (typeof patchPostData.enableOgTags === "boolean") {
+      dbPatch.enableOgTags = patchPostData.enableOgTags;
+    }
+    if (typeof patchPostData.hasFaqSchema === "boolean") {
+      dbPatch.hasFaqSchema = patchPostData.hasFaqSchema;
+    }
+    if (typeof patchPostData.hasAnswerBlock === "boolean") {
+      dbPatch.hasAnswerBlock = patchPostData.hasAnswerBlock;
+    }
+    if (typeof patchPostData.updatedAt === "string") {
+      dbPatch.updatedAt = new Date(patchPostData.updatedAt);
     }
     if (Array.isArray(blocks)) dbPatch.blocks = blocks;
     if (typeof finalBodyHtml === "string" && finalBodyHtml.trim()) {
@@ -73,8 +131,7 @@ router.post("/sync-seo-fix", async (req, res, next) => {
         .updateBlog(req.shopDomain, blogId, dbPatch)
         .catch(() => null);
     }
-
-    // 2. Sync to Shopify Admin GraphQL if linked to a live Shopify Article
+    // Sync to Shopify
     let shopifySynced = false;
     let shopifyArticle = null;
     let shopifyWarning = null;
@@ -97,9 +154,13 @@ router.post("/sync-seo-fix", async (req, res, next) => {
         if (typeof patchPostData.excerpt === "string") {
           articleInput.summary = patchPostData.excerpt;
         }
-        if (typeof patchPostData.imageAlt === "string" && patchPostData.featuredImage) {
+        if (
+          typeof patchPostData.imageAlt === "string" &&
+          patchPostData.featuredImage &&
+          /^https?:\/\//i.test(patchPostData.featuredImage.trim())
+        ) {
           articleInput.image = {
-            url: patchPostData.featuredImage,
+            url: patchPostData.featuredImage.trim(),
             altText: patchPostData.imageAlt,
           };
         }
@@ -114,14 +175,25 @@ router.post("/sync-seo-fix", async (req, res, next) => {
 
         if (
           typeof patchPostData.seoTitle === "string" ||
-          typeof patchPostData.metaDescription === "string"
+          typeof patchPostData.metaDescription === "string" ||
+          resolvedAuthor ||
+          patchPostData.author !== undefined ||
+          patchPostData.authorProfile !== undefined
         ) {
+          const authorMetaPayload =
+            resolvedAuthor ||
+            (patchPostData.authorProfile?.name
+              ? patchPostData.authorProfile
+              : mergedPostData.author
+              ? { name: mergedPostData.author }
+              : null);
           await shopifyGraphqlService.setArticleSeoMetafields(
             req.shopDomain,
             shopifyArticleId,
             {
               seoTitle: patchPostData.seoTitle,
               metaDescription: patchPostData.metaDescription,
+              authorProfile: authorMetaPayload,
             }
           );
         }
@@ -179,8 +251,16 @@ router.get("/:id", async (req, res, next) => {
 
 router.post("/", async (req, res, next) => {
   try {
-    const blog = await blogService.createBlog(req.shopDomain, req.body);
-    res.status(201).json({ success: true, blog });
+    const { skipShopifySync, createRedirect, ...blogPayload } = req.body || {};
+    const result = await blogService.createAndSyncBlog(
+      req.shopDomain,
+      blogPayload,
+      {
+        syncToShopify: skipShopifySync !== true,
+        createRedirect: Boolean(createRedirect),
+      }
+    );
+    res.status(201).json({ success: true, ...result });
   } catch (error) {
     next(error);
   }
@@ -188,12 +268,29 @@ router.post("/", async (req, res, next) => {
 
 router.put("/:id", async (req, res, next) => {
   try {
-    const blog = await blogService.updateBlog(
+    const { skipShopifySync, createRedirect, ...blogPayload } = req.body || {};
+    const result = await blogService.updateAndSyncBlog(
       req.shopDomain,
       req.params.id,
-      req.body
+      blogPayload,
+      {
+        syncToShopify: skipShopifySync !== true,
+        createRedirect: Boolean(createRedirect),
+      }
     );
-    res.status(200).json({ success: true, blog });
+    res.status(200).json({ success: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/sync-shopify", async (req, res, next) => {
+  try {
+    const result = await blogService.syncExistingBlogToShopify(
+      req.shopDomain,
+      req.params.id
+    );
+    res.status(200).json({ success: true, ...result });
   } catch (error) {
     next(error);
   }

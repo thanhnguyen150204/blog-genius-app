@@ -1,0 +1,99 @@
+{% comment %}
+  Author E-E-A-T Profile App Block (section target for article templates)
+  Displays verified author credentials synced via article.metafields.bloggenius.author_profile
+  or falls back to block settings / Shopify article.author.
+{% endcomment %}
+
+{% assign author_meta = article.metafields.bloggenius.author_profile.value %}
+{% assign author_name = author_meta.name | default: article.author | default: block.settings.fallback_name %}
+{% assign author_role = author_meta.role | default: block.settings.fallback_role %}
+{% assign author_bio = author_meta.bio | default: block.settings.fallback_bio %}
+{% assign author_avatar = author_meta.avatar | default: block.settings.fallback_avatar %}
+{% assign author_url = author_meta.url | default: block.settings.fallback_url %}
+{% assign badge_text = block.settings.badge_text | default: "Verified Author" %}
+
+{% if author_name != blank %}
+  <section class="bg-author-card" aria-label="About the author">
+    {% if author_avatar != blank %}
+      {% # theme-check-disable RemoteAsset %}
+      <img
+        class="bg-author-card__avatar"
+        src="{{ author_avatar }}"
+        alt="{{ author_name | escape }}"
+        width="56"
+        height="56"
+        loading="lazy"
+      />
+      {% # theme-check-enable RemoteAsset %}
+    {% else %}
+      <div class="bg-author-card__avatar" aria-hidden="true">
+        {{ author_name | slice: 0, 1 | upcase }}
+      </div>
+    {% endif %}
+
+    <div class="bg-author-card__meta">
+      <div class="bg-author-card__top">
+        {% if author_url != blank %}
+          <a class="bg-author-card__name" href="{{ author_url }}" rel="author">{{ author_name | escape }}</a>
+        {% else %}
+          <span class="bg-author-card__name">{{ author_name | escape }}</span>
+        {% endif %}
+        {% if badge_text != blank %}
+          <span class="bg-author-card__badge">{{ badge_text | escape }}</span>
+        {% endif %}
+      </div>
+
+      {% if author_role != blank %}
+        <div class="bg-author-card__role">{{ author_role | escape }}</div>
+      {% endif %}
+
+      {% if author_bio != blank %}
+        <p class="bg-author-card__bio">{{ author_bio | escape }}</p>
+      {% endif %}
+    </div>
+  </section>
+{% endif %}
+
+{% schema %}
+{
+  "name": "t:blocks.author_eeat_box.name",
+  "target": "section",
+  "templates": [
+    "article"
+  ],
+  "settings": [
+    {
+      "type": "text",
+      "id": "badge_text",
+      "label": "Credential badge",
+      "default": "Verified Author"
+    },
+    {
+      "type": "text",
+      "id": "fallback_name",
+      "label": "Fallback author name"
+    },
+    {
+      "type": "text",
+      "id": "fallback_role",
+      "label": "Fallback role / credentials",
+      "default": "Content Specialist"
+    },
+    {
+      "type": "textarea",
+      "id": "fallback_bio",
+      "label": "Fallback author bio"
+    },
+    {
+      "type": "url",
+      "id": "fallback_avatar",
+      "label": "Fallback avatar URL"
+    },
+    {
+      "type": "url",
+      "id": "fallback_url",
+      "label": "Fallback author profile URL"
+    }
+  ]
+}
+{% endschema %}

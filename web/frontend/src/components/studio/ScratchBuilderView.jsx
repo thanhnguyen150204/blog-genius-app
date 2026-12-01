@@ -20,6 +20,7 @@ export function ScratchBuilderView({
   onCompleteSave,
   onAuditSaved,
   initialPost = null,
+  shopHost = "",
 }) {
   const shopify = useAppBridge();
 
@@ -69,10 +70,23 @@ export function ScratchBuilderView({
     imageSize: "original",
     excerpt: initialPost?.excerpt || "",
     author: initialPost?.author || "Default (Store Default)",
+    authorId: initialPost?.authorId || null,
+    authorProfile: initialPost?.authorProfile || null,
     blogCategory: initialPost?.blogCategory || "News",
+    blogHandle: initialPost?.blogHandle || "news",
     keyword: initialPost?.keyword || "",
     tags: initialPost?.tags || "",
     internalLinks: initialPost?.internalLinks || [],
+    sameAs: initialPost?.sameAs || [],
+    enableArticleSchema: initialPost?.enableArticleSchema ?? true,
+    enableBreadcrumbSchema: initialPost?.enableBreadcrumbSchema ?? false,
+    enableSiteNameSchema: initialPost?.enableSiteNameSchema ?? false,
+    enableOrgSchema: initialPost?.enableOrgSchema ?? false,
+    enableOgTags: initialPost?.enableOgTags ?? false,
+    hasFaqSchema: initialPost?.hasFaqSchema ?? false,
+    hasAnswerBlock: initialPost?.hasAnswerBlock ?? false,
+    createdAt: initialPost?.createdAt || null,
+    updatedAt: initialPost?.updatedAt || null,
     seoTitle: initialPost?.seoTitle || initialPost?.title || "This is the blog post title 4",
     metaDescription: initialPost?.metaDescription || "Blog information",
     handle: initialPost?.handle || "this-is-the-blog-post-title-4",
@@ -91,6 +105,13 @@ export function ScratchBuilderView({
       layout: "1-col",
       collapsible: false,
       excludedHeadingTypes: [],
+    },
+    socialShare: initialPost?.socialShare || {
+      appEmbedEnabled: false,
+      showShareButtons: false,
+      platforms: ["facebook", "twitter", "pinterest", "linkedin", "copylink"],
+      style: "rounded",
+      position: "bottom",
     },
   };
 
@@ -391,6 +412,7 @@ export function ScratchBuilderView({
 
   const [activeTab, setActiveTab] = useState("post");
   const [selectedBlockIndex, setSelectedBlockIndex] = useState(null);
+  const [isTocSelected, setIsTocSelected] = useState(false);
   const [viewport, setViewport] = useState("desktop");
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
   const [isAiImageModalOpen, setIsAiImageModalOpen] = useState(false);
@@ -549,6 +571,26 @@ export function ScratchBuilderView({
   };
 
   const handleInsertBlock = (payload, targetIndex = null) => {
+    if (payload?.type === "answer-block") {
+      const existingSummaryIdx = blocks.findIndex(
+        (b) => b.type === "answer-block"
+      );
+      if (existingSummaryIdx !== -1) {
+        setSelectedBlockIndex(existingSummaryIdx);
+        setActiveTab("post");
+        return;
+      }
+      const newSummaryBlock = { ...payload, id: `block-${Date.now()}` };
+      const updatedBlocks = [newSummaryBlock, ...blocks];
+      const nextPost = { ...postData, hasAnswerBlock: true };
+      setPostData(nextPost);
+      setBlocks(updatedBlocks);
+      pushHistory(nextPost, updatedBlocks);
+      setSelectedBlockIndex(0);
+      setActiveTab("post");
+      return;
+    }
+
     const newBlock = { ...payload, id: `block-${Date.now()}` };
     const insertAt =
       targetIndex !== null
@@ -571,6 +613,7 @@ export function ScratchBuilderView({
   const handleDuplicateBlock = (index) => {
     if (index < 0 || index >= blocks.length) return;
     const blockToCopy = blocks[index];
+    if (blockToCopy?.type === "answer-block") return;
     const duplicatedBlock = {
       ...JSON.parse(JSON.stringify(blockToCopy)),
       id: `block-${Date.now()}`,
@@ -594,9 +637,16 @@ export function ScratchBuilderView({
   };
 
   const handleDeleteBlock = (index) => {
+    const removed = blocks[index];
     const updatedBlocks = blocks.filter((_, i) => i !== index);
+    const hasRemainingSummary = updatedBlocks.some((b) => b?.type === "answer-block");
+    const nextPost =
+      removed?.type === "answer-block" && !hasRemainingSummary
+        ? { ...postData, hasAnswerBlock: false }
+        : postData;
+    if (nextPost !== postData) setPostData(nextPost);
     setBlocks(updatedBlocks);
-    pushHistory(postData, updatedBlocks);
+    pushHistory(nextPost, updatedBlocks);
     if (selectedBlockIndex === index) {
       setSelectedBlockIndex(null);
     } else if (selectedBlockIndex > index) {
@@ -629,11 +679,23 @@ export function ScratchBuilderView({
     handlePostDataChange({ status: nextStatus });
   };
 
-  const handleSave = async () => {
-    if (isSaving) return;
+  const handleSave = async (overridePatch = null) => {
+    if (isSaving) return null;
     setIsSaving(true);
     try {
-      const compiledHtml = blocks
+      const isPlainOverride =
+        overridePatch &&
+        typeof overridePatch === "object" &&
+        !overridePatch.nativeEvent &&
+        !overridePatch.currentTarget;
+      const effectivePostData = isPlainOverride
+        ? { ...postData, ...overridePatch }
+        : postData;
+      const orderedBlocks = [
+        ...blocks.filter((b) => b?.type === "answer-block"),
+        ...blocks.filter((b) => b?.type !== "answer-block"),
+      ];
+      const compiledHtml = orderedBlocks
         .map((b) => {
           if (b.type === "heading") {
             const tag = b.level || "h2";
@@ -680,8 +742,22 @@ export function ScratchBuilderView({
               : "";
           }
           if (b.type === "answer-block") {
-            return `<div class="tp-answer-block geo-answer-block"><p><strong>${b.title || "Direct Summary"
-              }:</strong> ${b.text}</p></div>`;
+            const variantStyle = b.variantStyle || "blog-builder";
+            const bgColor = b.bgColor || "#f4f6f8";
+            const borderColor = b.borderColor || "#e2e8f0";
+            const accentColor = b.accentColor || "#2563eb";
+            const titleColor = b.titleColor || "#111827";
+            const textColor = b.textColor || "#202223";
+            const radius = b.borderRadius ?? 6;
+            const padV = b.paddingVertical ?? 14;
+            const padH = b.paddingHorizontal ?? 18;
+            const fontSize = b.fontSize ?? 15;
+            const leftAccent = variantStyle === "left-accent" ? `border-left: 4px solid ${accentColor};` : "";
+            const titleHtml =
+              b.showTitle !== false
+                ? `<div style="font-weight: 700; font-size: 13.5px; color: ${titleColor}; margin-bottom: 6px;">${b.title || "Direct Answer Summary"}</div>`
+                : "";
+            return `<div class="tp-answer-block geo-answer-block" style="display: block; background: ${bgColor}; border: 1px solid ${borderColor}; ${leftAccent} padding: ${padV}px ${padH}px; border-radius: ${radius}px; margin: 16px 0; font-size: ${fontSize}px; line-height: 1.6; color: ${textColor};">${titleHtml}<p style="margin: 0; color: ${textColor};">${b.text || ""}</p></div>`;
           }
           if (b.type === "product" || b.type === "product-card") {
             return `<div class="product-card" data-product-handle="${b.productHandle || ""}"><h3>${b.title || "Product"
@@ -763,11 +839,11 @@ export function ScratchBuilderView({
 
       const savedPost = {
         ...initialPost,
-        ...postData,
+        ...effectivePostData,
         blocks,
         mode: "scratch",
         isAiGenerated: initialPost?.isAiGenerated ?? false,
-        source: initialPost?.shopifyArticleId ? "synced" : "database",
+        source: effectivePostData?.shopifyArticleId ? "synced" : "database",
         creationMode: "scratch",
         outline: outlineSections.length > 0 ? outlineSections : initialPost?.outline || [],
         bodyHtml: compiledHtml || "<p>This is a sample paragraph</p>",
@@ -776,26 +852,79 @@ export function ScratchBuilderView({
       };
 
       const persisted = await Promise.resolve(onCompleteSave(savedPost));
-      const nextPostData =
-        persisted?.id && persisted.id !== postData.id
-          ? { ...postData, id: persisted.id }
-          : postData;
+      const syncedMeta = persisted
+        ? {
+            ...(persisted.id ? { id: persisted.id } : {}),
+            ...(persisted.shopifyArticleId
+              ? { shopifyArticleId: persisted.shopifyArticleId }
+              : {}),
+            ...(persisted.shopifyBlogId
+              ? { shopifyBlogId: persisted.shopifyBlogId }
+              : {}),
+            ...(persisted.blogHandle ? { blogHandle: persisted.blogHandle } : {}),
+            ...(persisted.handle ? { handle: persisted.handle } : {}),
+            ...(persisted.liveUrl ? { liveUrl: persisted.liveUrl } : {}),
+            ...(persisted.status ? { status: persisted.status } : {}),
+            ...(persisted.bodyHtml ? { bodyHtml: persisted.bodyHtml } : {}),
+          }
+        : {};
 
-      if (nextPostData !== postData) {
-        setPostData(nextPostData);
-      }
+      const nextPostData =
+        Object.keys(syncedMeta).length > 0
+          ? { ...effectivePostData, ...syncedMeta }
+          : effectivePostData;
+
+      setPostData(nextPostData);
 
       const cleanSnap = cloneSnapshot({ postData: nextPostData, blocks });
       savedStateRef.current = cleanSnap;
       setHistory([cloneSnapshot(cleanSnap)]);
       setHistoryIndex(0);
       setIsDirty(false);
-      setSaveFeedback("Saved successfully");
+      const feedbackMsg = persisted?.shopifySynced
+        ? "Saved & synced to Shopify"
+        : "Saved successfully";
+      setSaveFeedback(feedbackMsg);
       setTimeout(() => {
-        setSaveFeedback((prev) => (prev === "Saved successfully" ? null : prev));
-      }, 2800);
+        setSaveFeedback((prev) => (prev === feedbackMsg ? null : prev));
+      }, 3000);
+      return persisted || nextPostData;
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handlePublish = () => handleSave({ status: "Published" });
+
+  const handlePreview = async () => {
+    const target = isDirty ? (await handleSave()) || postData : postData;
+    const isPublished = (target?.status || "").toLowerCase() === "published";
+    if (isPublished) {
+      const blogHandleSlug = String(
+        target?.blogHandle || target?.blogCategory || "news"
+      )
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "-");
+      const storefrontUrl =
+        target?.liveUrl ||
+        (shopHost && target?.handle
+          ? `https://${shopHost}/blogs/${blogHandleSlug}/${target.handle}`
+          : "");
+      if (storefrontUrl) {
+        window.open(storefrontUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    }
+    const targetId = target?.id || target?.shopifyArticleId;
+    if (targetId) {
+      window.open(
+        `${window.location.origin}/preview/article/${encodeURIComponent(targetId)}${
+          shopHost ? `?shop=${encodeURIComponent(shopHost)}` : ""
+        }`,
+        "_blank",
+        "noopener,noreferrer"
+      );
     }
   };
 
@@ -887,8 +1016,10 @@ export function ScratchBuilderView({
         onToggleStatus={handleToggleStatus}
         viewport={viewport}
         onViewportChange={setViewport}
-        onPreview={handleSave}
-        onSave={handleSave}
+        onPreview={handlePreview}
+        onSave={() => handleSave()}
+        onPublish={handlePublish}
+        isSaving={isSaving}
         onBack={onBack}
         canUndo={historyIndex > 0}
         canRedo={historyIndex < history.length - 1}
@@ -897,7 +1028,15 @@ export function ScratchBuilderView({
       />
 
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        <ScratchLeftRail activeTab={activeTab} onSelectTab={setActiveTab} />
+        <ScratchLeftRail
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            setActiveTab(tab);
+            if (tab !== "toc" && tab !== "layout") {
+              setIsTocSelected(false);
+            }
+          }}
+        />
 
         {activeTab === "post" && (
           selectedBlockIndex !== null && blocks[selectedBlockIndex] ? (
@@ -932,7 +1071,7 @@ export function ScratchBuilderView({
         )}
 
         {activeTab === "elements" && (
-          <ScratchSidebarElements onInsertBlock={handleInsertBlock} />
+          <ScratchSidebarElements onInsertBlock={handleInsertBlock} blocks={blocks} />
         )}
 
         {(activeTab === "toc" || activeTab === "layout") && (
@@ -976,8 +1115,15 @@ export function ScratchBuilderView({
           onOpenAiImageModal={(target) => openAiModalFor(target || "featured")}
           viewport={viewport}
           selectedBlockIndex={selectedBlockIndex}
+          isTocSelected={isTocSelected}
+          onSelectToc={() => {
+            setSelectedBlockIndex(null);
+            setIsTocSelected(true);
+            setActiveTab("toc");
+          }}
           onSelectBlock={(idx) => {
             setSelectedBlockIndex(idx);
+            setIsTocSelected(false);
             if (idx !== null) {
               setActiveTab("post");
             }

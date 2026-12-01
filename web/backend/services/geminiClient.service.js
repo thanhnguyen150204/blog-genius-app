@@ -2,7 +2,6 @@
 import dns from "node:dns";
 import { GoogleGenAI } from "@google/genai";
 
-// Force IPv4 first to avoid local DNS resolution stalls
 dns.setDefaultResultOrder("ipv4first");
 
 export const DEFAULT_GEMINI_MODELS = [
@@ -15,13 +14,8 @@ export const DEFAULT_GEMINI_MODELS = [
 const RETRYABLE_STATUS_CODES = new Set([429, 503]);
 const MODEL_COOLDOWN_MS = 60_000;
 const clientCache = new Map();
-// Temporarily skip 429/503/timed-out models during a multi-section article burst
 const modelCooldownUntil = new Map();
 
-/**
- * Return a cached GoogleGenAI SDK client configured for Gemini Developer API v1beta
- * so preview models (e.g. gemini-4-hydrogen) and context caches work consistently.
- */
 export function getGeminiClient(apiKey) {
   const cleanKey = String(apiKey || "").trim();
   if (!cleanKey) {
@@ -34,9 +28,6 @@ export function getGeminiClient(apiKey) {
   return clientCache.get(cleanKey);
 }
 
-/**
- * Build prioritized Gemini model list, always trying GEMINI_MODEL / gemini-4-hydrogen first.
- */
 export function resolveGeminiModels(preferredModel) {
   const configured =
     preferredModel?.trim() ||
@@ -58,9 +49,6 @@ function isRetryableError(err) {
   return name === "TimeoutError" || name === "AbortError" || name === "APIConnectionError";
 }
 
-/**
- * Execute ai.models.generateContent across prioritized Gemini models with retry + fallback.
- */
 export async function generateGeminiContent({
   apiKey,
   models,
@@ -79,7 +67,6 @@ export async function generateGeminiContent({
 
   const now = Date.now();
   const readyModels = candidateModels.filter((m) => (modelCooldownUntil.get(m) || 0) <= now);
-  // Never leave candidate list empty even if all models cooled down recently
   const activeModels = readyModels.length > 0 ? readyModels : candidateModels;
   const attemptsLimit =
     maxAttemptsPerModel ?? (activeModels.length > 1 ? 1 : 2);
@@ -96,7 +83,6 @@ export async function generateGeminiContent({
         if (maxOutputTokens !== undefined) config.maxOutputTokens = maxOutputTokens;
         if (responseMimeType) config.responseMimeType = responseMimeType;
 
-        // Gemini rejects requests that send both cachedContent and systemInstruction
         if (cachedContent) {
           config.cachedContent = cachedContent;
         } else if (systemInstruction) {
@@ -131,10 +117,6 @@ export async function generateGeminiContent({
   throw lastError || new Error("All candidate Gemini models failed.");
 }
 
-/**
- * Attempt to create an explicit Context Cache via @google/genai SDK (ai.caches.create).
- * Returns { cacheName, model } when created, or { cacheName: null, reason } on unsupported/small inputs.
- */
 export async function tryCreateGeminiContextCache({
   apiKey,
   model,
@@ -166,9 +148,6 @@ export async function tryCreateGeminiContextCache({
   }
 }
 
-/**
- * Clean up an explicit context cache created for an article generation run.
- */
 export async function deleteGeminiContextCache({ apiKey, cacheName }) {
   if (!cacheName) return;
   try {
@@ -179,9 +158,6 @@ export async function deleteGeminiContextCache({ apiKey, cacheName }) {
   }
 }
 
-/**
- * List available Gemini models supporting generateContent via @google/genai SDK.
- */
 export async function listGeminiModels({ apiKey, timeoutMs = 10000 }) {
   const ai = getGeminiClient(apiKey);
   const pager = await ai.models.list({

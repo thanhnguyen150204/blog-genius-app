@@ -1,7 +1,12 @@
 import mongoose from "mongoose";
 import * as blogRepo from "../repo/blog.repo.js";
+import * as productRepo from "../repo/product.repo.js";
 import * as shopifyGraphqlService from "./shopifyGraphql.service.js";
-import { extractPageSignals } from "./audit/htmlAndSchemaParser.helper.js";
+import { resolveAuthorProfileForBlog } from "./author.service.js";
+import {
+  compileDraftToHtml,
+  extractPageSignals,
+} from "./audit/htmlAndSchemaParser.helper.js";
 
 const generateSlug = (title) => {
   return (
@@ -16,10 +21,6 @@ const generateSlug = (title) => {
   );
 };
 
-/**
- * Lightweight in-memory score calculation for Shopify GraphQL articles
- * that have not yet run a full live URL audit.
- */
 const computeQuickArticleScores = (article) => {
   const title = article.metaTitle || article.title || "";
   const desc = article.metaDescription || article.excerpt || "";
@@ -36,7 +37,7 @@ const computeQuickArticleScores = (article) => {
     if (signals.images.some((img) => !img.hasAltAttr || img.alt === "")) seo -= 6;
     if (signals.headings.length === 0) seo -= 5;
 
-    let geo = 30; // assumes robots.txt allows crawlers until scanned live
+    let geo = 30; 
     if (signals.hasSummaryBlock) geo += 20;
     if (signals.faqNode || /faq-item|faqpage/i.test(article.bodyHtml || "")) geo += 20;
     if (signals.hasStructuredTable || signals.hasStructuredList) geo += 15;
@@ -145,7 +146,6 @@ export const getBlogs = async (
     });
   }
 
-  // Exclude Tapita-Backup-* articles and filter by status if requested
   const nonBackup = mergedList.filter((item) => {
     const title = String(item?.title || "").toLowerCase();
     const handle = String(item?.handle || item?.slug || "").toLowerCase();
@@ -158,7 +158,6 @@ export const getBlogs = async (
       )
     : nonBackup;
 
-  // Sort most recently updated first
   filtered.sort((a, b) => {
     const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
     const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
@@ -228,21 +227,377 @@ const syncEmbeddedProductsToDb = (shopDomain, data = {}) => {
   }
 };
 
+const hydrateBlocksForCompile = async (shopDomain, blocks = []) => {
+  if (!Array.isArray(blocks) || blocks.length === 0 || !shopDomain) {
+    return Array.isArray(blocks) ? blocks : [];
+  }
+  const hasHydratableProduct = blocks.some(
+    (b) =>
+      (b?.type === "product-card" || b?.type === "product") &&
+      b?.productHandle &&
+      (!b.imageUrl || !b.price || !Array.isArray(b.variants) || b.variants.length === 0)
+  );
+  if (!hasHydratableProduct) return blocks;
+
+  const productCache = new Map();
+  const nextBlocks = await Promise.all(
+    blocks.map(async (b) => {
+      if (
+        (b?.type !== "product-card" && b?.type !== "product") ||
+        !b?.productHandle
+      ) {
+        return b;
+      }
+      const handle = String(b.productHandle).trim();
+      let prod = productCache.get(handle);
+      if (prod === undefined) {
+        prod = null;
+        if (mongoose.connection.readyState === 1) {
+          const cachedDoc = await productRepo
+            .findProductByHandle(shopDomain, handle)
+            .catch(() => null);
+          if (cachedDoc) {
+            prod =
+              typeof cachedDoc.toObject === "function"
+                ? cachedDoc.toObject()
+                : cachedDoc;
+          }
+        }
+        if (!prod) {
+          prod = await shopifyGraphqlService
+            .getShopProductByHandle(shopDomain, handle)
+            .catch(() => null);
+        }
+        productCache.set(handle, prod);
+      }
+      if (!prod) return b;
+      return {
+        ...b,
+        title: b.title && b.title !== "Shopify Product" ? b.title : prod.title,
+        vendor: b.vendor || prod.vendor || "",
+        subtitle: b.subtitle || prod.description || "",
+        descriptionHtml: b.descriptionHtml || prod.descriptionHtml || "",
+        price: b.price || prod.price || "",
+        compareAtPrice: b.compareAtPrice || prod.compareAtPrice || "",
+        imageUrl: b.imageUrl || prod.imageUrl || "",
+        images: Array.isArray(b.images) && b.images.length ? b.images : prod.images || [],
+        variants:
+          Array.isArray(b.variants) && b.variants.length ? b.variants : prod.variants || [],
+      };
+    })
+  );
+  return nextBlocks;
+};
+
+const ensureContentWithSchemas = async (
+  shopDomain,
+  data = {},
+  { forceRefreshSchema = false } = {}
+) => {
+  const hasBlocks = Array.isArray(data?.blocks) && data.blocks.length > 0;
+  if (!data || (!hasBlocks && (typeof data.content !== "string" || !data.content.trim()))) {
+    return data;
+  }
+
+  const hydratedBlocks = hasBlocks
+    ? await hydrateBlocksForCompile(shopDomain, data.blocks)
+    : [];
+
+  const hasMarker =
+    typeof data.content === "string" &&
+    /<!--\s*bloggenius-schema-start\s*-->/i.test(data.content);
+  const shouldCompileFull =
+    hasBlocks ||
+    !hasMarker ||
+    forceRefreshSchema;
+
+  if (!shouldCompileFull) return data;
+
+  const hasAnySchemaOrStructure =
+    hasBlocks ||
+    data.enableArticleSchema !== false ||
+    data.enableBreadcrumbSchema ||
+    data.enableSiteNameSchema ||
+    data.enableOrgSchema ||
+    data.hasFaqSchema;
+
+  if (!hasAnySchemaOrStructure) return data;
+
+  const resolvedAuthor = await resolveAuthorProfileForBlog(shopDomain, data).catch(
+    () => null
+  );
+  const { articleBodyWithSchemas, schemaBlock } = compileDraftToHtml({
+    postData: {
+      ...data,
+      seoTitle: data.metaTitle || data.seoTitle || data.title,
+      metaDescription: data.metaDescription || data.excerpt,
+      handle: data.handle || data.slug,
+    },
+    blocks: hydratedBlocks,
+    shopDomain,
+    authorProfile: resolvedAuthor,
+  });
+
+  if (hasBlocks && articleBodyWithSchemas) {
+    return {
+      ...data,
+      blocks: hydratedBlocks,
+      ...(resolvedAuthor?._id && !data.authorId ? { authorId: resolvedAuthor._id } : {}),
+      ...(resolvedAuthor && !data.authorProfile ? { authorProfile: resolvedAuthor } : {}),
+      bodyHtml: articleBodyWithSchemas,
+      content: articleBodyWithSchemas,
+    };
+  }
+
+  if (!schemaBlock) return data;
+  const cleanContent = String(data.content || "")
+    .replace(/<!--\s*bloggenius-schema-start\s*-->[\s\S]*?<!--\s*bloggenius-schema-end\s*-->/gi, "")
+    .trim();
+  const nextBody = `${cleanContent}\n${schemaBlock}`.trim();
+  return {
+    ...data,
+    ...(resolvedAuthor?._id && !data.authorId ? { authorId: resolvedAuthor._id } : {}),
+    ...(resolvedAuthor && !data.authorProfile ? { authorProfile: resolvedAuthor } : {}),
+    bodyHtml: nextBody,
+    content: nextBody,
+  };
+};
+
+const applyShopifySyncResultToBlog = async (blogDoc, shopDomain, syncRes) => {
+  if (!syncRes?.shopifySynced || !syncRes?.shopifyArticle?.id || !blogDoc?._id) {
+    return blogDoc;
+  }
+  const sArt = syncRes.shopifyArticle;
+  const blogHandle =
+    sArt.blog?.handle || syncRes.resolvedBlogHandle || blogDoc.blogHandle || "news";
+  const blogCategory =
+    sArt.blog?.title || syncRes.resolvedBlogTitle || blogDoc.blogCategory || "News";
+  const liveUrl =
+    sArt.isPublished && shopDomain && sArt.handle
+      ? `https://${shopDomain}/blogs/${blogHandle}/${sArt.handle}`
+      : sArt.isPublished
+      ? blogDoc.liveUrl || null
+      : null;
+
+  const patch = {
+    shopifyArticleId: sArt.id,
+    ...(sArt.blog?.id || syncRes.resolvedBlogId
+      ? { shopifyBlogId: sArt.blog?.id || syncRes.resolvedBlogId }
+      : {}),
+    blogHandle,
+    blogCategory,
+    ...(sArt.handle ? { handle: sArt.handle } : {}),
+    liveUrl,
+    status: sArt.isPublished ? "published" : "draft",
+    ...(sArt.publishedAt
+      ? { publishedAt: new Date(sArt.publishedAt) }
+      : sArt.isPublished && !blogDoc.publishedAt
+      ? { publishedAt: new Date() }
+      : {}),
+    lastSyncedAt: new Date(),
+  };
+
+  return (await blogRepo.updateBlog(blogDoc._id, patch)) || blogDoc;
+};
+
 export const createBlog = async (shopDomain, data) => {
-  const slug = data.slug || generateSlug(data.title);
-  syncEmbeddedProductsToDb(shopDomain, data);
+  const slug = data.slug || generateSlug(data.title || "untitled");
+  const normalizedData = await ensureContentWithSchemas(shopDomain, data, {
+    forceRefreshSchema: true,
+  });
+  syncEmbeddedProductsToDb(shopDomain, normalizedData);
 
   return blogRepo.createBlog({
-    ...data,
+    ...normalizedData,
     slug,
     shopId: shopDomain,
   });
 };
 
 export const updateBlog = async (shopDomain, id, data) => {
-  await getBlogById(shopDomain, id);
-  syncEmbeddedProductsToDb(shopDomain, data);
-  return blogRepo.updateBlog(id, data);
+  const existing = await getBlogById(shopDomain, id);
+  const existingPlain =
+    typeof existing.toObject === "function" ? existing.toObject() : existing;
+  const mergedForSchema = {
+    ...existingPlain,
+    ...data,
+  };
+  const authorOrSchemaChanged =
+    data.author !== undefined ||
+    data.authorId !== undefined ||
+    data.authorProfile !== undefined ||
+    data.sameAs !== undefined ||
+    data.enableArticleSchema !== undefined ||
+    data.enableBreadcrumbSchema !== undefined ||
+    data.enableSiteNameSchema !== undefined ||
+    data.enableOrgSchema !== undefined ||
+    data.hasFaqSchema !== undefined ||
+    data.tableOfContents !== undefined ||
+    data.socialShare !== undefined;
+
+  const normalizedData = await ensureContentWithSchemas(
+    shopDomain,
+    {
+      ...data,
+      content: data.content ?? mergedForSchema.content,
+      title: data.title ?? mergedForSchema.title,
+      metaTitle: data.metaTitle ?? mergedForSchema.metaTitle,
+      metaDescription: data.metaDescription ?? mergedForSchema.metaDescription,
+      excerpt: data.excerpt ?? mergedForSchema.excerpt,
+      handle: data.handle ?? mergedForSchema.handle,
+      slug: data.slug ?? mergedForSchema.slug,
+      blocks: data.blocks ?? mergedForSchema.blocks,
+      tableOfContents: data.tableOfContents ?? mergedForSchema.tableOfContents,
+      socialShare: data.socialShare ?? mergedForSchema.socialShare,
+      enableArticleSchema:
+        data.enableArticleSchema ?? mergedForSchema.enableArticleSchema,
+      enableBreadcrumbSchema:
+        data.enableBreadcrumbSchema ?? mergedForSchema.enableBreadcrumbSchema,
+      enableSiteNameSchema:
+        data.enableSiteNameSchema ?? mergedForSchema.enableSiteNameSchema,
+      enableOrgSchema: data.enableOrgSchema ?? mergedForSchema.enableOrgSchema,
+      sameAs: data.sameAs ?? mergedForSchema.sameAs,
+      hasFaqSchema: data.hasFaqSchema ?? mergedForSchema.hasFaqSchema,
+      author: data.author ?? mergedForSchema.author,
+      authorId: data.authorId ?? mergedForSchema.authorId,
+      authorProfile: data.authorProfile ?? mergedForSchema.authorProfile,
+      blogCategory: data.blogCategory ?? mergedForSchema.blogCategory,
+      blogHandle: data.blogHandle ?? mergedForSchema.blogHandle,
+      internalLinks: data.internalLinks ?? mergedForSchema.internalLinks,
+    },
+    { forceRefreshSchema: authorOrSchemaChanged }
+  );
+  syncEmbeddedProductsToDb(shopDomain, normalizedData);
+  return blogRepo.updateBlog(id, normalizedData);
+};
+
+export const createAndSyncBlog = async (
+  shopDomain,
+  data = {},
+  { syncToShopify = true, createRedirect = false } = {}
+) => {
+  if (data.shopifyArticleId) {
+    const existingByShopifyId = await blogRepo
+      .findBlogByShopifyArticleId(shopDomain, data.shopifyArticleId)
+      .catch(() => null);
+    if (existingByShopifyId?._id) {
+      return updateAndSyncBlog(shopDomain, String(existingByShopifyId._id), data, {
+        syncToShopify,
+        createRedirect,
+      });
+    }
+  }
+
+  const savedBlog = await createBlog(shopDomain, data);
+  if (!syncToShopify) {
+    return {
+      blog: savedBlog,
+      shopifySynced: false,
+      shopifyWarning: null,
+      shopifyArticle: null,
+    };
+  }
+
+  const plain =
+    typeof savedBlog.toObject === "function" ? savedBlog.toObject() : savedBlog;
+  const syncRes = await shopifyGraphqlService.syncArticleWithShopify(
+    shopDomain,
+    plain,
+    { createRedirect }
+  );
+  const finalBlog = await applyShopifySyncResultToBlog(
+    savedBlog,
+    shopDomain,
+    syncRes
+  );
+
+  return {
+    blog: finalBlog,
+    shopifySynced: syncRes.shopifySynced,
+    shopifyWarning: syncRes.shopifyWarning,
+    shopifyArticle: syncRes.shopifyArticle,
+  };
+};
+
+export const updateAndSyncBlog = async (
+  shopDomain,
+  idOrShopifyId,
+  data = {},
+  { syncToShopify = true, createRedirect = false } = {}
+) => {
+  let targetDoc = null;
+  if (mongoose.Types.ObjectId.isValid(idOrShopifyId)) {
+    targetDoc = await blogRepo.findBlogById(idOrShopifyId);
+  }
+  if (!targetDoc && idOrShopifyId) {
+    targetDoc = await blogRepo.findBlogByShopifyArticleId(
+      shopDomain,
+      idOrShopifyId
+    );
+  }
+  if (!targetDoc && data.shopifyArticleId) {
+    targetDoc = await blogRepo.findBlogByShopifyArticleId(
+      shopDomain,
+      data.shopifyArticleId
+    );
+  }
+
+  if (!targetDoc) {
+    if (String(idOrShopifyId || "").startsWith("gid://shopify/Article/")) {
+      return createAndSyncBlog(
+        shopDomain,
+        { ...data, shopifyArticleId: data.shopifyArticleId || idOrShopifyId },
+        { syncToShopify, createRedirect }
+      );
+    }
+    const error = new Error("Blog post not found");
+    error.status = 404;
+    throw error;
+  }
+
+  if (targetDoc.shopId !== shopDomain) {
+    const error = new Error("Blog post not found");
+    error.status = 404;
+    throw error;
+  }
+
+  const oldHandle = targetDoc.handle || "";
+  const updatedBlog = await updateBlog(shopDomain, String(targetDoc._id), data);
+
+  if (!syncToShopify) {
+    return {
+      blog: updatedBlog,
+      shopifySynced: false,
+      shopifyWarning: null,
+      shopifyArticle: null,
+    };
+  }
+
+  const plain =
+    typeof updatedBlog.toObject === "function"
+      ? updatedBlog.toObject()
+      : updatedBlog;
+  const syncRes = await shopifyGraphqlService.syncArticleWithShopify(
+    shopDomain,
+    plain,
+    { oldHandle, createRedirect }
+  );
+  const finalBlog = await applyShopifySyncResultToBlog(
+    updatedBlog,
+    shopDomain,
+    syncRes
+  );
+
+  return {
+    blog: finalBlog,
+    shopifySynced: syncRes.shopifySynced,
+    shopifyWarning: syncRes.shopifyWarning,
+    shopifyArticle: syncRes.shopifyArticle,
+  };
+};
+
+export const syncExistingBlogToShopify = async (shopDomain, idOrShopifyId) => {
+  return updateAndSyncBlog(shopDomain, idOrShopifyId, {}, { syncToShopify: true });
 };
 
 export const deleteBlog = async (shopDomain, id) => {

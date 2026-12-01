@@ -31,6 +31,11 @@ export const findBlogBySlug = async (slug) => {
   return Blog.findOne({ slug });
 };
 
+export const findBlogByShopifyArticleId = async (shopId, shopifyArticleId) => {
+  if (!shopId || !shopifyArticleId) return null;
+  return Blog.findOne({ shopId, shopifyArticleId: String(shopifyArticleId) });
+};
+
 export const createBlog = async (data) => {
   return Blog.create(data);
 };

@@ -1,13 +1,13 @@
 import { useState, useMemo, useRef, useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Page,
   BlockStack,
   InlineStack,
   Text,
+  Button,
   Card,
   Modal,
-  TextField,
   Select,
   ProgressBar,
   Banner,
@@ -27,9 +27,9 @@ import {
 export default function Studio() {
   const shopify = useAppBridge();
   const location = useLocation();
+  const navigate = useNavigate();
   const incomingBrief = location.state?.brief;
 
-  // Navigation / view mode: 'list' | 'ai-setup' | 'scratch-builder'
   const [viewMode, setViewMode] = useState(incomingBrief ? "ai-setup" : "list");
 
   useEffect(() => {
@@ -50,7 +50,6 @@ export default function Studio() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  // Active AI generation state (for floating progress card & live row update)
   const [activeGeneration, setActiveGeneration] = useState(null);
   const genTimersRef = useRef([]);
 
@@ -85,6 +84,8 @@ export default function Studio() {
         tags: b.tags || (Array.isArray(b.keywords) ? b.keywords.join(", ") : ""),
         status: b.status === "published" ? "Published" : "Draft",
         author: b.author || "Default (Store Default)",
+        authorId: b.authorId || null,
+        authorProfile: b.authorProfile || null,
         keyword: (b.keywords && b.keywords[0]) || "",
         lastModified: new Date(b.updatedAt || b.createdAt || Date.now()).toLocaleDateString(),
         bodyHtml: b.bodyHtml || b.content || "",
@@ -97,6 +98,20 @@ export default function Studio() {
         liveUrl: b.liveUrl || "",
         featuredImage: b.featuredImage || null,
         imageAlt: b.imageAlt || "",
+        internalLinks: b.internalLinks || [],
+        sameAs: b.sameAs || [],
+        enableArticleSchema: b.enableArticleSchema ?? true,
+        enableBreadcrumbSchema: Boolean(b.enableBreadcrumbSchema),
+        enableSiteNameSchema: Boolean(b.enableSiteNameSchema),
+        enableOrgSchema: Boolean(b.enableOrgSchema),
+        enableOgTags: Boolean(b.enableOgTags),
+        hasFaqSchema: Boolean(b.hasFaqSchema),
+        hasAnswerBlock: Boolean(b.hasAnswerBlock),
+        tableOfContents: b.tableOfContents || null,
+        socialShare: b.socialShare || null,
+        lastSyncedAt: b.lastSyncedAt || null,
+        createdAt: b.createdAt || null,
+        updatedAt: b.updatedAt || null,
         isAiGenerated: b.aiGenerated ?? false,
         source: b.source || data.source || "database",
       }));
@@ -116,17 +131,14 @@ export default function Studio() {
     fetchBlogs();
   }, []);
 
-  // Modals state
   const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
   const [editingScratchPost, setEditingScratchPost] = useState(null);
   const [isBulkAuthorModalOpen, setIsBulkAuthorModalOpen] = useState(false);
-  const [bulkAuthorOption, setBulkAuthorOption] = useState("Default (Store Default)");
-  const [bulkCustomAuthor, setBulkCustomAuthor] = useState("");
+  const [bulkAuthorOption, setBulkAuthorOption] = useState("default");
+  const [savedAuthors, setSavedAuthors] = useState([]);
 
-  // Filtered posts
   const filteredPosts = useMemo(() => {
     return posts.filter((post) => {
-      // Filter by status
       if (selectedStatus !== "all") {
         if (selectedStatus === "published" && post.status.toLowerCase() !== "published") {
           return false;
@@ -139,7 +151,6 @@ export default function Studio() {
         }
       }
 
-      // Filter by search query
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase().trim();
         const matchTitle = post.title.toLowerCase().includes(query);
@@ -154,14 +165,12 @@ export default function Studio() {
     });
   }, [posts, selectedStatus, searchQuery]);
 
-  // Pagination calculation
   const totalPages = Math.ceil(filteredPosts.length / pageSize) || 1;
   const paginatedPosts = useMemo(() => {
     const startIndex = (currentPage - 1) * pageSize;
     return filteredPosts.slice(startIndex, startIndex + pageSize);
   }, [filteredPosts, currentPage, pageSize]);
 
-  // Selection handlers
   const handleToggleSelect = (id) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -178,7 +187,6 @@ export default function Studio() {
     }
   };
 
-  // Bulk Actions
   const handleBulkPublish = () => {
     if (selectedIds.length === 0) return;
     setPosts((prev) =>
@@ -206,26 +214,55 @@ export default function Studio() {
   };
 
   const handleOpenBulkAuthor = () => {
-    setBulkAuthorOption("Default (Store Default)");
-    setBulkCustomAuthor("");
+    setBulkAuthorOption("default");
     setIsBulkAuthorModalOpen(true);
+    fetch("/api/authors")
+      .then((r) => (r.ok ? r.json() : { authors: [] }))
+      .then((data) => {
+        if (Array.isArray(data?.authors)) setSavedAuthors(data.authors);
+      })
+      .catch(() => {});
   };
 
   const handleSaveBulkAuthor = () => {
-    const finalAuthor =
-      bulkAuthorOption === "custom"
-        ? bulkCustomAuthor.trim() || "Default (Store Default)"
-        : bulkAuthorOption;
+    const matched = bulkAuthorOption.startsWith("profile:")
+      ? savedAuthors.find(
+          (a) => String(a.id || a._id) === bulkAuthorOption.slice("profile:".length)
+        )
+      : null;
+
+    const finalAuthor = matched ? matched.name : "Default (Store Default)";
+    const finalAuthorId = matched ? matched.id || matched._id : null;
+    const finalAuthorProfile = matched
+      ? {
+          name: matched.name,
+          jobTitle: matched.jobTitle || "",
+          profileUrl: matched.profileUrl || "",
+          sameAs: matched.sameAs || [],
+          knowsAbout: matched.knowsAbout || [],
+          shortBio: matched.shortBio || "",
+          avatarUrl: matched.avatarUrl || "",
+          alumniOf: matched.alumniOf || "",
+        }
+      : null;
 
     setPosts((prev) =>
-      prev.map((p) => (selectedIds.includes(p.id) ? { ...p, author: finalAuthor } : p))
+      prev.map((p) =>
+        selectedIds.includes(p.id)
+          ? {
+              ...p,
+              author: finalAuthor,
+              authorId: finalAuthorId,
+              authorProfile: finalAuthorProfile,
+            }
+          : p
+      )
     );
     shopify.toast?.show(`Updated author for ${selectedIds.length} article(s)`);
     setIsBulkAuthorModalOpen(false);
     setSelectedIds([]);
   };
 
-  // Action handlers
   const handleCompleteAiGeneration = (newPost) => {
     genTimersRef.current.forEach(clearTimeout);
     genTimersRef.current = [];
@@ -310,13 +347,20 @@ export default function Studio() {
   const handleCompleteScratchSave = async (savedPost) => {
     try {
       const isMongoId = savedPost.id && /^[0-9a-fA-F]{24}$/.test(savedPost.id);
-      const url = isMongoId ? `/api/blogs/${savedPost.id}` : "/api/blogs";
-      const method = isMongoId ? "PUT" : "POST";
+      const isShopifyGid =
+        savedPost.id && String(savedPost.id).startsWith("gid://shopify/Article/");
+      const url =
+        isMongoId || isShopifyGid
+          ? `/api/blogs/${encodeURIComponent(savedPost.id)}`
+          : "/api/blogs";
+      const method = isMongoId || isShopifyGid ? "PUT" : "POST";
 
       const payload = {
         title: savedPost.title || "Untitled Blog Post",
         content: savedPost.bodyHtml || "<p>Content</p>",
+        bodyHtml: savedPost.bodyHtml || "",
         keywords: savedPost.keyword ? [savedPost.keyword] : [],
+        tags: savedPost.tags || "",
         metaTitle: savedPost.seoTitle || savedPost.title,
         metaDescription: savedPost.metaDescription || "",
         status: (savedPost.status || "Draft").toLowerCase() === "published" ? "published" : "draft",
@@ -329,7 +373,27 @@ export default function Studio() {
         blocks: savedPost.blocks || [],
         outline: savedPost.outline || [],
         author: savedPost.author || "Default (Store Default)",
+        authorId: savedPost.authorId || null,
+        authorProfile: savedPost.authorProfile || null,
         featuredImage: savedPost.featuredImage || null,
+        imageAlt: savedPost.imageAlt || "",
+        excerpt: savedPost.excerpt || "",
+        handle: savedPost.handle || "",
+        ...(savedPost.handle ? { slug: savedPost.handle } : {}),
+        blogCategory: savedPost.blogCategory || "News",
+        blogHandle: savedPost.blogHandle || "news",
+        internalLinks: savedPost.internalLinks || [],
+        sameAs: savedPost.sameAs || [],
+        enableArticleSchema: savedPost.enableArticleSchema ?? true,
+        enableBreadcrumbSchema: Boolean(savedPost.enableBreadcrumbSchema),
+        enableSiteNameSchema: Boolean(savedPost.enableSiteNameSchema),
+        enableOrgSchema: Boolean(savedPost.enableOrgSchema),
+        enableOgTags: Boolean(savedPost.enableOgTags),
+        hasFaqSchema: Boolean(savedPost.hasFaqSchema),
+        hasAnswerBlock: Boolean(savedPost.hasAnswerBlock),
+        tableOfContents: savedPost.tableOfContents || null,
+        socialShare: savedPost.socialShare || null,
+        createRedirect: Boolean(savedPost.shopifyArticleId),
       };
 
       const res = await fetch(url, {
@@ -343,7 +407,22 @@ export default function Studio() {
         const persistedPost = {
           ...savedPost,
           id: resData.blog._id,
-          source: savedPost.shopifyArticleId ? "synced" : "database",
+          shopifyArticleId: resData.blog.shopifyArticleId || savedPost.shopifyArticleId || null,
+          shopifyBlogId: resData.blog.shopifyBlogId || savedPost.shopifyBlogId || null,
+          blogHandle: resData.blog.blogHandle || savedPost.blogHandle || "news",
+          handle: resData.blog.handle || savedPost.handle || "",
+          liveUrl: resData.blog.liveUrl || savedPost.liveUrl || "",
+          status: resData.blog.status === "published" ? "Published" : "Draft",
+          bodyHtml: resData.blog.bodyHtml || resData.blog.content || savedPost.bodyHtml,
+          blocks: Array.isArray(resData.blog.blocks) && resData.blog.blocks.length > 0
+            ? resData.blog.blocks
+            : savedPost.blocks,
+          source:
+            resData.shopifySynced || resData.blog.shopifyArticleId
+              ? "synced"
+              : "database",
+          shopifySynced: Boolean(resData.shopifySynced),
+          shopifyWarning: resData.shopifyWarning || null,
           lastModified: "Just now",
         };
 
@@ -358,7 +437,15 @@ export default function Studio() {
         });
 
         setEditingScratchPost(persistedPost);
-        shopify.toast?.show(`Saved blog "${persistedPost.title}"`);
+        if (resData.shopifySynced) {
+          shopify.toast?.show(`Saved & synced "${persistedPost.title}" to Shopify!`);
+        } else if (resData.shopifyWarning) {
+          shopify.toast?.show(
+            `Saved to database (Shopify sync skipped: ${resData.shopifyWarning})`
+          );
+        } else {
+          shopify.toast?.show(`Saved blog "${persistedPost.title}"`);
+        }
         return persistedPost;
       } else {
         throw new Error(resData.message || "Failed to persist blog to database");
@@ -475,6 +562,7 @@ export default function Studio() {
     return (
       <ScratchBuilderView
         initialPost={editingScratchPost}
+        shopHost={shopHost}
         onBack={() => {
           setEditingScratchPost(null);
           setViewMode("list");
@@ -667,23 +755,41 @@ export default function Studio() {
             <BlockStack gap="300">
               <Select
                 label="Author"
+                labelAction={{
+                  content: "Manage Authors",
+                  onAction: () => {
+                    setIsBulkAuthorModalOpen(false);
+                    navigate("/authors");
+                  },
+                }}
                 options={[
-                  { label: "Default (Store Default)", value: "Default (Store Default)" },
-                  { label: "Author", value: "Author" },
-                  { label: "Custom author...", value: "custom" },
+                  { label: "Default (Store Default)", value: "default" },
+                  ...savedAuthors.map((a) => ({
+                    label: a.jobTitle
+                      ? `${a.name} — ${a.jobTitle}`
+                      : a.name,
+                    value: `profile:${String(a.id || a._id)}`,
+                  })),
                 ]}
                 value={bulkAuthorOption}
                 onChange={(val) => setBulkAuthorOption(val)}
               />
-
-              {bulkAuthorOption === "custom" && (
-                <TextField
-                  label="Custom Author Name"
-                  value={bulkCustomAuthor}
-                  onChange={(val) => setBulkCustomAuthor(val)}
-                  placeholder="Enter author name"
-                  autoComplete="off"
-                />
+              {savedAuthors.length === 0 && (
+                <InlineStack align="space-between" blockAlign="center">
+                  <Text as="span" variant="bodyXs" tone="subdued">
+                    Create verified authors first in the Authors tab.
+                  </Text>
+                  <Button
+                    size="micro"
+                    variant="plain"
+                    onClick={() => {
+                      setIsBulkAuthorModalOpen(false);
+                      navigate("/authors");
+                    }}
+                  >
+                    Go to Authors →
+                  </Button>
+                </InlineStack>
               )}
             </BlockStack>
           </Modal.Section>

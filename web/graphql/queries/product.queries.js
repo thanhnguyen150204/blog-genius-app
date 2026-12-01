@@ -60,3 +60,30 @@ export const GET_PRODUCT_BY_HANDLE_QUERY = `
   }
 `;
 
+export const COLLECTION_FIELDS_FRAGMENT = `
+  id
+  title
+  handle
+  description
+  descriptionHtml
+  image {
+    url
+    altText
+  }
+  productsCount {
+    count
+  }
+`;
+
+export const GET_STORE_COLLECTIONS_QUERY = `
+  query GetStoreCollections($first: Int!, $query: String) {
+    collections(first: $first, query: $query) {
+      edges {
+        node {
+          ${COLLECTION_FIELDS_FRAGMENT}
+        }
+      }
+    }
+  }
+`;
+

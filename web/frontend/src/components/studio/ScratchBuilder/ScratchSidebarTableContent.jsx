@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import {
   BlockStack,
   InlineStack,
@@ -9,7 +9,7 @@ import {
   Checkbox,
   Modal,
   Badge,
-  Box,
+  Banner,
   Tooltip,
 } from "@shopify/polaris";
 import {
@@ -18,6 +18,7 @@ import {
   DuplicateIcon,
   LanguageIcon,
 } from "@shopify/polaris-icons";
+import "./scratchSidebar.scss";
 
 export function ScratchSidebarTableContent({
   postData,
@@ -64,7 +65,6 @@ export function ScratchSidebarTableContent({
   };
 
   const detectedHeadings = getDetectedHeadings();
-
   const [statusFeedback, setStatusFeedback] = useState(null);
 
   const handleScanHeadings = () => {
@@ -161,220 +161,210 @@ export function ScratchSidebarTableContent({
     updateToc({ excludedHeadingTypes: updated });
   };
 
+  const tocEnabled = Boolean(toc.enabled);
+
   return (
-    <div
-      style={{
-        width: "clamp(400px, 27vw, 450px)",
-        backgroundColor: "#ffffff",
-        borderRight: "1px solid #e4e4e7",
-        height: "calc(100vh - 56px)",
-        display: "flex",
-        flexDirection: "column",
-        flexShrink: 0,
-        position: "relative",
-      }}
-    >
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 10,
-          backgroundColor: "#ffffff",
-          padding: "12px 16px",
-          borderBottom: "1px solid #f1f2f4",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ flex: 1 }}>
-          <Select
-            label="Language"
-            labelHidden
-            options={languageOptions}
-            value={postData.language || "en"}
-            onChange={(val) => onChange({ language: val })}
-          />
+    <div className="sb-sidebar-shell">
+      <div className="sb-sidebar-scroll">
+        {/* Top Floating Language Card */}
+        <div className="sb-translation-slot">
+          <div className="sb-translation-bar">
+            <div className="sb-translation-bar__select">
+              <Select
+                label="Language"
+                labelHidden
+                options={languageOptions}
+                value={postData.language || "en"}
+                onChange={(val) => onChange({ language: val })}
+              />
+            </div>
+            <Tooltip content="Translate content" preferredPosition="below">
+              <Button
+                icon={LanguageIcon}
+                variant="tertiary"
+                accessibilityLabel="Translate language"
+              />
+            </Tooltip>
+          </div>
         </div>
 
-        <Button
-          icon={LanguageIcon}
-          variant="tertiary"
-          accessibilityLabel="Translate language"
-        />
-      </div>
-
-      <div
-        style={{
-          flex: 1,
-          overflowY: "auto",
-          overflowX: "hidden",
-          scrollbarGutter: "stable",
-          padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px",
-        }}
-      >
-        <InlineStack align="space-between" blockAlign="center">
-          <Text variant="headingSm" as="h3" fontWeight="bold">
-            Table Content
-          </Text>
-          <InlineStack gap="100">
-            <Tooltip content="Refresh Table of Contents">
-              <Button
-                size="slim"
-                icon={RefreshIcon}
-                variant="tertiary"
-                onClick={handleScanHeadings}
-                accessibilityLabel="Refresh Table of Contents"
-              />
-            </Tooltip>
-            <Tooltip content="Save as Global Style (Lưu Global Type)">
-              <Button
-                size="slim"
-                icon={SaveIcon}
-                variant="tertiary"
-                onClick={handleSaveGlobalType}
-                accessibilityLabel="Save as Global Style"
-              />
-            </Tooltip>
-            <Tooltip content="Use Global Style (Sử dụng Global Type)">
-              <Button
-                size="slim"
-                icon={DuplicateIcon}
-                variant="tertiary"
-                onClick={handleApplyGlobalType}
-                accessibilityLabel="Use Global Style"
-              />
-            </Tooltip>
-          </InlineStack>
-        </InlineStack>
-
-        {statusFeedback && (
-          <Box
-            padding="200"
-            background="bg-surface-success"
-            borderRadius="200"
-            borderWidth="025"
-            borderColor="border-success"
-          >
-            <Text variant="bodyXs" tone="success" fontWeight="medium">
-              {statusFeedback}
+        {/* Main Card Container */}
+        <div className="sb-cards">
+          <div className="sb-section-header">
+            <Text variant="headingMd" as="h5">
+              Table Content
             </Text>
-          </Box>
-        )}
+            {tocEnabled && (
+              <InlineStack gap="100">
+                <Tooltip content="Refresh table of content">
+                  <Button
+                    size="slim"
+                    icon={RefreshIcon}
+                    variant="plain"
+                    onClick={handleScanHeadings}
+                    accessibilityLabel="Refresh Table of Contents"
+                  />
+                </Tooltip>
+                <Tooltip content="Set as global style">
+                  <Button
+                    size="slim"
+                    icon={SaveIcon}
+                    variant="plain"
+                    onClick={handleSaveGlobalType}
+                    accessibilityLabel="Set as global style"
+                  />
+                </Tooltip>
+                <Tooltip content="Use global style">
+                  <Button
+                    size="slim"
+                    icon={DuplicateIcon}
+                    variant="plain"
+                    onClick={handleApplyGlobalType}
+                    accessibilityLabel="Use global style"
+                  />
+                </Tooltip>
+              </InlineStack>
+            )}
+          </div>
 
-        <Checkbox
-          label="Show Table of Content in article"
-          checked={Boolean(toc.enabled)}
-          onChange={(val) => updateToc({ enabled: val })}
-        />
+          {statusFeedback && (
+            <Banner tone="success" onDismiss={() => setStatusFeedback(null)}>
+              <p>{statusFeedback}</p>
+            </Banner>
+          )}
 
-        {!toc.enabled ? (
-          <Text variant="bodyXs" tone="subdued">
-            0
-          </Text>
-        ) : (
-          <BlockStack gap="300">
-            <TextField
-              label="Title"
-              value={toc.title !== undefined ? toc.title : "Table of Contents"}
-              onChange={(val) => updateToc({ title: val })}
-              placeholder="Table of Contents"
-              autoComplete="off"
-            />
+          {/* Card 1: Visibility Toggle + Settings */}
+          <div className="sb-card">
+            <div className="sb-card__header-row">
+              <label
+                htmlFor="sb-toc-visibility-toggle"
+                style={{ cursor: "pointer", userSelect: "none" }}
+              >
+                <Text variant="bodyMd" as="span" fontWeight="medium">
+                  Show Table of Content in article
+                </Text>
+              </label>
+              <button
+                id="sb-toc-visibility-toggle"
+                type="button"
+                role="switch"
+                aria-checked={tocEnabled}
+                className={`sb-pill-toggle ${tocEnabled ? "is-checked" : ""}`}
+                onClick={() => updateToc({ enabled: !tocEnabled })}
+              >
+                <span className="sb-pill-toggle__thumb" />
+              </button>
+            </div>
 
-            <BlockStack gap="100">
-              <Text variant="bodySm" tone="subdued">
-                Text color
-              </Text>
-              <InlineStack gap="200" blockAlign="center">
-                <div
-                  onClick={() => colorInputRef.current?.click()}
-                  style={{
-                    width: "36px",
-                    height: "36px",
-                    backgroundColor: toc.textColor || "#000000",
-                    borderRadius: "6px",
-                    border: "1px solid #d4d4d8",
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                  title="Choose text color"
-                />
-                <input
-                  type="color"
-                  ref={colorInputRef}
-                  value={toc.textColor || "#000000"}
-                  onChange={(e) => updateToc({ textColor: e.target.value })}
-                  style={{ display: "none" }}
-                />
-                <div style={{ flex: 1 }}>
+            {tocEnabled && (
+              <div className="sb-card__divider-top">
+                <BlockStack gap="300">
                   <TextField
-                    label="Text color"
-                    labelHidden
-                    value={toc.textColor || "#000000"}
-                    onChange={(val) => updateToc({ textColor: val })}
-                    placeholder="#000000"
+                    label="Title"
+                    value={toc.title !== undefined ? toc.title : "Table of Contents"}
+                    onChange={(val) => updateToc({ title: val })}
+                    placeholder="Table of Contents"
                     autoComplete="off"
                   />
-                </div>
-              </InlineStack>
-            </BlockStack>
 
-            <Select
-              label="Numbering / List style"
-              options={listStyleOptions}
-              value={toc.listStyle || "none"}
-              onChange={(val) => updateToc({ listStyle: val })}
-            />
+                  <BlockStack gap="100">
+                    <Text variant="bodySm" tone="subdued">
+                      Text color
+                    </Text>
+                    <InlineStack gap="200" blockAlign="center">
+                      <div
+                        onClick={() => colorInputRef.current?.click()}
+                        style={{
+                          width: "36px",
+                          height: "36px",
+                          backgroundColor: toc.textColor || "#000000",
+                          borderRadius: "6px",
+                          border: "1px solid #d4d4d8",
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                        title="Choose text color"
+                      />
+                      <input
+                        type="color"
+                        ref={colorInputRef}
+                        value={toc.textColor || "#000000"}
+                        onChange={(e) => updateToc({ textColor: e.target.value })}
+                        style={{ display: "none" }}
+                      />
+                      <div style={{ flex: 1 }}>
+                        <TextField
+                          label="Text color"
+                          labelHidden
+                          value={toc.textColor || "#000000"}
+                          onChange={(val) => updateToc({ textColor: val })}
+                          placeholder="#000000"
+                          autoComplete="off"
+                        />
+                      </div>
+                    </InlineStack>
+                  </BlockStack>
 
-            <Select
-              label="Indentation"
-              options={indentationOptions}
-              value={toc.indentation || "hierarchical"}
-              onChange={(val) => updateToc({ indentation: val })}
-            />
+                  <Select
+                    label="Numbering / List style"
+                    options={listStyleOptions}
+                    value={toc.listStyle || "none"}
+                    onChange={(val) => updateToc({ listStyle: val })}
+                  />
 
-            <Select
-              label="Layout"
-              options={layoutOptions}
-              value={toc.layout || "1-col"}
-              onChange={(val) => updateToc({ layout: val })}
-            />
+                  <Select
+                    label="Indentation"
+                    options={indentationOptions}
+                    value={toc.indentation || "hierarchical"}
+                    onChange={(val) => updateToc({ indentation: val })}
+                  />
 
-            <Checkbox
-              label="Collapsible"
-              checked={Boolean(toc.collapsible)}
-              onChange={(val) => updateToc({ collapsible: val })}
-            />
+                  <Select
+                    label="Layout"
+                    options={layoutOptions}
+                    value={toc.layout || "1-col"}
+                    onChange={(val) => updateToc({ layout: val })}
+                  />
 
-            <TextField
-              label="Exclude heading types"
-              value={
-                toc.excludedHeadingTypes && toc.excludedHeadingTypes.length > 0
-                  ? toc.excludedHeadingTypes.map((t) => t.toUpperCase()).join(", ")
-                  : ""
-              }
-              placeholder="Select heading types to exclude"
-              readOnly
-              autoComplete="off"
-              connectedRight={
-                <Button onClick={() => setIsExcludeModalOpen(true)}>Select</Button>
-              }
-            />
+                  <Checkbox
+                    label="Collapsible"
+                    checked={Boolean(toc.collapsible)}
+                    onChange={(val) => updateToc({ collapsible: val })}
+                  />
 
-            <BlockStack gap="150">
-              <InlineStack align="space-between" blockAlign="center">
-                <Text variant="bodySm" fontWeight="bold">
-                  Headings ({detectedHeadings.length})
-                </Text>
+                  <TextField
+                    label="Exclude heading types"
+                    value={
+                      toc.excludedHeadingTypes && toc.excludedHeadingTypes.length > 0
+                        ? toc.excludedHeadingTypes.map((t) => t.toUpperCase()).join(", ")
+                        : ""
+                    }
+                    placeholder="Select heading types to exclude"
+                    readOnly
+                    autoComplete="off"
+                    connectedRight={
+                      <Button onClick={() => setIsExcludeModalOpen(true)}>Select</Button>
+                    }
+                  />
+                </BlockStack>
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: Detected Headings Outline */}
+          {tocEnabled && (
+            <div className="sb-card">
+              <div className="sb-card__header-row">
+                <InlineStack gap="200" blockAlign="center">
+                  <Text variant="headingSm" as="h6">
+                    Headings
+                  </Text>
+                  <Badge tone="info">{String(detectedHeadings.length)}</Badge>
+                </InlineStack>
                 <Button variant="plain" icon={RefreshIcon} onClick={handleScanHeadings}>
                   Update
                 </Button>
-              </InlineStack>
+              </div>
 
               {detectedHeadings.length > 0 ? (
                 <div
@@ -382,9 +372,6 @@ export function ScratchSidebarTableContent({
                     display: "flex",
                     flexDirection: "column",
                     gap: "6px",
-                    maxHeight: "260px",
-                    overflowY: "auto",
-                    paddingRight: "4px",
                   }}
                 >
                   {detectedHeadings.map((h, i) => (
@@ -394,18 +381,18 @@ export function ScratchSidebarTableContent({
                         display: "flex",
                         alignItems: "flex-start",
                         gap: "8px",
-                        padding: "6px 8px",
-                        borderRadius: "6px",
-                        backgroundColor: "#f8fafc",
-                        border: "1px solid #e2e8f0",
+                        padding: "7px 9px",
+                        borderRadius: "8px",
+                        backgroundColor: "#f9fafb",
+                        border: "1px solid #e5e7eb",
                       }}
                     >
                       <span
                         style={{
                           fontSize: "11px",
                           fontWeight: 600,
-                          color: "#64748b",
-                          backgroundColor: "#e2e8f0",
+                          color: "#475569",
+                          backgroundColor: "#e5e7eb",
                           borderRadius: "4px",
                           padding: "1px 5px",
                           lineHeight: "16px",
@@ -413,12 +400,12 @@ export function ScratchSidebarTableContent({
                           marginTop: "1px",
                         }}
                       >
-                        {h.level.toLowerCase()}
+                        {h.level.toUpperCase()}
                       </span>
                       <span
                         style={{
                           fontSize: "12.5px",
-                          color: "#18181b",
+                          color: "#111827",
                           lineHeight: "1.4",
                           wordBreak: "break-word",
                         }}
@@ -430,12 +417,12 @@ export function ScratchSidebarTableContent({
                 </div>
               ) : (
                 <Text variant="bodyXs" tone="subdued">
-                  No headings found in article yet. Headings generated from the outline will appear here automatically.
+                  No headings found in article yet. Headings added to your article will appear here automatically.
                 </Text>
               )}
-            </BlockStack>
-          </BlockStack>
-        )}
+            </div>
+          )}
+        </div>
       </div>
 
       <Modal

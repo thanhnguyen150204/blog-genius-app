@@ -1,21 +1,22 @@
 import { useState } from "react";
 import {
   BlockStack,
-  InlineStack,
   Text,
   Button,
   Select,
-  Checkbox,
   Banner,
-  Divider,
-  Icon,
+  Tooltip,
 } from "@shopify/polaris";
-import {
-  RefreshIcon,
-  LanguageIcon,
-  AlertTriangleIcon,
-  CheckCircleIcon,
-} from "@shopify/polaris-icons";
+import { RefreshIcon, LanguageIcon } from "@shopify/polaris-icons";
+import "./scratchSidebar.scss";
+
+const PLATFORMS = [
+  { id: "facebook", label: "Facebook", color: "#1877f2" },
+  { id: "twitter", label: "X (Twitter)", color: "#111827" },
+  { id: "pinterest", label: "Pinterest", color: "#e60023" },
+  { id: "linkedin", label: "LinkedIn", color: "#0a66c2" },
+  { id: "copylink", label: "Copy Post Link", color: "#64748b" },
+];
 
 export function ScratchSidebarExport({ postData, onChange }) {
   const socialConfig = postData.socialShare || {
@@ -36,7 +37,8 @@ export function ScratchSidebarExport({ postData, onChange }) {
     const updated = {
       ...socialConfig,
       ...patch,
-      appEmbedEnabled: patch.appEmbedEnabled !== undefined ? patch.appEmbedEnabled : appEmbedEnabled,
+      appEmbedEnabled:
+        patch.appEmbedEnabled !== undefined ? patch.appEmbedEnabled : appEmbedEnabled,
     };
     if (onChange) {
       onChange({ socialShare: updated });
@@ -61,12 +63,9 @@ export function ScratchSidebarExport({ postData, onChange }) {
 
   const handleTogglePlatform = (platformId) => {
     const currentPlatforms = socialConfig.platforms || [];
-    let updated;
-    if (currentPlatforms.includes(platformId)) {
-      updated = currentPlatforms.filter((p) => p !== platformId);
-    } else {
-      updated = [...currentPlatforms, platformId];
-    }
+    const updated = currentPlatforms.includes(platformId)
+      ? currentPlatforms.filter((p) => p !== platformId)
+      : [...currentPlatforms, platformId];
     handleUpdateConfig({ platforms: updated });
   };
 
@@ -78,249 +77,176 @@ export function ScratchSidebarExport({ postData, onChange }) {
     { label: "Spanish (Español)", value: "es" },
   ];
 
+  const isToggleChecked = Boolean(socialConfig.showShareButtons && appEmbedEnabled);
+  const enabledCount = (socialConfig.platforms || []).length;
+
   return (
-    <div
-      style={{
-        width: "clamp(400px, 27vw, 450px)",
-        backgroundColor: "#ffffff",
-        borderRight: "1px solid #e4e4e7",
-        height: "calc(100vh - 56px)",
-        display: "flex",
-        flexDirection: "column",
-        flexShrink: 0,
-        position: "relative",
-      }}
-    >
-      {/* Sticky Language Selector Bar */}
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 10,
-          backgroundColor: "#ffffff",
-          padding: "12px 16px",
-          borderBottom: "1px solid #f1f2f4",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ flex: 1 }}>
-          <Select
-            label="Language"
-            labelHidden
-            options={languageOptions}
-            value={postData.language || "en"}
-            onChange={(val) => onChange && onChange({ language: val })}
-          />
-        </div>
-
-        <Button
-          icon={LanguageIcon}
-          variant="tertiary"
-          accessibilityLabel="Translate language"
-        />
-      </div>
-
-      <div
-        style={{
-          flex: 1,
-          overflowY: "auto",
-          overflowX: "hidden",
-          scrollbarGutter: "stable",
-          padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px",
-        }}
-      >
-        <Text variant="headingSm" as="h3" fontWeight="bold">
-          Social Share
-        </Text>
-
-        {showEnableSuccess && (
-          <Banner
-            title="App embed enabled successfully"
-            tone="success"
-            onDismiss={() => setShowEnableSuccess(false)}
-          >
-            <p>Social share buttons app embed has been activated for your store theme.</p>
-          </Banner>
-        )}
-
-        {!appEmbedEnabled ? (
-          <div
-            style={{
-              border: "1px solid #e4e4e7",
-              borderRadius: "10px",
-              overflow: "hidden",
-              boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
-            }}
-          >
-            <div
-              style={{
-                backgroundColor: "#f59e0b",
-                padding: "14px 16px",
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "10px",
-                color: "#18181b",
-              }}
-            >
-              <div style={{ marginTop: "1px", flexShrink: 0 }}>
-                <Icon source={AlertTriangleIcon} tone="base" />
-              </div>
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: "700",
-                  lineHeight: "1.4",
-                  color: "#18181b",
-                }}
-              >
-                Please enable "Social share buttons app embed" first.
-              </div>
-            </div>
-
-            <div
-              style={{
-                padding: "12px 16px",
-                backgroundColor: "#ffffff",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <Button onClick={handleEnableAppEmbed}>Enable</Button>
-              <Button
-                icon={RefreshIcon}
-                onClick={handleCheckAppEmbed}
-                loading={isChecking}
-                accessibilityLabel="Check app embed status"
+    <div className="sb-sidebar-shell">
+      <div className="sb-sidebar-scroll">
+        {/* Top Floating Language Card */}
+        <div className="sb-translation-slot">
+          <div className="sb-translation-bar">
+            <div className="sb-translation-bar__select">
+              <Select
+                label="Language"
+                labelHidden
+                options={languageOptions}
+                value={postData.language || "en"}
+                onChange={(val) => onChange && onChange({ language: val })}
               />
             </div>
+            <Tooltip content="Translate content" preferredPosition="below">
+              <Button
+                icon={LanguageIcon}
+                variant="tertiary"
+                accessibilityLabel="Translate language"
+              />
+            </Tooltip>
           </div>
-        ) : (
-          <div
-            style={{
-              border: "1px solid #bbf7d0",
-              backgroundColor: "#f0fdf4",
-              borderRadius: "10px",
-              padding: "12px 16px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <InlineStack gap="200" blockAlign="center">
-              <Icon source={CheckCircleIcon} tone="success" />
-              <div>
-                <Text variant="bodySm" fontWeight="bold">
-                  App embed is active
-                </Text>
-                <Text variant="bodyXs" tone="subdued">
-                  Buttons will appear on your storefront
-                </Text>
-              </div>
-            </InlineStack>
-            <Button
-              size="slim"
-              variant="plain"
-              onClick={() => {
-                setAppEmbedEnabled(false);
-                handleUpdateConfig({ appEmbedEnabled: false });
-              }}
-            >
-              Disable
-            </Button>
-          </div>
-        )}
-
-        <div
-          style={{
-            opacity: appEmbedEnabled ? 1 : 0.6,
-            cursor: appEmbedEnabled ? "default" : "not-allowed",
-          }}
-        >
-          <Checkbox
-            label="Show Social Media Sharing Buttons"
-            checked={Boolean(socialConfig.showShareButtons && appEmbedEnabled)}
-            disabled={!appEmbedEnabled}
-            onChange={(checked) => handleUpdateConfig({ showShareButtons: checked })}
-          />
         </div>
 
-        {appEmbedEnabled && socialConfig.showShareButtons && (
-          <BlockStack gap="300">
-            <Divider />
-
-            <Text variant="headingXs" as="h4" fontWeight="semibold">
-              Supported Platforms
+        {/* Social Share Cards */}
+        <div className="sb-cards">
+          <div className="sb-section-header">
+            <Text variant="headingMd" as="h5">
+              Social Share
             </Text>
+          </div>
 
-            <BlockStack gap="150">
-              {[
-                { id: "facebook", label: "Facebook", color: "#1877f2" },
-                { id: "twitter", label: "X (Twitter)", color: "#000000" },
-                { id: "pinterest", label: "Pinterest", color: "#e60023" },
-                { id: "linkedin", label: "LinkedIn", color: "#0a66c2" },
-                { id: "copylink", label: "Copy Post Link", color: "#64748b" },
-              ].map((plat) => {
-                const isSelected = (socialConfig.platforms || []).includes(plat.id);
-                return (
-                  <div
-                    key={plat.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "4px 0",
-                    }}
-                  >
-                    <Checkbox
-                      label={plat.label}
-                      checked={isSelected}
-                      onChange={() => handleTogglePlatform(plat.id)}
-                    />
+          {showEnableSuccess && appEmbedEnabled && (
+            <Banner
+              title="Social share buttons app embed enabled successfully!"
+              tone="success"
+              onDismiss={() => setShowEnableSuccess(false)}
+            />
+          )}
+
+          {!appEmbedEnabled && (
+            <Banner
+              title='Please enable "Social share buttons app embed" first.'
+              tone="warning"
+              action={{
+                content: "Enable",
+                onAction: handleEnableAppEmbed,
+              }}
+              secondaryAction={{
+                icon: RefreshIcon,
+                onAction: handleCheckAppEmbed,
+                loading: isChecking,
+                accessibilityLabel: "Refresh",
+              }}
+            />
+          )}
+
+          {/* Card 1: Master Toggle + Alignment / Layout */}
+          <div className="sb-card">
+            <div className="sb-card__header-row">
+              <label
+                htmlFor="sb-social-share-toggle"
+                style={{
+                  cursor: appEmbedEnabled ? "pointer" : "not-allowed",
+                  userSelect: "none",
+                  opacity: appEmbedEnabled ? 1 : 0.6,
+                }}
+              >
+                <Text variant="bodyMd" as="span" fontWeight="medium">
+                  Show Social Media Sharing Buttons
+                </Text>
+              </label>
+              <button
+                id="sb-social-share-toggle"
+                type="button"
+                role="switch"
+                disabled={!appEmbedEnabled}
+                aria-checked={isToggleChecked}
+                className={`sb-pill-toggle ${isToggleChecked ? "is-checked" : ""}`}
+                onClick={() =>
+                  handleUpdateConfig({ showShareButtons: !socialConfig.showShareButtons })
+                }
+              >
+                <span className="sb-pill-toggle__thumb" />
+              </button>
+            </div>
+
+            {isToggleChecked && (
+              <div className="sb-card__divider-top">
+                <BlockStack gap="300">
+                  <Select
+                    label="Button Layout & Style"
+                    options={[
+                      { label: "Rounded Pills with Icons & Labels", value: "rounded" },
+                      { label: "Compact Circle Icon Badges", value: "circle" },
+                      { label: "Minimalist Outline Style", value: "outline" },
+                    ]}
+                    value={socialConfig.style || "rounded"}
+                    onChange={(val) => handleUpdateConfig({ style: val })}
+                  />
+
+                  <Select
+                    label="Position on Page"
+                    options={[
+                      { label: "Bottom of Article", value: "bottom" },
+                      { label: "Top of Article (under title)", value: "top" },
+                      { label: "Both Top & Bottom", value: "both" },
+                    ]}
+                    value={socialConfig.position || "bottom"}
+                    onChange={(val) => handleUpdateConfig({ position: val })}
+                  />
+                </BlockStack>
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: Platforms List */}
+          {isToggleChecked && (
+            <div className="sb-card">
+              <div className="sb-card__header-row">
+                <div>
+                  <Text variant="headingSm" as="h6">
+                    Platforms
+                  </Text>
+                  <Text variant="bodyXs" as="span" tone="subdued">
+                    Toggle channels to show on storefront
+                  </Text>
+                </div>
+                <Text variant="bodyXs" as="span" tone="subdued">
+                  {`${enabledCount}/${PLATFORMS.length} active`}
+                </Text>
+              </div>
+
+              <BlockStack gap="200">
+                {PLATFORMS.map((plat) => {
+                  const isEnabled = (socialConfig.platforms || []).includes(plat.id);
+                  return (
                     <div
-                      style={{
-                        width: "12px",
-                        height: "12px",
-                        borderRadius: "50%",
-                        backgroundColor: plat.color,
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </BlockStack>
+                      key={plat.id}
+                      className={`sb-social-platform-item ${!isEnabled ? "is-disabled" : ""}`}
+                    >
+                      <div className="sb-social-platform-item__left">
+                        <span
+                          className="sb-social-platform-item__dot"
+                          style={{ backgroundColor: plat.color }}
+                        />
+                        <span className="sb-social-platform-item__name">{plat.label}</span>
+                      </div>
 
-            <Divider />
-
-            <Select
-              label="Button Layout & Style"
-              options={[
-                { label: "Rounded Pills with Icons & Labels", value: "rounded" },
-                { label: "Compact Circle Icon Badges", value: "circle" },
-                { label: "Minimalist Outline Style", value: "outline" },
-              ]}
-              value={socialConfig.style || "rounded"}
-              onChange={(val) => handleUpdateConfig({ style: val })}
-            />
-
-            <Select
-              label="Position on Page"
-              options={[
-                { label: "Bottom of Article", value: "bottom" },
-                { label: "Top of Article (under title)", value: "top" },
-                { label: "Both Top & Bottom", value: "both" },
-              ]}
-              value={socialConfig.position || "bottom"}
-              onChange={(val) => handleUpdateConfig({ position: val })}
-            />
-          </BlockStack>
-        )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label={`Toggle ${plat.label}`}
+                        aria-checked={isEnabled}
+                        className={`sb-pill-toggle ${isEnabled ? "is-checked" : ""}`}
+                        onClick={() => handleTogglePlatform(plat.id)}
+                      >
+                        <span className="sb-pill-toggle__thumb" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </BlockStack>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import {
+  Avatar,
+  Badge,
   BlockStack,
   InlineStack,
   Text,
@@ -7,15 +10,16 @@ import {
   ButtonGroup,
   RadioButton,
   Checkbox,
-  Popover,
+  Collapsible,
   DatePicker,
   Icon,
   Select,
   TextField,
-  Card,
   Box,
   Divider,
   Modal,
+  ProgressBar,
+  Tooltip,
 } from "@shopify/polaris";
 import {
   UploadIcon,
@@ -28,8 +32,11 @@ import {
   MobileIcon,
   CalendarIcon,
   ClockIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
 } from "@shopify/polaris-icons";
 import { addImageToLibrary } from "../../../mock/imageLibraryData";
+import "./scratchSidebar.scss";
 
 const FULL_MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -109,6 +116,7 @@ export function ScratchSidebarPostSettings({
   onOpenAiImageModal,
   isEditMode = false,
 }) {
+  const navigate = useNavigate();
   const [imageUrlInput, setImageUrlInput] = useState("");
   const [configDevice, setConfigDevice] = useState("desktop");
   const [isEditUrlModalOpen, setIsEditUrlModalOpen] = useState(false);
@@ -131,6 +139,8 @@ export function ScratchSidebarPostSettings({
 
   const datePopoverRef = useRef(null);
   const timePopoverRef = useRef(null);
+  const authorPopoverRef = useRef(null);
+  const [isAuthorPopoverOpen, setIsAuthorPopoverOpen] = useState(false);
 
   useEffect(() => {
     setDateView({
@@ -161,30 +171,63 @@ export function ScratchSidebarPostSettings({
       ) {
         setIsTimePopoverOpen(false);
       }
+      if (
+        authorPopoverRef.current &&
+        !authorPopoverRef.current.contains(event.target)
+      ) {
+        setIsAuthorPopoverOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, []);
-  const isInitialCustom =
-    Boolean(postData.author) &&
-    postData.author !== "Default (Store Default)";
-  const [isCustomAuthor, setIsCustomAuthor] = useState(isInitialCustom);
-  const [customAuthorName, setCustomAuthorName] = useState(
-    isInitialCustom ? postData.author : ""
-  );
-  const fileInputRef = useRef(null);
+  const [savedAuthors, setSavedAuthors] = useState([]);
+  const [savingLegacyAuthor, setSavingLegacyAuthor] = useState(false);
 
   useEffect(() => {
-    const isCustom =
-      Boolean(postData.author) &&
-      postData.author !== "Default (Store Default)";
-    setIsCustomAuthor(isCustom);
-    if (isCustom) {
-      setCustomAuthorName(postData.author);
+    let active = true;
+    fetch("/api/authors")
+      .then((r) => (r.ok ? r.json() : { authors: [] }))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data?.authors) ? data.authors : [];
+        setSavedAuthors(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const matchedSavedAuthor = useMemo(() => {
+    if (postData.authorId) {
+      const byId = savedAuthors.find(
+        (a) => String(a.id || a._id) === String(postData.authorId)
+      );
+      if (byId) return byId;
     }
-  }, [postData.author]);
+    const cleanName = String(postData.author || "").trim().toLowerCase();
+    if (cleanName && cleanName !== "default (store default)") {
+      return (
+        savedAuthors.find(
+          (a) => String(a.name || "").trim().toLowerCase() === cleanName
+        ) || null
+      );
+    }
+    return null;
+  }, [savedAuthors, postData.authorId, postData.author]);
+
+  const legacyAuthorName = useMemo(() => {
+    const clean = String(postData.author || "").trim();
+    if (!clean || clean === "Default (Store Default)" || matchedSavedAuthor) {
+      return "";
+    }
+    return clean;
+  }, [postData.author, matchedSavedAuthor]);
+
+  const fileInputRef = useRef(null);
 
   const languageOptions = [
     { label: "English (Primary)", value: "en" },
@@ -194,10 +237,40 @@ export function ScratchSidebarPostSettings({
     { label: "Spanish (Español)", value: "es" },
   ];
 
-  const authorOptions = [
-    { label: "Default (Store Default)", value: "default" },
-    { label: "Custom author...", value: "custom" },
-  ];
+  const buildAuthorProfileSnapshot = (found) => ({
+    name: found.name,
+    jobTitle: found.jobTitle || "",
+    profileUrl: found.profileUrl || "",
+    sameAs: found.sameAs || [],
+    knowsAbout: found.knowsAbout || [],
+    shortBio: found.shortBio || "",
+    avatarUrl: found.avatarUrl || "",
+    alumniOf: found.alumniOf || "",
+  });
+
+  const handleSaveLegacyToAuthors = async () => {
+    if (!legacyAuthorName) return;
+    setSavingLegacyAuthor(true);
+    try {
+      const res = await fetch("/api/authors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: legacyAuthorName }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.author) {
+        const created = data.author;
+        setSavedAuthors((prev) => [created, ...prev]);
+        onChange({
+          author: created.name,
+          authorId: created.id || created._id,
+          authorProfile: buildAuthorProfileSnapshot(created),
+        });
+      }
+    } finally {
+      setSavingLegacyAuthor(false);
+    }
+  };
 
   const [blogOptions, setBlogOptions] = useState([
     { label: "Please select", value: "" },
@@ -370,247 +443,190 @@ export function ScratchSidebarPostSettings({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
 
-  const seoTitleLength = (postData.seoTitle || postData.title || "").length;
-  const seoTitlePercent = Math.min(100, (seoTitleLength / 60) * 100);
-  const isSeoTitleGood = seoTitleLength >= 30 && seoTitleLength <= 65;
+  const [showMetadataSection, setShowMetadataSection] = useState(false);
+  const [showInternalLinksSection, setShowInternalLinksSection] = useState(false);
+  const [showSearchPreview, setShowSearchPreview] = useState(false);
+
+  const seoTitleValue = postData.seoTitle !== undefined ? postData.seoTitle : (postData.title || "");
+  const metaDescValue = postData.metaDescription !== undefined ? postData.metaDescription : "";
+
+  const getLengthStatus = (len, minGood, maxGood) => {
+    if (len === 0) return { state: "empty", hint: `Recommended: ${minGood}–${maxGood} chars` };
+    if (len < minGood) return { state: "warn", hint: `Too short (aim for ${minGood}–${maxGood})` };
+    if (len <= maxGood) return { state: "good", hint: "Optimal length" };
+    return { state: "over", hint: `Over by ${len - maxGood} chars` };
+  };
+
+  const titleStatus = getLengthStatus(seoTitleValue.length, 30, 52);
+  const descStatus = getLengthStatus(metaDescValue.length, 70, 160);
+
+  const renderLengthMeter = (len, max, status) => {
+    const pct = Math.min(100, Math.round((len / max) * 100));
+    const progressTone = status.state === "good" ? "success" : "critical";
+    return (
+      <div className="sb-seo-meter">
+        <div className="sb-seo-meter__bar">
+          <ProgressBar progress={pct} size="small" tone={progressTone} />
+        </div>
+        <div className="sb-seo-meter__meta">
+          <span className={`sb-seo-meter__hint is-${status.state}`}>{status.hint}</span>
+          <span className={`sb-seo-meter__count is-${status.state}`}>{`${len} / ${max}`}</span>
+        </div>
+      </div>
+    );
+  };
+
+  const trimPreviewString = (str, maxLength = 70) => {
+    if (!str || str.length <= maxLength) return str || "";
+    let trimmed = str.slice(0, maxLength);
+    const lastSpace = trimmed.lastIndexOf(" ");
+    if (lastSpace > 0) trimmed = trimmed.slice(0, lastSpace);
+    return `${trimmed}...`;
+  };
+
+  const parsedTags = useMemo(
+    () =>
+      String(postData.tags || "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    [postData.tags]
+  );
+
+  const metadataSummaryParts = [];
+  if (postData.keyword?.trim()) metadataSummaryParts.push(`"${postData.keyword.trim()}"`);
+  if (parsedTags.length > 0) {
+    metadataSummaryParts.push(`${parsedTags.length} ${parsedTags.length === 1 ? "tag" : "tags"}`);
+  }
+  if (postData.excerpt?.trim()) metadataSummaryParts.push("Excerpt ready");
+  const metadataSubtitle =
+    metadataSummaryParts.length > 0
+      ? metadataSummaryParts.join(" · ")
+      : "Focus keyword, tags & excerpt";
+
+  const internalLinksCount = Array.isArray(postData.internalLinks)
+    ? postData.internalLinks.length
+    : 0;
 
   return (
-    <div
-      style={{
-        width: "clamp(400px, 27vw, 450px)",
-        backgroundColor: "#ffffff",
-        borderRight: "1px solid #e4e4e7",
-        height: "calc(100vh - 56px)",
-        display: "flex",
-        flexDirection: "column",
-        flexShrink: 0,
-        position: "relative",
-      }}
-    >
-      {/* Sticky Language Selector Bar */}
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 10,
-          backgroundColor: "#ffffff",
-          padding: "12px 16px",
-          borderBottom: "1px solid #f1f2f4",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ flex: 1 }}>
-          <Select
-            label="Language"
-            labelHidden
-            options={languageOptions}
-            value={postData.language || "en"}
-            onChange={(val) => onChange({ language: val })}
-          />
+    <div className="sb-sidebar-shell">
+      <div className="sb-sidebar-scroll">
+        {/* Sticky Top Floating Language Card */}
+        <div className="sb-translation-slot">
+          <div className="sb-translation-bar">
+            <div className="sb-translation-bar__select">
+              <Select
+                label="Language"
+                labelHidden
+                options={languageOptions}
+                value={postData.language || "en"}
+                onChange={(val) => onChange({ language: val })}
+              />
+            </div>
+
+            <Tooltip content="Translate content" preferredPosition="below">
+              <Button
+                icon={LanguageIcon}
+                variant="tertiary"
+                accessibilityLabel="Translate language"
+              />
+            </Tooltip>
+          </div>
         </div>
 
-        <Button
-          icon={LanguageIcon}
-          variant="tertiary"
-          accessibilityLabel="Translate language"
-        />
-      </div>
-
-      <div
-        style={{
-          flex: 1,
-          overflowY: "auto",
-          overflowX: "hidden",
-          scrollbarGutter: "stable",
-          padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "20px",
-        }}
-      >
-        <BlockStack gap="150">
-          <Text variant="headingSm" as="h3" fontWeight="bold">
-            Post
-          </Text>
-
-          <BlockStack gap="100">
-            <Text variant="bodySm" fontWeight="medium" tone="subdued">
-              Visibility
-            </Text>
+        <div className="sb-cards">
+          {/* Card 1: Publishing & Organization (matches Blog Builder ArticleEdit Card 1) */}
+          <div className="sb-card">
+            <div className="sb-card__header-row">
+              <Text variant="headingSm" as="h6">
+                Publishing &amp; Organization
+              </Text>
+              <Badge tone={postData.visibility === "hidden" ? "info" : "success"}>
+                {postData.visibility === "hidden" ? "Ready to publish" : "Visible"}
+              </Badge>
+            </div>
 
             <BlockStack gap="150">
-              <RadioButton
-                label="Visible"
-                checked={postData.visibility !== "hidden"}
-                id="visibility-visible"
-                name="visibility"
-                onChange={() => onChange({ visibility: "visible" })}
-              />
-              <RadioButton
-                label="Hidden"
-                helpText={
-                  postData.visibility === "hidden" && Boolean(postData.setVisibilityDate)
-                    ? getVisibilitySubtitle(
-                        postData.visibilityDate,
-                        postData.visibilityTime,
-                        postData.visibilityTimezone
-                      )
-                    : undefined
-                }
-                checked={postData.visibility === "hidden"}
-                id="visibility-hidden"
-                name="visibility"
-                onChange={() =>
-                  onChange({
-                    visibility: "hidden",
-                    setVisibilityDate: postData.setVisibilityDate ?? false,
-                    visibilityDate: postData.visibilityDate || "October 8, 2026",
-                    visibilityTime: postData.visibilityTime || "12:00 PM",
-                    visibilityTimezone: postData.visibilityTimezone || "GMT+7",
-                  })
-                }
-              />
-            </BlockStack>
+              <Text variant="bodySm" fontWeight="medium" tone="subdued">
+                Visibility
+              </Text>
 
-            {postData.visibility === "hidden" && (
-              <div style={{ paddingLeft: "24px", marginTop: "4px" }}>
-                <BlockStack gap="200">
-                  <Checkbox
-                    label="Set visibility date"
-                    checked={Boolean(postData.setVisibilityDate)}
-                    onChange={(newVal) => onChange({ setVisibilityDate: newVal })}
-                  />
+              <BlockStack gap="150">
+                <RadioButton
+                  label="Visible"
+                  checked={postData.visibility !== "hidden"}
+                  id="visibility-visible"
+                  name="visibility"
+                  onChange={() => onChange({ visibility: "visible" })}
+                />
+                <RadioButton
+                  label="Hidden"
+                  helpText={
+                    postData.visibility === "hidden" && Boolean(postData.setVisibilityDate)
+                      ? getVisibilitySubtitle(
+                          postData.visibilityDate,
+                          postData.visibilityTime,
+                          postData.visibilityTimezone
+                        )
+                      : undefined
+                  }
+                  checked={postData.visibility === "hidden"}
+                  id="visibility-hidden"
+                  name="visibility"
+                  onChange={() =>
+                    onChange({
+                      visibility: "hidden",
+                      setVisibilityDate: postData.setVisibilityDate ?? false,
+                      visibilityDate: postData.visibilityDate || "October 8, 2026",
+                      visibilityTime: postData.visibilityTime || "12:00 PM",
+                      visibilityTimezone: postData.visibilityTimezone || "GMT+7",
+                    })
+                  }
+                />
+              </BlockStack>
 
+              {postData.visibility === "hidden" && (
+                <div style={{ paddingLeft: "24px", marginTop: "4px" }}>
                   <BlockStack gap="200">
-                    <div
-                      ref={datePopoverRef}
-                      style={{ position: "relative", width: "100%" }}
-                    >
-                      <button
-                        type="button"
-                        id="visibility-date-picker-button"
-                        onClick={() => {
-                          setIsDatePopoverOpen((prev) => !prev);
-                          setIsTimePopoverOpen(false);
-                        }}
-                        style={{
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "flex-start",
-                          gap: "8px",
-                          minHeight: "36px",
-                          height: "36px",
-                          padding: "6px 12px",
-                          backgroundColor: "#ffffff",
-                          border: isDatePopoverOpen
-                            ? "2px solid #005bd3"
-                            : "1px solid #8c9196",
-                          borderRadius: "8px",
-                          cursor: "pointer",
-                          textAlign: "left",
-                          boxShadow: isDatePopoverOpen
-                            ? "0 0 0 1px #005bd3"
-                            : "none",
-                          boxSizing: "border-box",
-                          transition: "border-color 0.15s ease, box-shadow 0.15s ease",
-                        }}
+                    <Checkbox
+                      label="Set visibility date"
+                      checked={Boolean(postData.setVisibilityDate)}
+                      onChange={(newVal) => onChange({ setVisibilityDate: newVal })}
+                    />
+
+                    <BlockStack gap="200">
+                      <div
+                        ref={datePopoverRef}
+                        style={{ position: "relative", width: "100%" }}
                       >
-                        <div
+                        <button
+                          type="button"
+                          id="visibility-date-picker-button"
+                          onClick={() => {
+                            setIsDatePopoverOpen((prev) => !prev);
+                            setIsTimePopoverOpen(false);
+                          }}
                           style={{
+                            width: "100%",
                             display: "flex",
                             alignItems: "center",
-                            color: "#5c5f62",
-                            flexShrink: 0,
-                          }}
-                        >
-                          <Icon source={CalendarIcon} tone="subdued" />
-                        </div>
-                        <span
-                          style={{
-                            fontSize: "14px",
-                            color: "#202223",
-                            fontWeight: 400,
-                            flex: 1,
-                          }}
-                        >
-                          {postData.visibilityDate || "October 8, 2026"}
-                        </span>
-                      </button>
-
-                      {isDatePopoverOpen && (
-                        <div
-                          style={{
-                            position: "absolute",
-                            top: "calc(100% + 4px)",
-                            left: 0,
-                            zIndex: 9999,
-                            backgroundColor: "#ffffff",
-                            borderRadius: "12px",
-                            boxShadow:
-                              "0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 20px rgba(0, 0, 0, 0.15)",
-                            padding: "12px",
-                            minWidth: "290px",
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <DatePicker
-                            month={dateViewMonth}
-                            year={dateViewYear}
-                            onChange={handleDateSelect}
-                            onMonthChange={(m, y) =>
-                              setDateView({ dateViewMonth: m, dateViewYear: y })
-                            }
-                            selected={{
-                              start: selectedDateObj,
-                              end: selectedDateObj,
-                            }}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <div
-                      ref={timePopoverRef}
-                      style={{ position: "relative", width: "100%" }}
-                    >
-                      <button
-                        type="button"
-                        id="visibility-time-picker-button"
-                        onClick={() => {
-                          setIsTimePopoverOpen((prev) => !prev);
-                          setIsDatePopoverOpen(false);
-                        }}
-                        style={{
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          minHeight: "36px",
-                          height: "36px",
-                          padding: "6px 12px",
-                          backgroundColor: "#ffffff",
-                          border: isTimePopoverOpen
-                            ? "2px solid #005bd3"
-                            : "1px solid #8c9196",
-                          borderRadius: "8px",
-                          cursor: "pointer",
-                          textAlign: "left",
-                          boxShadow: isTimePopoverOpen
-                            ? "0 0 0 1px #005bd3"
-                            : "none",
-                          boxSizing: "border-box",
-                          transition: "border-color 0.15s ease, box-shadow 0.15s ease",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
+                            justifyContent: "flex-start",
                             gap: "8px",
+                            minHeight: "36px",
+                            height: "36px",
+                            padding: "6px 12px",
+                            backgroundColor: "#ffffff",
+                            border: isDatePopoverOpen
+                              ? "2px solid #005bd3"
+                              : "1px solid #8c9196",
+                            borderRadius: "8px",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            boxShadow: isDatePopoverOpen
+                              ? "0 0 0 1px #005bd3"
+                              : "none",
+                            boxSizing: "border-box",
+                            transition: "border-color 0.15s ease, box-shadow 0.15s ease",
                           }}
                         >
                           <div
@@ -621,474 +637,596 @@ export function ScratchSidebarPostSettings({
                               flexShrink: 0,
                             }}
                           >
-                            <Icon source={ClockIcon} tone="subdued" />
+                            <Icon source={CalendarIcon} tone="subdued" />
                           </div>
                           <span
                             style={{
                               fontSize: "14px",
                               color: "#202223",
                               fontWeight: 400,
+                              flex: 1,
                             }}
                           >
-                            {postData.visibilityTime || "12:00 PM"}
+                            {postData.visibilityDate || "October 8, 2026"}
                           </span>
-                        </div>
-                        <span
+                        </button>
+
+                        {isDatePopoverOpen && (
+                          <div
+                            style={{
+                              position: "absolute",
+                              top: "calc(100% + 4px)",
+                              left: 0,
+                              zIndex: 9999,
+                              backgroundColor: "#ffffff",
+                              borderRadius: "12px",
+                              boxShadow:
+                                "0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 20px rgba(0, 0, 0, 0.15)",
+                              padding: "12px",
+                              minWidth: "290px",
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <DatePicker
+                              month={dateViewMonth}
+                              year={dateViewYear}
+                              onChange={handleDateSelect}
+                              onMonthChange={(m, y) =>
+                                setDateView({ dateViewMonth: m, dateViewYear: y })
+                              }
+                              selected={{
+                                start: selectedDateObj,
+                                end: selectedDateObj,
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div
+                        ref={timePopoverRef}
+                        style={{ position: "relative", width: "100%" }}
+                      >
+                        <button
+                          type="button"
+                          id="visibility-time-picker-button"
+                          onClick={() => {
+                            setIsTimePopoverOpen((prev) => !prev);
+                            setIsDatePopoverOpen(false);
+                          }}
                           style={{
-                            color: "#6d7175",
-                            fontSize: "13px",
-                            fontWeight: 400,
+                            width: "100%",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            minHeight: "36px",
+                            height: "36px",
+                            padding: "6px 12px",
+                            backgroundColor: "#ffffff",
+                            border: isTimePopoverOpen
+                              ? "2px solid #005bd3"
+                              : "1px solid #8c9196",
+                            borderRadius: "8px",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            boxShadow: isTimePopoverOpen
+                              ? "0 0 0 1px #005bd3"
+                              : "none",
+                            boxSizing: "border-box",
+                            transition: "border-color 0.15s ease, box-shadow 0.15s ease",
                           }}
                         >
-                          {postData.visibilityTimezone || "GMT+7"}
-                        </span>
-                      </button>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                color: "#5c5f62",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Icon source={ClockIcon} tone="subdued" />
+                            </div>
+                            <span
+                              style={{
+                                fontSize: "14px",
+                                color: "#202223",
+                                fontWeight: 400,
+                              }}
+                            >
+                              {postData.visibilityTime || "12:00 PM"}
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              color: "#6d7175",
+                              fontSize: "13px",
+                              fontWeight: 400,
+                            }}
+                          >
+                            {postData.visibilityTimezone || "GMT+7"}
+                          </span>
+                        </button>
 
-                      {isTimePopoverOpen && (
+                        {isTimePopoverOpen && (
+                          <div
+                            style={{
+                              position: "absolute",
+                              top: "calc(100% + 4px)",
+                              left: 0,
+                              right: 0,
+                              zIndex: 9999,
+                              backgroundColor: "#ffffff",
+                              borderRadius: "8px",
+                              boxShadow:
+                                "0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 20px rgba(0, 0, 0, 0.15)",
+                              maxHeight: "220px",
+                              overflowY: "auto",
+                              padding: "4px 0",
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {TIME_OPTIONS.map((timeStr) => {
+                              const isSelected =
+                                (postData.visibilityTime || "12:00 PM") === timeStr;
+                              return (
+                                <div
+                                  key={timeStr}
+                                  onClick={() => {
+                                    onChange({ visibilityTime: timeStr });
+                                    setIsTimePopoverOpen(false);
+                                  }}
+                                  style={{
+                                    padding: "8px 16px",
+                                    fontSize: "13.5px",
+                                    textAlign: "left",
+                                    color: isSelected ? "#005bd3" : "#202223",
+                                    fontWeight: isSelected ? 600 : 400,
+                                    backgroundColor: isSelected
+                                      ? "#f0f7ff"
+                                      : "transparent",
+                                    cursor: "pointer",
+                                    transition: "background-color 0.1s ease",
+                                  }}
+                                  onMouseEnter={(e) => {
+                                    if (!isSelected)
+                                      e.currentTarget.style.backgroundColor =
+                                        "#f6f6f7";
+                                  }}
+                                  onMouseLeave={(e) => {
+                                    if (!isSelected)
+                                      e.currentTarget.style.backgroundColor =
+                                        "transparent";
+                                  }}
+                                >
+                                  {timeStr}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </BlockStack>
+                  </BlockStack>
+                </div>
+              )}
+            </BlockStack>
+
+            <div className="sb-card__divider-top">
+              <BlockStack gap="300">
+                <BlockStack gap="150">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text as="span" variant="bodyMd">
+                      Author
+                    </Text>
+                    <Button
+                      variant="plain"
+                      size="slim"
+                      onClick={() => navigate("/authors")}
+                    >
+                      Manage
+                    </Button>
+                  </InlineStack>
+
+                  <div ref={authorPopoverRef} style={{ position: "relative" }}>
+                    <button
+                      type="button"
+                      onClick={() => setIsAuthorPopoverOpen((v) => !v)}
+                      style={{
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "10px",
+                        padding: "7px 10px",
+                        backgroundColor: "#ffffff",
+                        border: isAuthorPopoverOpen
+                          ? "1.5px solid #005bd3"
+                          : "1px solid #8a8f94",
+                        borderRadius: "8px",
+                        cursor: "pointer",
+                        textAlign: "left",
+                        boxSizing: "border-box",
+                        minHeight: "42px",
+                        transition: "border-color 0.12s ease",
+                      }}
+                    >
+                      {matchedSavedAuthor ? (
                         <div
                           style={{
-                            position: "absolute",
-                            top: "calc(100% + 4px)",
-                            left: 0,
-                            right: 0,
-                            zIndex: 9999,
-                            backgroundColor: "#ffffff",
-                            borderRadius: "8px",
-                            boxShadow:
-                              "0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 20px rgba(0, 0, 0, 0.15)",
-                            maxHeight: "220px",
-                            overflowY: "auto",
-                            padding: "4px 0",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "10px",
+                            minWidth: 0,
+                            flex: 1,
                           }}
-                          onClick={(e) => e.stopPropagation()}
                         >
-                          {TIME_OPTIONS.map((timeStr) => {
-                            const isSelected =
-                              (postData.visibilityTime || "12:00 PM") === timeStr;
-                            return (
+                          <Avatar
+                            customer
+                            size="sm"
+                            name={matchedSavedAuthor.name}
+                            source={
+                              /^https?:\/\/|^data:image\//i.test(
+                                matchedSavedAuthor.avatarUrl || ""
+                              )
+                                ? matchedSavedAuthor.avatarUrl
+                                : undefined
+                            }
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontSize: "13px",
+                                fontWeight: 600,
+                                color: "#202223",
+                                lineHeight: "1.3",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {matchedSavedAuthor.name}
+                            </div>
+                            {matchedSavedAuthor.jobTitle && (
                               <div
-                                key={timeStr}
-                                onClick={() => {
-                                  onChange({ visibilityTime: timeStr });
-                                  setIsTimePopoverOpen(false);
-                                }}
                                 style={{
-                                  padding: "8px 16px",
-                                  fontSize: "13.5px",
-                                  textAlign: "left",
-                                  color: isSelected ? "#005bd3" : "#202223",
-                                  fontWeight: isSelected ? 600 : 400,
-                                  backgroundColor: isSelected
-                                    ? "#f0f7ff"
-                                    : "transparent",
-                                  cursor: "pointer",
-                                  transition: "background-color 0.1s ease",
-                                }}
-                                onMouseEnter={(e) => {
-                                  if (!isSelected)
-                                    e.currentTarget.style.backgroundColor =
-                                      "#f6f6f7";
-                                }}
-                                onMouseLeave={(e) => {
-                                  if (!isSelected)
-                                    e.currentTarget.style.backgroundColor =
-                                      "transparent";
+                                  fontSize: "11.5px",
+                                  color: "#6d7175",
+                                  lineHeight: "1.25",
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
                                 }}
                               >
-                                {timeStr}
+                                {matchedSavedAuthor.jobTitle}
                               </div>
-                            );
-                          })}
+                            )}
+                          </div>
                         </div>
+                      ) : legacyAuthorName ? (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <Avatar customer size="sm" name={legacyAuthorName} />
+                          <span
+                            style={{
+                              fontSize: "13px",
+                              fontWeight: 500,
+                              color: "#202223",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {legacyAuthorName}
+                          </span>
+                          <Badge tone="attention" size="small">
+                            Unlinked
+                          </Badge>
+                        </div>
+                      ) : (
+                        <span
+                          style={{
+                            fontSize: "13px",
+                            color: "#202223",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          Default (Store Default)
+                        </span>
                       )}
-                    </div>
-                  </BlockStack>
+
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          color: "#5c5f62",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Icon
+                          source={
+                            isAuthorPopoverOpen ? ChevronUpIcon : ChevronDownIcon
+                          }
+                        />
+                      </span>
+                    </button>
+
+                    {isAuthorPopoverOpen && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: "absolute",
+                          top: "calc(100% + 4px)",
+                          left: 0,
+                          right: 0,
+                          zIndex: 9999,
+                          backgroundColor: "#ffffff",
+                          borderRadius: "8px",
+                          boxShadow:
+                            "0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 18px rgba(0, 0, 0, 0.14)",
+                          maxHeight: "240px",
+                          overflowY: "auto",
+                          padding: "4px",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChange({
+                              author: "Default (Store Default)",
+                              authorId: null,
+                              authorProfile: null,
+                            });
+                            setIsAuthorPopoverOpen(false);
+                          }}
+                          style={{
+                            width: "100%",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "8px 10px",
+                            border: "none",
+                            borderRadius: "6px",
+                            backgroundColor:
+                              !matchedSavedAuthor && !legacyAuthorName
+                                ? "#f0f7ff"
+                                : "transparent",
+                            color:
+                              !matchedSavedAuthor && !legacyAuthorName
+                                ? "#005bd3"
+                                : "#202223",
+                            fontSize: "13px",
+                            fontWeight:
+                              !matchedSavedAuthor && !legacyAuthorName ? 600 : 400,
+                            cursor: "pointer",
+                            textAlign: "left",
+                          }}
+                        >
+                          <span>Default (Store Default)</span>
+                        </button>
+
+                        {savedAuthors.map((a) => {
+                          const id = String(a.id || a._id);
+                          const isSelected =
+                            matchedSavedAuthor &&
+                            String(
+                              matchedSavedAuthor.id || matchedSavedAuthor._id
+                            ) === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => {
+                                onChange({
+                                  author: a.name,
+                                  authorId: id,
+                                  authorProfile: buildAuthorProfileSnapshot(a),
+                                });
+                                setIsAuthorPopoverOpen(false);
+                              }}
+                              style={{
+                                width: "100%",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: "8px",
+                                padding: "7px 10px",
+                                border: "none",
+                                borderRadius: "6px",
+                                backgroundColor: isSelected
+                                  ? "#f0f7ff"
+                                  : "transparent",
+                                cursor: "pointer",
+                                textAlign: "left",
+                              }}
+                              onMouseEnter={(e) => {
+                                if (!isSelected)
+                                  e.currentTarget.style.backgroundColor =
+                                    "#f6f6f7";
+                              }}
+                              onMouseLeave={(e) => {
+                                if (!isSelected)
+                                  e.currentTarget.style.backgroundColor =
+                                    "transparent";
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "8px",
+                                  minWidth: 0,
+                                  flex: 1,
+                                }}
+                              >
+                                <Avatar
+                                  customer
+                                  size="xs"
+                                  name={a.name}
+                                  source={
+                                    /^https?:\/\/|^data:image\//i.test(
+                                      a.avatarUrl || ""
+                                    )
+                                      ? a.avatarUrl
+                                      : undefined
+                                  }
+                                />
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      fontSize: "13px",
+                                      fontWeight: isSelected ? 600 : 500,
+                                      color: isSelected ? "#005bd3" : "#202223",
+                                      whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
+                                    {a.name}
+                                  </div>
+                                  {a.jobTitle && (
+                                    <div
+                                      style={{
+                                        fontSize: "11.5px",
+                                        color: "#6d7175",
+                                        whiteSpace: "nowrap",
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                      }}
+                                    >
+                                      {a.jobTitle}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              {a.isDefault && (
+                                <Badge tone="info" size="small">
+                                  Default
+                                </Badge>
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        {savedAuthors.length === 0 && (
+                          <div
+                            style={{
+                              padding: "8px 10px",
+                              borderTop: "1px solid #f1f2f4",
+                              marginTop: "2px",
+                            }}
+                          >
+                            <Button
+                              size="micro"
+                              variant="plain"
+                              onClick={() => {
+                                setIsAuthorPopoverOpen(false);
+                                navigate("/authors");
+                              }}
+                            >
+                              + Create author in Authors tab
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {legacyAuthorName && (
+                    <InlineStack align="space-between" blockAlign="center" gap="200">
+                      <Text as="span" variant="bodyXs" tone="subdued">
+                        Not in Authors library yet
+                      </Text>
+                      <Button
+                        size="micro"
+                        variant="plain"
+                        loading={savingLegacyAuthor}
+                        onClick={handleSaveLegacyToAuthors}
+                      >
+                        Save to Authors →
+                      </Button>
+                    </InlineStack>
+                  )}
                 </BlockStack>
-              </div>
-            )}
-          </BlockStack>
-        </BlockStack>
 
-        <BlockStack gap="200">
-          <InlineStack align="space-between">
-            <Text variant="bodySm" fontWeight="bold">
-              Featured Image
-            </Text>
-            <Button
-              variant="plain"
-              icon={MagicIcon}
-              onClick={onOpenAiImageModal}
-            >
-              Generate with AI
-            </Button>
-          </InlineStack>
-
-          <div
-            style={{
-              border: "1px dashed #d4d4d8",
-              borderRadius: "8px",
-              padding: "16px",
-              backgroundColor: "#fafafa",
-              textAlign: "center",
-            }}
-          >
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept="image/*"
-              style={{ display: "none" }}
-              onChange={handleFileUpload}
-            />
-
-            {postData.featuredImage ? (
-              <BlockStack gap="200">
-                <img
-                  src={postData.featuredImage}
-                  alt={postData.imageAlt || "Featured preview"}
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    if (postData.imageFallbackUrl && e.target.src !== postData.imageFallbackUrl) {
-                      e.target.src = postData.imageFallbackUrl;
-                      return;
-                    }
-                    e.target.onerror = null;
-                  }}
-                  style={{
-                    width: "100%",
-                    height: "auto",
-                    maxHeight: "240px",
-                    objectFit: "contain",
-                    display: "block",
-                    backgroundColor: "#f9fafb",
-                    borderRadius: "6px",
-                    border: "1px solid #e4e4e7",
-                  }}
+                <Select
+                  label="Blog"
+                  requiredIndicator
+                  options={blogOptions}
+                  value={
+                    postData.blogCategory !== undefined
+                      ? postData.blogCategory
+                      : "News"
+                  }
+                  onChange={(val) => onChange({ blogCategory: val })}
                 />
-                <InlineStack gap="200" align="center">
-                  <Button size="slim" icon={UploadIcon} onClick={() => fileInputRef.current?.click()}>
-                    Replace
-                  </Button>
-                  <Button
-                    size="slim"
-                    icon={DeleteIcon}
-                    tone="critical"
-                    variant="plain"
-                    onClick={() => onChange({ featuredImage: null })}
-                  >
-                    Remove
-                  </Button>
-                </InlineStack>
               </BlockStack>
-            ) : (
-              <InlineStack gap="200" align="center">
-                <Button size="slim" icon={UploadIcon} onClick={() => fileInputRef.current?.click()}>
-                  Upload file
-                </Button>
-                <Button size="slim" icon={ImageIcon} onClick={onOpenLibraryModal}>
-                  Select from library
-                </Button>
-              </InlineStack>
-            )}
+            </div>
           </div>
 
-          <TextField
-            label="or Insert image URL"
-            value={imageUrlInput}
-            onChange={setImageUrlInput}
-            placeholder="https://..."
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleSaveImageUrl();
-              }
-            }}
-            connectedRight={
-              <Button onClick={handleSaveImageUrl} disabled={!imageUrlInput.trim()}>
-                Save
-              </Button>
-            }
-          />
-
-          <BlockStack gap="100">
-            <InlineStack align="space-between">
-              <Text variant="bodySm" tone="subdued">
-                Image alt
+          <div className="sb-card sb-seo-card">
+            <div className="sb-card__header-row sb-seo-card__header">
+              <Text variant="headingSm" as="h6">
+                SEO &amp; Search Listing
               </Text>
-              <Button variant="plain" onClick={handleAutoFillAlt}>
-                Auto fill
+              <Button
+                variant="plain"
+                size="slim"
+                icon={showSearchPreview ? ChevronUpIcon : ChevronDownIcon}
+                onClick={() => setShowSearchPreview((v) => !v)}
+              >
+                {showSearchPreview ? "Hide preview" : "Preview"}
               </Button>
-            </InlineStack>
-            <TextField
-              label="Image alt"
-              labelHidden
-              value={postData.imageAlt || ""}
-              onChange={(val) => onChange({ imageAlt: val.slice(0, 250) })}
-              placeholder="Describe image for SEO & accessibility"
-              autoComplete="off"
-            />
-            <Text variant="bodyXs" tone="subdued">
-              {(postData.imageAlt || "").length}/250
-            </Text>
-          </BlockStack>
+            </div>
 
-          {/* Image size scope */}
-          <BlockStack gap="200">
-            <InlineStack align="space-between" blockAlign="center">
-              <Text variant="bodySm" tone="subdued">
-                Image size scope
-              </Text>
-              <ButtonGroup variant="segmented">
-                <Button
-                  size="slim"
-                  pressed={(postData.imageScope || "All devices") === "All devices"}
-                  onClick={() => onChange({ imageScope: "All devices" })}
-                >
-                  All devices
-                </Button>
-                <Button
-                  size="slim"
-                  pressed={(postData.imageScope || "All devices") === "Per device"}
-                  onClick={() => onChange({ imageScope: "Per device" })}
-                >
-                  Per device
-                </Button>
-              </ButtonGroup>
-            </InlineStack>
+            <Collapsible
+              open={showSearchPreview}
+              transition={{ duration: "200ms", timingFunction: "ease-in-out" }}
+              expandOnPrint
+            >
+              <div className="sb-seo-preview">
+                <div className="sb-seo-preview__title">
+                  {trimPreviewString(seoTitleValue || "Blog post SEO title", 70)}
+                </div>
+                <div className="sb-seo-preview__url">
+                  {`/blogs/${(postData.blogCategory || "news").toLowerCase()}/${currentHandle}`}
+                </div>
+                <div className="sb-seo-preview__description">
+                  {trimPreviewString(
+                    metaDescValue || "Add a meta description to preview how your article appears in Google Search.",
+                    160
+                  )}
+                </div>
+              </div>
+            </Collapsible>
 
-            {postData.imageScope === "Per device" ? (
-              <BlockStack gap="200">
-                <InlineStack align="space-between" blockAlign="center">
-                  <Text variant="bodySm" tone="subdued">
-                    Select device to config:
-                  </Text>
-                  <ButtonGroup variant="segmented">
-                    <Button
-                      size="slim"
-                      icon={DesktopIcon}
-                      pressed={configDevice === "desktop"}
-                      onClick={() => setConfigDevice("desktop")}
-                      accessibilityLabel="Desktop config"
-                    />
-                    <Button
-                      size="slim"
-                      icon={TabletIcon}
-                      pressed={configDevice === "tablet"}
-                      onClick={() => setConfigDevice("tablet")}
-                      accessibilityLabel="Tablet config"
-                    />
-                    <Button
-                      size="slim"
-                      icon={MobileIcon}
-                      pressed={configDevice === "mobile"}
-                      onClick={() => setConfigDevice("mobile")}
-                      accessibilityLabel="Mobile config"
-                    />
-                  </ButtonGroup>
-                </InlineStack>
-
-                <Select
-                  label={`${configDevice.charAt(0).toUpperCase() + configDevice.slice(1)} image size`}
-                  options={imageSizeOptions}
-                  value={
-                    postData.deviceImageSizes?.[configDevice] ||
-                    (configDevice === "mobile" ? "100%" : "original")
-                  }
-                  onChange={(val) => {
-                    const currentSizes = postData.deviceImageSizes || {
-                      desktop: "original",
-                      tablet: "original",
-                      mobile: "100%",
-                    };
-                    onChange({
-                      deviceImageSizes: {
-                        ...currentSizes,
-                        [configDevice]: val,
-                      },
-                    });
-                  }}
-                />
-              </BlockStack>
-            ) : (
-              <BlockStack gap="150">
-                <Select
-                  label="Desktop image size"
-                  options={imageSizeOptions}
-                  value={postData.imageSize || "original"}
-                  onChange={(val) => onChange({ imageSize: val })}
-                />
-                {postData.imageSize === "custom" && (
-                  <TextField
-                    label="Custom size (e.g. 750px or 80%)"
-                    value={postData.customImageSize || ""}
-                    onChange={(val) => onChange({ customImageSize: val })}
-                    placeholder="750px"
-                    autoComplete="off"
-                  />
-                )}
-              </BlockStack>
-            )}
-          </BlockStack>
-        </BlockStack>
-
-        <Divider />
-
-        {/* Excerpt */}
-        <BlockStack gap="150">
-          <InlineStack align="space-between">
-            <Text variant="bodySm" fontWeight="bold">
-              Excerpt
-            </Text>
-            <Button variant="plain" icon={MagicIcon} onClick={handleGenerateExcerpt}>
-              Generate with AI
-            </Button>
-          </InlineStack>
-          <TextField
-            label="Excerpt"
-            labelHidden
-            multiline={3}
-            value={postData.excerpt || ""}
-            onChange={(val) => onChange({ excerpt: val })}
-            placeholder="Eg: Add a summary of the post to appear on your home page or blog."
-            autoComplete="off"
-          />
-        </BlockStack>
-
-        <Divider />
-
-        {/* Author & Blog */}
-        <BlockStack gap="300">
-          <Select
-            label="Author"
-            options={authorOptions}
-            value={isCustomAuthor ? "custom" : "default"}
-            onChange={(val) => {
-              if (val === "custom") {
-                setIsCustomAuthor(true);
-                onChange({ author: customAuthorName || "" });
-              } else {
-                setIsCustomAuthor(false);
-                onChange({ author: "Default (Store Default)" });
-              }
-            }}
-          />
-          {isCustomAuthor && (
-            <TextField
-              label="Custom author name"
-              value={customAuthorName}
-              onChange={(val) => {
-                setCustomAuthorName(val);
-                onChange({ author: val });
-              }}
-              placeholder="Enter author name"
-              autoComplete="off"
-            />
-          )}
-          <Select
-            label="Blog"
-            requiredIndicator
-            options={blogOptions}
-            value={postData.blogCategory !== undefined ? postData.blogCategory : "News"}
-            onChange={(val) => onChange({ blogCategory: val })}
-          />
-
-          <TextField
-            label="Keywords"
-            value={postData.keyword || ""}
-            onChange={(val) => onChange({ keyword: val })}
-            placeholder="viet nam"
-            autoComplete="off"
-          />
-
-          <BlockStack gap="100">
-            <InlineStack align="space-between">
-              <Text variant="bodySm" tone="subdued">
-                Tags
-              </Text>
-              <Button variant="plain" icon={MagicIcon} onClick={handleGenerateTags}>
-                Generate with AI
-              </Button>
-            </InlineStack>
-            <TextField
-              label="Tags"
-              labelHidden
-              value={postData.tags || ""}
-              onChange={(val) => onChange({ tags: val })}
-              placeholder="Vietnam, champions, victory, sports, national pride"
-              autoComplete="off"
-            />
-          </BlockStack>
-        </BlockStack>
-
-        <Divider />
-
-        {/* Internal Links */}
-        <BlockStack gap="150">
-          <InlineStack align="space-between">
-            <Text variant="bodySm" fontWeight="bold">
-              Internal Links ({postData.internalLinks ? postData.internalLinks.length : 0})
-            </Text>
-            <Button variant="plain" onClick={handleSuggestLinks}>
-              Suggest Links
-            </Button>
-          </InlineStack>
-          {postData.internalLinks && postData.internalLinks.length > 0 ? (
-            <BlockStack gap="100">
-              {postData.internalLinks.map((link, idx) => (
-                <Box
-                  key={idx}
-                  padding="200"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor="border"
-                >
-                  <Text variant="bodySm" tone="interactive">
-                    {link.title}
-                  </Text>
-                </Box>
-              ))}
-            </BlockStack>
-          ) : (
-            <Text variant="bodyXs" tone="subdued">
-              No internal links added yet. Click &quot;Suggest Links&quot; to auto-link with other blogs.
-            </Text>
-          )}
-        </BlockStack>
-
-        <Divider />
-
-          {/* Search Engine Listing Preview (Read-only real-time card) */}
-          <BlockStack gap="200">
-            <Text variant="bodySm" fontWeight="bold">
-              Search Engine listing
-            </Text>
-
-            <Card padding="300" background="bg-surface-secondary">
-              <BlockStack gap="050">
-                <Text variant="headingSm" as="h4" tone="interactive">
-                  {postData.seoTitle || postData.title || "Vietnam Crowned Champions—Deal With It"}
-                </Text>
-                <Text variant="bodyXs" tone="subdued">
-                  https://thanh-store-oc3uxhrm.myshopify.com/blogs/{(postData.blogCategory || "news").toLowerCase()}/{currentHandle}
-                </Text>
-                <Text variant="bodySm" tone="subdued">
-                  {postData.metaDescription || "Vietnam champions, and here's the case: heart, grit, and tactics that outclassed rivals. Doubt it? See why the win wasn't luck - it was inevitability."}
-                </Text>
-              </BlockStack>
-            </Card>
-
-            <BlockStack gap="100">
-              <InlineStack align="space-between" blockAlign="center">
-                <Text variant="bodySm" tone="subdued">
-                  SEO title <span style={{ color: "#9e2a2b" }}>*</span>
-                </Text>
+            <div className="sb-seo-field">
+              <div className="sb-seo-field__header">
+                <span className="sb-seo-field__label">
+                  SEO title
+                  <span className="sb-seo-field__required" aria-hidden="true">*</span>
+                </span>
                 <InlineStack gap="200">
-                  <Button variant="plain" onClick={handleAutoFillSeoTitle}>
+                  <Button variant="plain" size="slim" onClick={handleAutoFillSeoTitle}>
                     Auto fill
                   </Button>
                   <Button
                     variant="plain"
+                    size="slim"
                     icon={MagicIcon}
                     loading={isOptimizingSeoTitle}
                     disabled={isOptimizingSeoTitle || (!postData.keyword && !postData.title && !postData.seoTitle)}
@@ -1097,36 +1235,22 @@ export function ScratchSidebarPostSettings({
                     Improve with AI
                   </Button>
                 </InlineStack>
-              </InlineStack>
+              </div>
               <TextField
                 label="SEO title"
                 labelHidden
-                value={postData.seoTitle !== undefined ? postData.seoTitle : (postData.title || "")}
-                onChange={(val) => onChange({ seoTitle: val })}
-                placeholder="SEO title"
+                multiline={2}
+                value={seoTitleValue}
+                onChange={(val) => onChange({ seoTitle: val.replace(/\r?\n/g, " ") })}
+                placeholder="Enter a clear, search-friendly title..."
                 autoComplete="off"
               />
-              <div
-                style={{
-                  width: "100%",
-                  height: "4px",
-                  backgroundColor: "#e4e4e7",
-                  borderRadius: "2px",
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    width: `${seoTitlePercent}%`,
-                    height: "100%",
-                    backgroundColor: isSeoTitleGood ? "#16a34a" : "#ea580c",
-                    transition: "width 0.2s ease",
-                  }}
-                />
-              </div>
-              <Text variant="bodyXs" tone="subdued" alignment="end">
-                {seoTitleLength} characters
-              </Text>
+              {renderLengthMeter(seoTitleValue.length, 60, titleStatus)}
+              {seoTitleValue.length > 52 && (
+                <Text variant="bodyXs" tone="caution">
+                  Shopify appends &quot; - StoreName&quot; on storefront (&lt;= 52 chars keeps full title under Google&apos;s ~600px limit).
+                </Text>
+              )}
               {seoTitleCandidates.length > 1 && (
                 <BlockStack gap="100">
                   <Text variant="bodyXs" tone="subdued">
@@ -1134,8 +1258,7 @@ export function ScratchSidebarPostSettings({
                   </Text>
                   <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
                     {seoTitleCandidates.map((cand, idx) => {
-                      const currentSeo = postData.seoTitle !== undefined ? postData.seoTitle : (postData.title || "");
-                      const isSelected = cand.title === currentSeo;
+                      const isSelected = cand.title === seoTitleValue;
                       return (
                         <button
                           key={cand.title}
@@ -1160,74 +1283,426 @@ export function ScratchSidebarPostSettings({
                   </div>
                 </BlockStack>
               )}
-            </BlockStack>
+            </div>
 
-            <BlockStack gap="100">
-              <InlineStack align="space-between">
-                <Text variant="bodySm" tone="subdued">
-                  Meta description <span style={{ color: "#9e2a2b" }}>*</span>
-                </Text>
-                <Button variant="plain" icon={MagicIcon} onClick={handleGenerateMetaDesc}>
+            <div className="sb-seo-field">
+              <div className="sb-seo-field__header">
+                <span className="sb-seo-field__label">
+                  Meta description
+                  <span className="sb-seo-field__required" aria-hidden="true">*</span>
+                </span>
+                <Button variant="plain" size="slim" icon={MagicIcon} onClick={handleGenerateMetaDesc}>
                   Generate with AI
                 </Button>
-              </InlineStack>
+              </div>
               <TextField
                 label="Meta description"
                 labelHidden
                 multiline={3}
-                value={postData.metaDescription !== undefined ? postData.metaDescription : ""}
+                value={metaDescValue}
                 onChange={(val) => onChange({ metaDescription: val.slice(0, 320) })}
-                placeholder="Vietnam champions, and here's the case: heart, grit, and tactics that outclassed rivals..."
+                placeholder="Summarize this post for search engines..."
                 autoComplete="off"
               />
+              {renderLengthMeter(metaDescValue.length, 160, descStatus)}
+            </div>
+
+            <div className="sb-seo-field">
+              <div className="sb-seo-field__header">
+                <span className="sb-seo-field__label">
+                  URL and handle
+                  <span className="sb-seo-field__required" aria-hidden="true">*</span>
+                </span>
+                <Button variant="plain" size="slim" onClick={handleOpenEditUrlModal}>
+                  Edit
+                </Button>
+              </div>
               <div
-                style={{
-                  width: "100%",
-                  height: "4px",
-                  backgroundColor: "#e4e4e7",
-                  borderRadius: "2px",
-                  overflow: "hidden",
+                className="sb-url-handle-box is-clickable"
+                role="button"
+                tabIndex={0}
+                onClick={handleOpenEditUrlModal}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleOpenEditUrlModal();
+                  }
                 }}
               >
-                <div
-                  style={{
-                    width: `${Math.min(100, ((postData.metaDescription || "").length / 160) * 100)}%`,
-                    height: "100%",
-                    backgroundColor: (postData.metaDescription || "").length >= 100 && (postData.metaDescription || "").length <= 160 ? "#16a34a" : "#ea580c",
-                    transition: "width 0.2s ease",
-                  }}
-                />
+                <span className="sb-url-handle-prefix">
+                  {`/${(postData.blogCategory || "news").toLowerCase()}/`}
+                </span>
+                {currentHandle ? (
+                  <span className="sb-url-handle-slug">{currentHandle}</span>
+                ) : (
+                  <span className="sb-url-handle-placeholder">No URL handle set</span>
+                )}
               </div>
-              <Text variant="bodyXs" tone="subdued" alignment="end">
-                {(postData.metaDescription || "").length} characters
+            </div>
+          </div>
+
+          {/* Card 3: Featured Image */}
+          <div className="sb-card">
+            <div className="sb-card__header-row">
+              <Text variant="headingSm" as="h6">
+                Featured Image
               </Text>
-            </BlockStack>
+              <Button
+                variant="plain"
+                icon={MagicIcon}
+                onClick={onOpenAiImageModal}
+              >
+                Generate with AI
+              </Button>
+            </div>
+
+            <div
+              style={{
+                border: "1px dashed #d4d4d8",
+                borderRadius: "8px",
+                padding: "14px",
+                backgroundColor: "#fafafa",
+                textAlign: "center",
+              }}
+            >
+              <input
+                type="file"
+                ref={fileInputRef}
+                accept="image/*"
+                style={{ display: "none" }}
+                onChange={handleFileUpload}
+              />
+
+              {postData.featuredImage ? (
+                <BlockStack gap="200">
+                  <img
+                    src={postData.featuredImage}
+                    alt={postData.imageAlt || "Featured preview"}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (postData.imageFallbackUrl && e.target.src !== postData.imageFallbackUrl) {
+                        e.target.src = postData.imageFallbackUrl;
+                        return;
+                      }
+                      e.target.onerror = null;
+                    }}
+                    style={{
+                      width: "100%",
+                      height: "auto",
+                      maxHeight: "220px",
+                      objectFit: "contain",
+                      display: "block",
+                      backgroundColor: "#f9fafb",
+                      borderRadius: "6px",
+                      border: "1px solid #e4e4e7",
+                    }}
+                  />
+                  <InlineStack gap="200" align="center">
+                    <Button size="slim" icon={UploadIcon} onClick={() => fileInputRef.current?.click()}>
+                      Replace
+                    </Button>
+                    <Button
+                      size="slim"
+                      icon={DeleteIcon}
+                      tone="critical"
+                      variant="plain"
+                      onClick={() => onChange({ featuredImage: null })}
+                    >
+                      Remove
+                    </Button>
+                  </InlineStack>
+                </BlockStack>
+              ) : (
+                <InlineStack gap="200" align="center">
+                  <Button size="slim" icon={UploadIcon} onClick={() => fileInputRef.current?.click()}>
+                    Upload file
+                  </Button>
+                  <Button size="slim" icon={ImageIcon} onClick={onOpenLibraryModal}>
+                    Select from library
+                  </Button>
+                </InlineStack>
+              )}
+            </div>
+
+            <TextField
+              label="or Insert image URL"
+              value={imageUrlInput}
+              onChange={setImageUrlInput}
+              placeholder="https://..."
+              autoComplete="off"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleSaveImageUrl();
+                }
+              }}
+              connectedRight={
+                <Button onClick={handleSaveImageUrl} disabled={!imageUrlInput.trim()}>
+                  Save
+                </Button>
+              }
+            />
 
             <BlockStack gap="100">
               <InlineStack align="space-between">
                 <Text variant="bodySm" tone="subdued">
-                  URL and handle <span style={{ color: "#9e2a2b" }}>*</span>
+                  Image alt
                 </Text>
-                <Button
-                  variant="plain"
-                  onClick={handleOpenEditUrlModal}
-                >
-                  Edit
+                <Button variant="plain" onClick={handleAutoFillAlt}>
+                  Auto fill
                 </Button>
               </InlineStack>
               <TextField
-                label="URL and handle"
+                label="Image alt"
                 labelHidden
-                prefix={`/${(postData.blogCategory || "news").toLowerCase()}/`}
-                readOnly
-                value={currentHandle}
+                value={postData.imageAlt || ""}
+                onChange={(val) => onChange({ imageAlt: val.slice(0, 250) })}
+                placeholder="Describe image for SEO & accessibility"
                 autoComplete="off"
               />
+              <Text variant="bodyXs" tone="subdued">
+                {(postData.imageAlt || "").length}/250
+              </Text>
             </BlockStack>
-          </BlockStack>
+
+            <BlockStack gap="200">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text variant="bodySm" tone="subdued">
+                  Image size scope
+                </Text>
+                <ButtonGroup variant="segmented">
+                  <Button
+                    size="slim"
+                    pressed={(postData.imageScope || "All devices") === "All devices"}
+                    onClick={() => onChange({ imageScope: "All devices" })}
+                  >
+                    All devices
+                  </Button>
+                  <Button
+                    size="slim"
+                    pressed={(postData.imageScope || "All devices") === "Per device"}
+                    onClick={() => onChange({ imageScope: "Per device" })}
+                  >
+                    Per device
+                  </Button>
+                </ButtonGroup>
+              </InlineStack>
+
+              {postData.imageScope === "Per device" ? (
+                <BlockStack gap="200">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text variant="bodySm" tone="subdued">
+                      Select device to config:
+                    </Text>
+                    <ButtonGroup variant="segmented">
+                      <Button
+                        size="slim"
+                        icon={DesktopIcon}
+                        pressed={configDevice === "desktop"}
+                        onClick={() => setConfigDevice("desktop")}
+                        accessibilityLabel="Desktop config"
+                      />
+                      <Button
+                        size="slim"
+                        icon={TabletIcon}
+                        pressed={configDevice === "tablet"}
+                        onClick={() => setConfigDevice("tablet")}
+                        accessibilityLabel="Tablet config"
+                      />
+                      <Button
+                        size="slim"
+                        icon={MobileIcon}
+                        pressed={configDevice === "mobile"}
+                        onClick={() => setConfigDevice("mobile")}
+                        accessibilityLabel="Mobile config"
+                      />
+                    </ButtonGroup>
+                  </InlineStack>
+
+                  <Select
+                    label={`${configDevice.charAt(0).toUpperCase() + configDevice.slice(1)} image size`}
+                    options={imageSizeOptions}
+                    value={
+                      postData.deviceImageSizes?.[configDevice] ||
+                      (configDevice === "mobile" ? "100%" : "original")
+                    }
+                    onChange={(val) => {
+                      const currentSizes = postData.deviceImageSizes || {
+                        desktop: "original",
+                        tablet: "original",
+                        mobile: "100%",
+                      };
+                      onChange({
+                        deviceImageSizes: {
+                          ...currentSizes,
+                          [configDevice]: val,
+                        },
+                      });
+                    }}
+                  />
+                </BlockStack>
+              ) : (
+                <BlockStack gap="150">
+                  <Select
+                    label="Desktop image size"
+                    options={imageSizeOptions}
+                    value={postData.imageSize || "original"}
+                    onChange={(val) => onChange({ imageSize: val })}
+                  />
+                  {postData.imageSize === "custom" && (
+                    <TextField
+                      label="Custom size (e.g. 750px or 80%)"
+                      value={postData.customImageSize || ""}
+                      onChange={(val) => onChange({ customImageSize: val })}
+                      placeholder="750px"
+                      autoComplete="off"
+                    />
+                  )}
+                </BlockStack>
+              )}
+            </BlockStack>
+          </div>
+
+          <div className="sb-collapsible-card">
+            <button
+              type="button"
+              className="sb-collapsible-card__trigger"
+              aria-expanded={showMetadataSection}
+              onClick={() => setShowMetadataSection((v) => !v)}
+            >
+              <div className="sb-collapsible-card__title-wrap">
+                <Text variant="headingSm" as="h6">
+                  Keywords, Tags &amp; Excerpt
+                </Text>
+                <Text variant="bodyXs" tone="subdued" as="span" truncate>
+                  {metadataSubtitle}
+                </Text>
+              </div>
+              <Icon source={showMetadataSection ? ChevronUpIcon : ChevronDownIcon} />
+            </button>
+            <Collapsible
+              open={showMetadataSection}
+              transition={{ duration: "200ms", timingFunction: "ease-in-out" }}
+              expandOnPrint
+            >
+              <div className="sb-collapsible-card__body">
+                <BlockStack gap="300">
+                  <TextField
+                    label="Focus keywords"
+                    value={postData.keyword || ""}
+                    onChange={(val) => onChange({ keyword: val })}
+                    placeholder="Focus keywords"
+                    autoComplete="off"
+                  />
+
+                  <BlockStack gap="100">
+                    <InlineStack align="space-between">
+                      <Text variant="bodySm" tone="subdued">
+                        Tags
+                      </Text>
+                      <Button variant="plain" icon={MagicIcon} onClick={handleGenerateTags}>
+                        Generate with AI
+                      </Button>
+                    </InlineStack>
+                    <TextField
+                      label="Tags"
+                      labelHidden
+                      value={postData.tags || ""}
+                      onChange={(val) => onChange({ tags: val })}
+                      placeholder="ecommerce, shopify, geo-seo..."
+                      autoComplete="off"
+                    />
+                  </BlockStack>
+
+                  <Divider />
+
+                  <BlockStack gap="150">
+                    <InlineStack align="space-between">
+                      <Text variant="bodySm" fontWeight="medium">
+                        Excerpt
+                      </Text>
+                      <Button variant="plain" icon={MagicIcon} onClick={handleGenerateExcerpt}>
+                        Generate with AI
+                      </Button>
+                    </InlineStack>
+                    <TextField
+                      label="Excerpt"
+                      labelHidden
+                      multiline={3}
+                      value={postData.excerpt || ""}
+                      onChange={(val) => onChange({ excerpt: val })}
+                      placeholder="Add a short summary to show on your blog listing page..."
+                      autoComplete="off"
+                    />
+                  </BlockStack>
+                </BlockStack>
+              </div>
+            </Collapsible>
+          </div>
+
+          <div className="sb-collapsible-card">
+            <button
+              type="button"
+              className="sb-collapsible-card__trigger"
+              aria-expanded={showInternalLinksSection}
+              onClick={() => setShowInternalLinksSection((v) => !v)}
+            >
+              <div className="sb-collapsible-card__title-wrap">
+                <Text variant="headingSm" as="h6">
+                  Internal Links
+                </Text>
+                <Text variant="bodyXs" tone="subdued" as="span">
+                  {internalLinksCount > 0
+                    ? `${internalLinksCount} internal link(s) added`
+                    : "Link with related Shopify articles"}
+                </Text>
+              </div>
+              <Icon source={showInternalLinksSection ? ChevronUpIcon : ChevronDownIcon} />
+            </button>
+            <Collapsible
+              open={showInternalLinksSection}
+              transition={{ duration: "200ms", timingFunction: "ease-in-out" }}
+              expandOnPrint
+            >
+              <div className="sb-collapsible-card__body">
+                <BlockStack gap="200">
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text variant="bodySm" tone="subdued">
+                      Suggested store articles
+                    </Text>
+                    <Button variant="plain" onClick={handleSuggestLinks}>
+                      Suggest Links
+                    </Button>
+                  </InlineStack>
+                  {postData.internalLinks && postData.internalLinks.length > 0 ? (
+                    <BlockStack gap="150">
+                      {postData.internalLinks.map((link, idx) => (
+                        <Box
+                          key={idx}
+                          padding="200"
+                          background="bg-surface-secondary"
+                          borderRadius="200"
+                          borderWidth="025"
+                          borderColor="border"
+                        >
+                          <Text variant="bodySm" tone="interactive">
+                            {link.title}
+                          </Text>
+                        </Box>
+                      ))}
+                    </BlockStack>
+                  ) : (
+                    <Text variant="bodyXs" tone="subdued">
+                      No internal links added yet. Click &quot;Suggest Links&quot; to auto-link with other blogs.
+                    </Text>
+                  )}
+                </BlockStack>
+              </div>
+            </Collapsible>
+          </div>
+        </div>
       </div>
 
-      {/* Edit URL Handle Modal matching Shopify standard */}
       <Modal
         open={isEditUrlModalOpen}
         onClose={() => setIsEditUrlModalOpen(false)}

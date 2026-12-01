@@ -26,6 +26,57 @@ export function handleDevMockGraphQL(query, variables = {}) {
     };
   }
 
+  // Mock Collections
+  if (query.includes("GetStoreCollections") || query.includes("collections(")) {
+    const sampleCollections = [
+      {
+        id: "gid://shopify/Collection/2001",
+        title: "All-Mountain Snowboards",
+        handle: "all-mountain-snowboards",
+        description: "Versatile snowboards built for groomed runs and backcountry powder.",
+        imageUrl: "https://images.unsplash.com/photo-1551698618-1dfe5d97d256?w=600&auto=format&fit=crop&q=80",
+        productsCount: 12,
+      },
+      {
+        id: "gid://shopify/Collection/2002",
+        title: "Winter Outerwear & Gloves",
+        handle: "winter-outerwear-gloves",
+        description: "Waterproof jackets, insulated layers, and cold-weather gloves.",
+        imageUrl: "https://images.unsplash.com/photo-1520006403909-838d6b92c22e?w=600&auto=format&fit=crop&q=80",
+        productsCount: 18,
+      },
+      {
+        id: "gid://shopify/Collection/2003",
+        title: "Best Sellers",
+        handle: "best-sellers",
+        description: "Top-rated gear loved by our customers.",
+        imageUrl: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
+        productsCount: 24,
+      },
+    ];
+    const qLower = String(variables?.query || "").trim().toLowerCase();
+    const matched = qLower
+      ? sampleCollections.filter((c) => c.title.toLowerCase().includes(qLower))
+      : sampleCollections;
+    return {
+      data: {
+        collections: {
+          edges: matched.map((c) => ({
+            node: {
+              id: c.id,
+              title: c.title,
+              handle: c.handle,
+              description: c.description,
+              descriptionHtml: `<p>${c.description}</p>`,
+              image: { url: c.imageUrl, altText: c.title },
+              productsCount: { count: c.productsCount },
+            },
+          })),
+        },
+      },
+    };
+  }
+
   // Mock Products
   if (query.includes("products") || query.includes("productByHandle")) {
     const allMockProducts = [

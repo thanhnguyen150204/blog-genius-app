@@ -25,6 +25,12 @@ const TARGET_BADGE_STYLES = {
   geo: { label: "GEO", bg: "#dcfce7", color: "#15803d" },
 };
 
+const EVIDENCE_TIER_STYLES = {
+  aeo_optional: { label: "AEO Practice", bg: "#f1f5f9", color: "#475569" },
+  academic_research: { label: "GEO Research", bg: "#fef3c7", color: "#92400e" },
+  sxo_ux: { label: "SXO UX", bg: "#e0f2fe", color: "#0369a1" },
+};
+
 const renderEvidenceItems = (data) => {
   if (!data || !data.value) return null;
   const tagType = data.tagType;
@@ -113,6 +119,7 @@ function ChecklistBucket({
   compact = false,
   onQuickFix = null,
   fixingKey = null,
+  fixedKeys = [],
   renderInlineFix = null,
   canInlineFix = null,
 }) {
@@ -192,6 +199,7 @@ function ChecklistBucket({
               {items.map((item, idx) => {
                 const itemKey = item.key || item.id || `${title}-${idx}`;
                 const badge = TARGET_BADGE_STYLES[item.targetType];
+                const evidenceBadge = EVIDENCE_TIER_STYLES[item.evidenceTier];
                 const hasDetails = Boolean(item.hint || item.detail || item.data?.value);
                 const msg = item.message || item.summary || "";
                 const label = item.label || item.title || "";
@@ -234,7 +242,10 @@ function ChecklistBucket({
                             height: "6px",
                             minWidth: "6px",
                             borderRadius: "999px",
-                            backgroundColor: dotColor,
+                            backgroundColor:
+                              tone !== "success" && fixedKeys.includes(itemKey)
+                                ? "#16a34a"
+                                : dotColor,
                           }}
                         />
                         <span
@@ -248,26 +259,63 @@ function ChecklistBucket({
                         >
                           {label || msg}
                         </span>
+                        {tone !== "success" && fixedKeys.includes(itemKey) && (
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              padding: "0 6px",
+                              height: "18px",
+                              borderRadius: "5px",
+                              fontSize: "10px",
+                              fontWeight: 600,
+                              backgroundColor: "#dcfce7",
+                              color: "#15803d",
+                              flexShrink: 0,
+                            }}
+                          >
+                            Applied
+                          </span>
+                        )}
                       </div>
 
-                      {badge && (
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            padding: "0 6px",
-                            height: "18px",
-                            borderRadius: "5px",
-                            fontSize: "10.5px",
-                            fontWeight: 600,
-                            backgroundColor: badge.bg,
-                            color: badge.color,
-                            flexShrink: 0,
-                            marginTop: "1px",
-                          }}
-                        >
-                          {badge.label}
-                        </span>
+                      {(evidenceBadge || badge) && (
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0, marginTop: "1px" }}>
+                          {evidenceBadge && (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "0 6px",
+                                height: "18px",
+                                borderRadius: "5px",
+                                fontSize: "10px",
+                                fontWeight: 600,
+                                backgroundColor: evidenceBadge.bg,
+                                color: evidenceBadge.color,
+                              }}
+                            >
+                              {evidenceBadge.label}
+                            </span>
+                          )}
+                          {badge && (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "0 6px",
+                                height: "18px",
+                                borderRadius: "5px",
+                                fontSize: "10.5px",
+                                fontWeight: 600,
+                                backgroundColor: badge.bg,
+                                color: badge.color,
+                              }}
+                            >
+                              {badge.label}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -339,16 +387,7 @@ function ChecklistBucket({
                           transition={{ duration: "180ms", timingFunction: "ease-in-out" }}
                         >
                           {openFixKey === itemKey && (
-                            <div
-                              style={{
-                                marginLeft: "14px",
-                                marginTop: "6px",
-                                padding: "10px 12px",
-                                backgroundColor: "#f8fafc",
-                                border: "1px solid #e2e8f0",
-                                borderRadius: "8px",
-                              }}
-                            >
+                            <div style={{ marginTop: "8px" }}>
                               {renderInlineFix(item, {
                                 close: () => setOpenFixKey(null),
                               })}
@@ -390,6 +429,7 @@ export function AuditChecklistView({
   compact = false,
   onQuickFix = null,
   fixingKey = null,
+  fixedKeys = [],
   renderInlineFix = null,
   canInlineFix = null,
 }) {
@@ -407,6 +447,7 @@ export function AuditChecklistView({
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
+        fixedKeys={fixedKeys}
         renderInlineFix={renderInlineFix}
         canInlineFix={canInlineFix}
       />
@@ -418,6 +459,7 @@ export function AuditChecklistView({
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
+        fixedKeys={fixedKeys}
         renderInlineFix={renderInlineFix}
         canInlineFix={canInlineFix}
       />

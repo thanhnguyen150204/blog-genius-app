@@ -30,6 +30,7 @@ import aiResearchRoutes from "./route/aiResearch.route.js";
 import authRoutes from "./route/auth.route.js";
 import auditRoutes from "./route/audit.route.js";
 import previewRoutes from "./route/preview.route.js";
+import authorRoutes from "./route/author.route.js";
 
 app.use("/api/blogs", blogRoutes);
 app.use("/api/shop", shopRoutes);
@@ -37,6 +38,7 @@ app.use("/api/ai", aiRoutes);
 app.use("/api/ai/research", aiResearchRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/audit", auditRoutes);
+app.use("/api/authors", authorRoutes);
 app.use("/preview", previewRoutes);
 
 app.get("/", (req, res) => {

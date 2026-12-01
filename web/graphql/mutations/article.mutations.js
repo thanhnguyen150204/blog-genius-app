@@ -6,7 +6,12 @@ export const CREATE_SHOPIFY_ARTICLE_MUTATION = `
         title
         handle
         isPublished
-        onlineStoreUrl
+        publishedAt
+        blog {
+          id
+          title
+          handle
+        }
       }
       userErrors {
         field
@@ -24,7 +29,12 @@ export const UPDATE_SHOPIFY_ARTICLE_MUTATION = `
         title
         handle
         isPublished
-        onlineStoreUrl
+        publishedAt
+        blog {
+          id
+          title
+          handle
+        }
       }
       userErrors {
         field

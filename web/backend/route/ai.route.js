@@ -4,6 +4,7 @@ import { generateOutlineService } from "../services/outline.service.js";
 import { generateArticleService } from "../services/articleGeneration.service.js";
 import { generateFeaturedImageService } from "../services/imageGeneration.service.js";
 import { generateTitleService } from "../services/titleGeneration.service.js";
+import { generateGeoFixSuggestion } from "../services/geoFixAi.service.js";
 const router = Router();
 
 router.post("/validate-key", async (req, res, next) => {
@@ -123,6 +124,34 @@ router.post("/generate-featured-image", async (req, res, next) => {
       keyword,
       userPrompt: prompt,
       excludeUrls,
+    });
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/geo-fix", async (req, res, next) => {
+  try {
+    const { ruleKey, title, keyword, language, blocks, content, headings } =
+      req.body || {};
+    if (!ruleKey) {
+      return res.status(400).json({
+        success: false,
+        error: "ruleKey is required",
+      });
+    }
+    const result = await generateGeoFixSuggestion({
+      ruleKey,
+      title,
+      keyword,
+      language,
+      blocks,
+      content,
+      headings,
     });
     return res.status(200).json({
       success: true,

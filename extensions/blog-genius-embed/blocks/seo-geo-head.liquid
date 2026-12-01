@@ -1,0 +1,142 @@
+{% comment %}
+  BlogGenius SEO & GEO Schema Head Embed
+  Outputs clean WebSite (Site Name) and BreadcrumbList JSON-LD in <head>
+  for blog & article pages so search engines and AI crawlers see structured signals cleanly.
+{% endcomment %}
+
+{% if block.settings.enable_website_schema %}
+  {% capture bg_search_target %}{{ shop.url }}/search?q={search_term_string}{% endcapture %}
+  <script type="application/ld+json" data-bloggenius-schema="website">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": {{ block.settings.custom_site_name | default: shop.name | json }},
+      "url": {{ shop.url | json }},
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": {{ bg_search_target | json }},
+        "query-input": "required name=search_term_string"
+      }
+    }
+  </script>
+{% endif %}
+
+{% if block.settings.enable_breadcrumb_schema %}
+  {% if request.page_type == 'article' and article %}
+    <script type="application/ld+json" data-bloggenius-schema="breadcrumb">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": {{ shop.url | json }}
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": {{ blog.title | default: "Blog" | json }},
+            "item": {{ shop.url | append: blog.url | json }}
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": {{ article.title | json }},
+            "item": {{ shop.url | append: article.url | json }}
+          }
+        ]
+      }
+    </script>
+  {% elsif request.page_type == 'blog' and blog %}
+    <script type="application/ld+json" data-bloggenius-schema="breadcrumb">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": {{ shop.url | json }}
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": {{ blog.title | default: "Blog" | json }},
+            "item": {{ shop.url | append: blog.url | json }}
+          }
+        ]
+      }
+    </script>
+  {% endif %}
+{% endif %}
+
+{% if block.settings.enable_organization_schema %}
+  <script type="application/ld+json" data-bloggenius-schema="organization">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": {{ block.settings.custom_site_name | default: shop.name | json }},
+      "url": {{ shop.url | json }}
+      {%- assign same_as_raw = block.settings.organization_same_as | default: "" | strip -%}
+      {%- if same_as_raw != blank -%}
+        {%- assign same_as_urls = same_as_raw | newline_to_br | split: "<br />" -%}
+        ,"sameAs": [
+          {%- assign printed_any = false -%}
+          {%- for u in same_as_urls -%}
+            {%- assign clean_u = u | strip -%}
+            {%- if clean_u != blank -%}
+              {%- if printed_any -%},{%- endif -%}
+              {{ clean_u | json }}
+              {%- assign printed_any = true -%}
+            {%- endif -%}
+          {%- endfor -%}
+        ]
+      {%- endif -%}
+    }
+  </script>
+{% endif %}
+
+{% schema %}
+{
+  "name": "t:blocks.seo_geo_head.name",
+  "target": "head",
+  "templates": [
+    "article",
+    "blog"
+  ],
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "enable_website_schema",
+      "label": "Enable WebSite (Site Name) JSON-LD",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_breadcrumb_schema",
+      "label": "Enable BreadcrumbList JSON-LD",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_organization_schema",
+      "label": "Enable Organization JSON-LD",
+      "default": true
+    },
+    {
+      "type": "text",
+      "id": "custom_site_name",
+      "label": "Site / Brand name override (defaults to Store name)"
+    },
+    {
+      "type": "textarea",
+      "id": "organization_same_as",
+      "label": "Social profile URLs for sameAs (one URL per line)",
+      "info": "Used inside Organization schema to link official brand profiles."
+    }
+  ]
+}
+{% endschema %}

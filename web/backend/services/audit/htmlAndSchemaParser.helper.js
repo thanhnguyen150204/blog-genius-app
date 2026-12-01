@@ -1,6 +1,13 @@
 import * as cheerio from "cheerio";
+import { compileBlocksForStorefront } from "./storefrontHtmlCompiler.helper.js";
 
 const BLOCKED_STATUS_CODES = new Set([401, 403, 429]);
+
+const stripHtmlTags = (str = "") =>
+  String(str || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 const escapeHtml = (str = "") =>
   String(str)
@@ -25,10 +32,6 @@ export const normalizeInputUrl = (rawUrl) => {
   }
 };
 
-/**
- * Authenticates against a store's /password form using a merchant-supplied storefront password
- * and returns a Cookie header string when accepted.
- */
 export const authenticateStorefrontPassword = async (origin, password, { timeoutMs = 10000 } = {}) => {
   if (!origin || !password) return "";
   const controller = new AbortController();
@@ -196,13 +199,11 @@ export const fetchUrlWithRedirects = async (
   };
 };
 
-/**
- * Compiles ScratchBuilder postData + blocks into full HTML + JSON-LD for draft audits.
- */
 export const compileDraftToHtml = ({
   postData = {},
   blocks = [],
   shopDomain = "",
+  authorProfile = null,
 } = {}) => {
   const title = postData.seoTitle || postData.title || "";
   const articleTitle = postData.title || title;
@@ -221,193 +222,122 @@ export const compileDraftToHtml = ({
     postData.liveUrl ||
     `https://${cleanHost}/blogs/${blogCategory}/${handle || "draft-post"}`;
 
-  const faqItems = [];
-  const bodyChunks = [];
+  const compiledBlocks = Array.isArray(blocks) && blocks.length > 0
+    ? compileBlocksForStorefront({
+        postData,
+        blocks,
+        cleanHost,
+        syntheticUrl,
+      })
+    : { compiledBodyHtml: "", faqItems: [], tocHeadings: [] };
 
-  for (const b of blocks) {
-    if (!b || typeof b !== "object") continue;
-    switch (b.type) {
-      case "heading": {
-        const lvl = /^h[1-6]$/i.test(b.level) ? b.level.toLowerCase() : "h2";
-        bodyChunks.push(`<${lvl}>${escapeHtml(b.text || "")}</${lvl}>`);
-        break;
-      }
-      case "paragraph":
-        bodyChunks.push(`<p>${b.html || b.text || ""}</p>`);
-        break;
-      case "quote":
-        bodyChunks.push(
-          `<blockquote><p>${escapeHtml(b.text || "")}</p>${
-            b.author ? `<cite>${escapeHtml(b.author)}</cite>` : ""
-          }</blockquote>`
-        );
-        break;
-      case "table": {
-        const headers = Array.isArray(b.headers) ? b.headers : [];
-        const rows = Array.isArray(b.rows) ? b.rows : [];
-        const thead = headers.length
-          ? `<thead><tr>${headers
-              .map((h) => `<th>${escapeHtml(h)}</th>`)
-              .join("")}</tr></thead>`
-          : "";
-        const tbody = rows.length
-          ? `<tbody>${rows
-              .map(
-                (r) =>
-                  `<tr>${(Array.isArray(r) ? r : [])
-                    .map((c) => `<td>${escapeHtml(c)}</td>`)
-                    .join("")}</tr>`
-              )
-              .join("")}</tbody>`
-          : "";
-        bodyChunks.push(`<table>${thead}${tbody}</table>`);
-        break;
-      }
-      case "list": {
-        const tag = b.style === "numbered" ? "ol" : "ul";
-        const items = Array.isArray(b.items) ? b.items : [];
-        bodyChunks.push(
-          `<${tag}>${items.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</${tag}>`
-        );
-        break;
-      }
-      case "image":
-        if (b.url || b.src) {
-          const widthAttr = b.width ? ` width="${escapeHtml(String(b.width))}"` : "";
-          const heightAttr = b.height ? ` height="${escapeHtml(String(b.height))}"` : "";
-          bodyChunks.push(
-            `<img src="${escapeHtml(b.url || b.src)}" alt="${escapeHtml(
-              b.alt || ""
-            )}"${widthAttr}${heightAttr} />`
-          );
-        }
-        break;
-      case "image-text":
-        if (b.imageUrl) {
-          bodyChunks.push(
-            `<img src="${escapeHtml(b.imageUrl)}" alt="${escapeHtml(
-              b.imageAlt || ""
-            )}" />`
-          );
-        }
-        if (b.title) bodyChunks.push(`<h3>${escapeHtml(b.title)}</h3>`);
-        if (b.text) bodyChunks.push(`<p>${escapeHtml(b.text)}</p>`);
-        break;
-      case "image-gallery":
-        for (const img of b.images || []) {
-          if (img?.url) {
-            bodyChunks.push(
-              `<img src="${escapeHtml(img.url)}" alt="${escapeHtml(
-                img.alt || ""
-              )}" />`
-            );
-          }
-        }
-        break;
-      case "answer-block":
-        bodyChunks.push(
-          `<div class="tp-answer-block geo-answer-block"><p><strong>Summary:</strong> ${escapeHtml(
-            b.text || ""
-          )}</p></div>`
-        );
-        break;
-      case "faq":
-        if (b.question && b.answer) {
-          faqItems.push({ question: b.question, answer: b.answer });
-          bodyChunks.push(
-            `<div class="faq-item"><h3>${escapeHtml(
-              b.question
-            )}</h3><p>${escapeHtml(b.answer)}</p></div>`
-          );
-        }
-        break;
-      case "faq-accordion":
-        for (const item of b.items || []) {
-          if (item?.question && item?.answer) {
-            faqItems.push({ question: item.question, answer: item.answer });
-            bodyChunks.push(
-              `<div class="faq-item"><h3>${escapeHtml(
-                item.question
-              )}</h3><p>${escapeHtml(item.answer)}</p></div>`
-            );
-          }
-        }
-        break;
-      case "button":
-        if (b.url) {
-          const relAttr = b.nofollow ? ' rel="nofollow"' : "";
-          bodyChunks.push(
-            `<a href="${escapeHtml(b.url)}"${relAttr}>${escapeHtml(
-              b.text || b.buttonLabel || "Learn more"
-            )}</a>`
-          );
-        }
-        break;
-      case "callout":
-        bodyChunks.push(
-          `<div class="callout-box"><strong>${escapeHtml(
-            b.title || ""
-          )}</strong><p>${escapeHtml(b.text || "")}</p></div>`
-        );
-        break;
-      case "custom-html":
-        if (b.html || b.code) bodyChunks.push(b.html || b.code);
-        break;
-      default:
-        if (b.text) bodyChunks.push(`<p>${escapeHtml(b.text)}</p>`);
-        break;
-    }
-  }
-
-  if (postData.featuredImage) {
-    bodyChunks.unshift(
-      `<img src="${escapeHtml(postData.featuredImage)}" alt="${escapeHtml(
-        postData.imageAlt || ""
-      )}" />`
-    );
-  }
-
-  for (const link of postData.internalLinks || []) {
-    if (typeof link === "string" && link.trim()) {
-      bodyChunks.push(
-        `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>`
-      );
-    } else if (link?.url) {
-      bodyChunks.push(
-        `<a href="${escapeHtml(link.url)}">${escapeHtml(
-          link.title || link.anchor || link.url
-        )}</a>`
-      );
-    }
-  }
+  const faqItems = compiledBlocks.faqItems;
+  const compiledFromBlocks = compiledBlocks.compiledBodyHtml;
 
   const nowIso = new Date().toISOString();
+  const profileSource =
+    authorProfile && typeof authorProfile === "object"
+      ? authorProfile
+      : postData.authorProfile && typeof postData.authorProfile === "object"
+      ? postData.authorProfile
+      : {};
+  const rawAuthorName = String(
+    profileSource.name || postData.author || ""
+  ).trim();
+  const hasRealAuthor = Boolean(
+    rawAuthorName &&
+      rawAuthorName !== "Default (Store Default)" &&
+      !["admin", "administrator", "staff", "guest", "default", "store default", "editorial", "editorial team", "team", "author"].includes(
+        rawAuthorName.toLowerCase()
+      )
+  );
+
+  const rawProfileUrl = String(
+    profileSource.profileUrl || profileSource.url || ""
+  ).trim();
+  const resolvedAuthorUrl = /^https?:\/\//i.test(rawProfileUrl)
+    ? rawProfileUrl
+    : rawProfileUrl.startsWith("/")
+    ? `https://${cleanHost}${rawProfileUrl}`
+    : "";
+  const resolvedAuthorSameAs = Array.isArray(profileSource.sameAs)
+    ? profileSource.sameAs
+        .map((u) => String(u || "").trim())
+        .filter((u) => /^https?:\/\//i.test(u))
+    : [];
+  const resolvedKnowsAbout = Array.isArray(profileSource.knowsAbout)
+    ? profileSource.knowsAbout
+        .map((t) => String(t || "").trim())
+        .filter(Boolean)
+    : [];
+
+  const personAuthorNode = hasRealAuthor
+    ? {
+        "@type": "Person",
+        name: rawAuthorName,
+        ...(String(profileSource.jobTitle || "").trim()
+          ? { jobTitle: String(profileSource.jobTitle).trim() }
+          : {}),
+        ...(resolvedAuthorUrl ? { url: resolvedAuthorUrl } : {}),
+        ...(String(profileSource.avatarUrl || profileSource.image || "").trim() &&
+        /^https?:\/\//i.test(
+          String(profileSource.avatarUrl || profileSource.image).trim()
+        )
+          ? {
+              image: String(
+                profileSource.avatarUrl || profileSource.image
+              ).trim(),
+            }
+          : {}),
+        ...(String(
+          profileSource.shortBio || profileSource.description || ""
+        ).trim()
+          ? {
+              description: String(
+                profileSource.shortBio || profileSource.description
+              ).trim(),
+            }
+          : {}),
+        ...(resolvedKnowsAbout.length > 0
+          ? { knowsAbout: resolvedKnowsAbout }
+          : {}),
+        ...(String(profileSource.alumniOf || "").trim()
+          ? {
+              alumniOf: {
+                "@type": "EducationalOrganization",
+                name: String(profileSource.alumniOf).trim(),
+              },
+            }
+          : {}),
+        ...(resolvedAuthorSameAs.length > 0
+          ? { sameAs: resolvedAuthorSameAs }
+          : {}),
+      }
+    : null;
+
   const articleJsonLd = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
     headline: articleTitle,
     description: metaDesc,
     datePublished: postData.createdAt || nowIso,
-    dateModified: postData.updatedAt || nowIso,
-    author: {
-      "@type": "Person",
-      name:
-        postData.author && postData.author !== "Default (Store Default)"
-          ? postData.author
-          : cleanHost,
-    },
+    dateModified: postData.updatedAt || postData.createdAt || nowIso,
+    ...(personAuthorNode ? { author: personAuthorNode } : {}),
     publisher: {
       "@type": "Organization",
-      name: cleanHost,
+      name: cleanHost.replace(/\.myshopify\.com$/i, "") || cleanHost,
       url: `https://${cleanHost}`,
     },
   };
 
-  const scripts = [
-    `<script type="application/ld+json">${JSON.stringify(
-      articleJsonLd
-    )}</script>`,
-  ];
+  const scripts = [];
+  if (postData.enableArticleSchema !== false) {
+    scripts.push(
+      `<script type="application/ld+json">${JSON.stringify(
+        articleJsonLd
+      )}</script>`
+    );
+  }
 
   if (postData.enableBreadcrumbSchema) {
     scripts.push(
@@ -439,22 +369,26 @@ export const compileDraftToHtml = ({
     );
   }
 
-  if (postData.enableOrgSchema) {
-    const customSameAs = Array.isArray(postData.sameAs) && postData.sameAs.length > 0
-      ? postData.sameAs
-      : [`https://${cleanHost}`];
+  const shouldEmbedOrg =
+    postData.embedOrgSchema === false
+      ? false
+      : Boolean(postData.enableOrgSchema || postData.embedOrgSchema);
+  if (shouldEmbedOrg) {
+    const customSameAs = Array.isArray(postData.sameAs)
+      ? postData.sameAs.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
     scripts.push(
       `<script type="application/ld+json">${JSON.stringify({
         "@context": "https://schema.org",
         "@type": "Organization",
         name: cleanHost.replace(/\.myshopify\.com$/i, ""),
         url: `https://${cleanHost}`,
-        sameAs: customSameAs,
+        ...(customSameAs.length > 0 ? { sameAs: customSameAs } : {}),
       })}</script>`
     );
   }
 
-  if (faqItems.length > 0 || postData.hasFaqSchema) {
+  if (faqItems.length > 0) {
     const faqJsonLd = {
       "@context": "https://schema.org",
       "@type": "FAQPage",
@@ -473,15 +407,26 @@ export const compileDraftToHtml = ({
   }
 
   const rawBodyHtml =
-    bodyChunks.length > 0
-      ? bodyChunks.join("\n")
-      : postData.bodyHtml || postData.content || "";
+    compiledFromBlocks || postData.bodyHtml || postData.content || "";
   const cleanBodyHtml = rawBodyHtml
     .replace(/<!--\s*bloggenius-schema-start\s*-->[\s\S]*?<!--\s*bloggenius-schema-end\s*-->/gi, "")
     .trim();
-  const schemaBlock = `<!-- bloggenius-schema-start -->\n${scripts.join("\n")}\n<!-- bloggenius-schema-end -->`;
-  const articleBodyWithSchemas = `${cleanBodyHtml}\n${schemaBlock}`.trim();
-  const bodyHtml = cleanBodyHtml;
+  const schemaBlock = scripts.length
+    ? `<!-- bloggenius-schema-start -->\n${scripts.join("\n")}\n<!-- bloggenius-schema-end -->`
+    : "";
+  const articleBodyWithSchemas = schemaBlock
+    ? `${cleanBodyHtml}\n${schemaBlock}`.trim()
+    : cleanBodyHtml;
+  const featuredImageAuditHtml =
+    postData.featuredImage &&
+    !cleanBodyHtml.includes(String(postData.featuredImage))
+      ? `<img src="${escapeHtml(postData.featuredImage)}" alt="${escapeHtml(
+          postData.imageAlt || ""
+        )}" />`
+      : "";
+  const bodyHtml = [featuredImageAuditHtml, cleanBodyHtml]
+    .filter(Boolean)
+    .join("\n");
 
   const html = `<!doctype html>
 <html lang="${escapeHtml(postData.language || "en")}">
@@ -492,6 +437,11 @@ export const compileDraftToHtml = ({
   ${
     metaDesc
       ? `<meta name="description" content="${escapeHtml(metaDesc)}" />`
+      : ""
+  }
+  ${
+    hasRealAuthor
+      ? `<meta name="author" content="${escapeHtml(rawAuthorName)}" />`
       : ""
   }
   ${
@@ -514,8 +464,10 @@ export const compileDraftToHtml = ({
   <main>
     <article>
       ${
-        postData.author && postData.author !== "Default (Store Default)"
-          ? `<div class="author" rel="author">${escapeHtml(postData.author)}</div>`
+        hasRealAuthor
+          ? resolvedAuthorUrl
+            ? `<a class="author" rel="author" href="${escapeHtml(resolvedAuthorUrl)}">${escapeHtml(rawAuthorName)}</a>`
+            : `<div class="author" rel="author">${escapeHtml(rawAuthorName)}</div>`
           : ""
       }
       ${
@@ -529,7 +481,7 @@ export const compileDraftToHtml = ({
 </body>
 </html>`;
 
-  return { html, syntheticUrl, articleBodyWithSchemas };
+  return { html, syntheticUrl, articleBodyWithSchemas, schemaBlock };
 };
 
 const flattenJsonLdNodes = (parsed) => {
@@ -740,28 +692,62 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     }
   });
 
-  const articleNode = jsonLdNodes.find((n) =>
+  const articleNodes = jsonLdNodes.filter((n) =>
     getNodeTypes(n).some((t) =>
       ["article", "blogposting", "newsarticle", "techarticle"].includes(t)
     )
   );
+  const articleNode =
+    articleNodes.find(
+      (n) =>
+        (n.headline || n.name) &&
+        (n.datePublished || n.dateModified) &&
+        n.author
+    ) ||
+    articleNodes.find(
+      (n) => (n.headline || n.name) && (n.datePublished || n.dateModified)
+    ) ||
+    articleNodes[0];
+
   const productNode = jsonLdNodes.find((n) =>
     getNodeTypes(n).includes("product")
   );
-  const faqNode = jsonLdNodes.find((n) =>
+
+  const faqNodes = jsonLdNodes.filter((n) =>
     getNodeTypes(n).includes("faqpage")
   );
-  const breadcrumbNode = jsonLdNodes.find((n) =>
+  const faqNode =
+    faqNodes.find(
+      (n) =>
+        Array.isArray(n.mainEntity) &&
+        n.mainEntity.some(
+          (q) => q?.name && (q?.acceptedAnswer?.text || q?.acceptedAnswer)
+        )
+    ) || faqNodes[0];
+
+  const breadcrumbNodes = jsonLdNodes.filter((n) =>
     getNodeTypes(n).includes("breadcrumblist")
   );
-  const websiteNode = jsonLdNodes.find((n) =>
+  const breadcrumbNode =
+    breadcrumbNodes.find(
+      (n) => Array.isArray(n.itemListElement) && n.itemListElement.length > 0
+    ) || breadcrumbNodes[0];
+
+  const websiteNodes = jsonLdNodes.filter((n) =>
     getNodeTypes(n).includes("website")
   );
-  const orgNode = jsonLdNodes.find((n) =>
+  const websiteNode = websiteNodes.find((n) => Boolean(n.name)) || websiteNodes[0];
+
+  const orgNodes = jsonLdNodes.filter((n) =>
     getNodeTypes(n).some((t) => ["organization", "localbusiness"].includes(t))
   );
+  const orgNode =
+    orgNodes.find(
+      (n) => n.name && Array.isArray(n.sameAs) && n.sameAs.length > 0
+    ) ||
+    orgNodes.find((n) => Boolean(n.name)) ||
+    orgNodes[0];
 
-  // Summary block heuristic
   const hasExplicitSummaryClass =
     $(
       ".tp-answer-block, .tp-summary-block, .geo-answer-block, .answer-block, .key-takeaways, .tldr, [class*='summary-block'], [id*='tldr']"
@@ -777,14 +763,34 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     )
   );
 
-  // GEO Content Types (tables, lists)
   const hasStructuredTable =
     contentContainer.find("table").filter((_, t) => $(t).find("tr").length >= 2)
       .length > 0;
   const hasStructuredList =
     contentContainer.find("ul li, ol li").length >= 2;
 
-  // Fact & Citation density
+  const paragraphElements = contentContainer.find("p").get();
+  let paragraphCount = 0;
+  let longParagraphCount = 0;
+  for (const pEl of paragraphElements) {
+    const pWords = $(pEl).text().replace(/\s+/g, " ").trim().split(/\s+/).filter(Boolean).length;
+    if (pWords >= 5) paragraphCount++;
+    if (pWords > 180) longParagraphCount++;
+  }
+  const videoCount = contentContainer.find(
+    'video, iframe[src*="youtube"], iframe[src*="youtu.be"], iframe[src*="vimeo"], .tp-video'
+  ).length;
+
+  const aiFillerMatches =
+    mainText.match(
+      /\b(in today's fast-paced|hyper-competitive digital|in conclusion|delve into|testament to|game-changer|unlock the power|without further ado|rapidly evolving landscape|navigating the complexities)\b/gi
+    ) || [];
+
+  const hasProductCta =
+    contentContainer.find(
+      '.product-card, .collection-card, .product-grid, .tp-btn, a[href*="/products/"], a[href*="/collections/"]'
+    ).length > 0;
+
   const numericFacts =
     mainText.match(/\b\d+(?:\.\d+)?%|\b20[12]\d\b|\$\d+|\d+\s?(?:kg|km|ms|hours|days|minutes)\b/gi) ||
     [];
@@ -803,7 +809,6 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
       }
     }).length;
 
-  // Freshness extraction
   const metaModified =
     $('meta[property="article:modified_time" i]').attr("content") ||
     $('meta[name="last-modified" i]').attr("content") ||
@@ -829,7 +834,6 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     }
   }
 
-  // Author & E-E-A-T
   const authorFromSchema = articleNode?.author
     ? Array.isArray(articleNode.author)
       ? articleNode.author[0]?.name || articleNode.author[0]
@@ -840,7 +844,6 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     $('a[rel="author" i], .author, [class*="author-name"]').first().text().trim() ||
     null;
 
-  // Site-level navigation / policy signals
   const navAndFooterText = $("nav a, footer a")
     .map((_, el) => ($(el).attr("href") || "").toLowerCase() + " " + $(el).text().toLowerCase())
     .get();
@@ -850,13 +853,14 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     (s) => s.includes("terms") || s.includes("tos")
   );
 
-  // Organization / Author sameAs
   const hasSameAs = Boolean(
-    (Array.isArray(orgNode?.sameAs) && orgNode.sameAs.length > 0) ||
-      (Array.isArray(articleNode?.publisher?.sameAs) &&
-        articleNode.publisher.sameAs.length > 0) ||
-      (Array.isArray(articleNode?.author?.sameAs) &&
-        articleNode.author.sameAs.length > 0)
+    orgNodes.some((o) => Array.isArray(o?.sameAs) && o.sameAs.length > 0) ||
+      articleNodes.some(
+        (a) =>
+          (Array.isArray(a?.publisher?.sameAs) &&
+            a.publisher.sameAs.length > 0) ||
+          (Array.isArray(a?.author?.sameAs) && a.author.sameAs.length > 0)
+      )
   );
 
   return {
@@ -894,6 +898,11 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     hasSummaryBlock: hasExplicitSummaryClass || hasSummaryHeading,
     hasStructuredTable,
     hasStructuredList,
+    paragraphCount,
+    longParagraphCount,
+    videoCount,
+    aiFillerHits: aiFillerMatches.length,
+    hasProductCta,
     numericFactCount: numericFacts.length,
     articleOutboundCitations,
     freshnessTimestamp,

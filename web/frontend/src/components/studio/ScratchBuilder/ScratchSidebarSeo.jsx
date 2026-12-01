@@ -12,9 +12,14 @@ import {
   Collapsible,
 } from "@shopify/polaris";
 import { LanguageTranslateIcon, RefreshIcon, MagicIcon } from "@shopify/polaris-icons";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import { AuditChecklistView } from "../../audit/AuditChecklistView";
 import { InlineSeoFixForm } from "../../audit/InlineSeoFixForm";
-import { applySeoQuickFix, isAutoFixableRule } from "../../../utils/seoQuickFixer";
+import {
+  applySeoQuickFix,
+  isAutoFixableRule,
+  isInlineFixableRule,
+} from "../../../utils/seoQuickFixer";
 import { SkeletonBox, SkeletonCircle, SkeletonPill } from "../../common/Skeleton";
 
 const ScoreGaugeCard = ({
@@ -179,18 +184,25 @@ export function ScratchSidebarSeo({
   onAuditPersisted,
   onApplyQuickFix,
 }) {
+  const shopify = useAppBridge();
   const [activeTab, setActiveTab] = useState("seo"); // "seo" | "geo"
   const [isScanning, setIsScanning] = useState(false);
   const [fixingKey, setFixingKey] = useState(null);
+  const [recentlyFixedKeys, setRecentlyFixedKeys] = useState([]);
   const [scanError, setScanError] = useState(null);
   const [showPasswordFix, setShowPasswordFix] = useState(false);
   const [storefrontPasswordInput, setStorefrontPasswordInput] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
   const [scanNotice, setScanNotice] = useState(null);
-  const [fixBanner, setFixBanner] = useState(null);
   const [customScanUrl, setCustomScanUrl] = useState(postData.liveUrl || "");
   const [showLiveUrlInput, setShowLiveUrlInput] = useState(false);
   const [serverAudit, setServerAudit] = useState(() => postData?.lastAudit || null);
+
+  useEffect(() => {
+    setServerAudit(postData?.lastAudit || null);
+    setCustomScanUrl(postData?.liveUrl || "");
+    setRecentlyFixedKeys([]);
+  }, [postData?.id]);
 
   // Real-time local preview before/between server scans
   const localPreview = useMemo(() => {
@@ -208,33 +220,103 @@ export function ScratchSidebarSeo({
     const hasH2 = blocks.some(
       (b) => b.type === "heading" && (b.level === "h2" || !b.level)
     );
-    const wordCount = blocks.reduce((acc, b) => {
-      const txt = [b.text, b.title, b.question, b.answer]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      return acc + (txt ? txt.split(/\s+/).filter(Boolean).length : 0);
-    }, 0);
+    const stripTags = (s = "") =>
+      String(s || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const extractBlockText = (b) => {
+      if (!b || typeof b !== "object") return "";
+      const chunks = [b.text, stripTags(b.html), b.title, b.tagline, b.question, b.answer];
+      if (Array.isArray(b.items)) {
+        b.items.forEach((it) => {
+          if (typeof it === "string") chunks.push(it);
+          else if (it && typeof it === "object") {
+            chunks.push(it.question, it.answer, stripTags(it.questionHtml), stripTags(it.answerHtml), it.text);
+          }
+        });
+      }
+      if (Array.isArray(b.headers)) chunks.push(...b.headers);
+      const rows = Array.isArray(b.rows) ? b.rows : Array.isArray(b.data) ? b.data : [];
+      rows.forEach((r) => {
+        if (Array.isArray(r)) chunks.push(...r);
+      });
+      return chunks.filter(Boolean).join(" ").trim();
+    };
+    const combinedBodyText = blocks.map(extractBlockText).filter(Boolean).join(" ");
+    const wordCount = combinedBodyText
+      ? combinedBodyText.split(/\s+/).filter(Boolean).length
+      : 0;
 
-    const hasExternalLink = blocks.some(
-      (b) =>
-        (b.text && (b.text.includes("http://") || b.text.includes("https://"))) ||
+    const hasExternalLink = blocks.some((b) => {
+      const txt = `${b.text || ""} ${b.html || ""}`;
+      return (
+        txt.includes("http://") ||
+        txt.includes("https://") ||
         (b.url && /^https?:\/\/.+/.test(b.url))
-    );
+      );
+    });
     const hasInternalLinks =
       Array.isArray(postData.internalLinks) && postData.internalLinks.length > 0;
     const hasAnswerBlock =
       blocks.some((b) => b.type === "answer-block") ||
       Boolean(postData.hasAnswerBlock);
     const hasFaq =
-      blocks.some((b) => b.type === "faq" || b.type === "faq-accordion") ||
-      Boolean(postData.hasFaqSchema);
+      blocks.some(
+        (b) =>
+          (b.type === "faq" && (b.question || b.questionHtml) && (b.answer || b.answerHtml)) ||
+          (b.type === "faq-accordion" &&
+            Array.isArray(b.items) &&
+            b.items.some((it) => (it?.question || it?.questionHtml) && (it?.answer || it?.answerHtml)))
+      );
     const hasTableOrList = blocks.some(
       (b) => b.type === "table" || b.type === "list"
     );
+    const hasQuestionHeading = blocks.some((b) => {
+      if (b.type !== "heading") return false;
+      const lvl = String(b.level || "h2").toLowerCase();
+      if (lvl !== "h2" && lvl !== "h3") return false;
+      const txt = stripTags(b.html || b.text || "");
+      return (
+        txt.includes("?") ||
+        /^(how|what|why|when|where|which|who|can|should|is|are|do|does|cách|tại sao|khi nào|làm sao|bao nhiêu)\b/i.test(
+          txt
+        )
+      );
+    });
+    const numericFactMatches =
+      combinedBodyText.match(
+        /\b\d+(?:\.\d+)?%|\b20[12]\d\b|\$\d+|\d+\s?(?:kg|km|ms|hours|days|minutes)\b/gi
+      ) || [];
+    const hasFactsOrCitations = numericFactMatches.length >= 2 || hasExternalLink;
+    const hasOrgEntity =
+      Boolean(postData.enableOrgSchema) &&
+      Array.isArray(postData.sameAs) &&
+      postData.sameAs.length > 0;
     const hasAuthor = Boolean(
-      postData.author && postData.author !== "Default (Store Default)"
+      postData.author &&
+        postData.author !== "Default (Store Default)" &&
+        !["admin", "administrator", "editorial", "editorial team", "store default", "default", "staff", "guest", "author"].includes(
+          postData.author.trim().toLowerCase()
+        )
     );
+    const isComparisonPost = /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
+      `${title} ${postData.keyword || ""}`
+    );
+    const hasProductCta = blocks.some((b) => {
+      const txt = `${b.text || ""} ${b.html || ""} ${b.url || ""}`;
+      return (
+        b.type === "product-card" ||
+        b.type === "product" ||
+        b.type === "collection-card" ||
+        b.type === "collection" ||
+        b.type === "product-grid" ||
+        b.type === "button" ||
+        /\/(products|collections)\//i.test(txt)
+      );
+    });
+    const hasMultimedia =
+      (hasImage && hasImageAlt) ||
+      blocks.some((b) => (b.type === "image" && Boolean(b.alt?.trim())) || b.type === "video");
+    const hasNonCommodity =
+      (wordCount >= 250 || hasTableOrList || hasFactsOrCitations) && hasH2;
 
     const seoItems = [
       {
@@ -251,23 +333,23 @@ export function ScratchSidebarSeo({
             : titleLength < 30
             ? `Too short (${titleLength} chars, min 30)`
             : `Too long (${titleLength} chars, max 60)`,
-        hint: "Keep your <title> between 30 and 60 characters for optimal SERP display.",
+        hint: "Keep your <title> clear and concise (30–60 chars recommended for SERP fit).",
       },
       {
         key: "page_description",
         label: "Meta description",
         bucket: "common",
         lostScore: 8,
-        passed: metaDescLength >= 70 && metaDescLength <= 160,
+        passed: metaDescLength >= 50 && metaDescLength <= 165,
         message:
-          metaDescLength >= 70 && metaDescLength <= 160
-            ? `Optimal length (${metaDescLength} chars)`
+          metaDescLength >= 50 && metaDescLength <= 165
+            ? `Descriptive summary meta description (${metaDescLength} chars)`
             : metaDescLength === 0
             ? "Missing meta description"
-            : metaDescLength < 70
-            ? `Too short (${metaDescLength} chars, min 70)`
-            : `Too long (${metaDescLength} chars, max 160)`,
-        hint: "Provide a meta description between 70 and 160 characters.",
+            : metaDescLength < 50
+            ? `Too short (${metaDescLength} chars)`
+            : `Long (${metaDescLength} chars, likely truncated by device width)`,
+        hint: "Google does not set a strict limit, though ~155–160 chars avoids truncation. Write a natural summary rather than keyword lists.",
       },
       {
         key: "page_h1",
@@ -276,28 +358,28 @@ export function ScratchSidebarSeo({
         lostScore: 10,
         passed: hasH1,
         message: hasH1 ? "H1 heading present" : "Missing H1 heading",
-        hint: "Include exactly one clear H1 heading representing the article topic.",
+        hint: "Include one clear H1 heading representing the article topic.",
       },
       {
         key: "page_heading",
-        label: "Heading structure",
+        label: "Heading structure (Accessibility)",
         bucket: "other",
-        lostScore: 5,
+        lostScore: 2,
         passed: hasH2,
-        message: hasH2 ? "Subheadings (H2/H3) present" : "Add H2 section headings",
-        hint: "Break content into logical H2/H3 subheadings.",
+        message: hasH2 ? "Subheadings (H2/H3) present" : "Consider adding H2 section headings",
+        hint: "Google Search does not enforce heading order, though sequential headings improve accessibility and readability.",
       },
       {
         key: "wordCount",
-        label: "Word count",
+        label: "Substantive content",
         bucket: "other",
-        lostScore: 7,
-        passed: wordCount >= 300,
+        lostScore: 5,
+        passed: wordCount >= 80,
         message:
-          wordCount >= 300
-            ? `Good depth (${wordCount} words)`
-            : `Thin content (${wordCount} words, target >= 300)`,
-        hint: "Aim for at least 300–600+ words of helpful content.",
+          wordCount >= 80
+            ? `Readable main content (${wordCount} words)`
+            : `Very thin stub content (${wordCount} words)`,
+        hint: "Google has no minimum word-count rule, but helpful posts need substantive detail.",
       },
       {
         key: "page_image",
@@ -314,12 +396,12 @@ export function ScratchSidebarSeo({
       },
       {
         key: "page_url",
-        label: "URL handle",
+        label: "URL structure & descriptive words",
         bucket: "other",
         lostScore: 4,
         passed: hasHandle && !/[A-Z_\s]/.test(postData.handle || ""),
-        message: hasHandle ? "Clean hyphenated URL handle" : "Set custom URL slug",
-        hint: "Use lowercase, hyphen-separated handles.",
+        message: hasHandle ? "Clean descriptive URL handle" : "Set custom URL slug",
+        hint: "Use readable hyphenated words suitable for Search breadcrumbs.",
       },
       {
         key: "page_internal_link",
@@ -343,14 +425,14 @@ export function ScratchSidebarSeo({
       },
       {
         key: "keyword_optimization",
-        label: "Focus keyword",
+        label: "Topic alignment & anti-stuffing",
         bucket: "other",
-        lostScore: 5,
+        lostScore: 4,
         passed: hasKeyword,
         message: hasKeyword
-          ? `Target keyword: "${postData.keyword}"`
-          : "No focus keyword set",
-        hint: "Set a primary focus keyword and include it in title, H1, and intro.",
+          ? `Topic focus: "${postData.keyword}"`
+          : "Set focus topic / keyword",
+        hint: "Focus on natural reader phrasing without repetitive keyword stuffing.",
       },
     ];
 
@@ -362,55 +444,161 @@ export function ScratchSidebarSeo({
 
     const geoItems = [
       {
-        key: "articleSchema",
-        label: "Article Schema",
+        key: "ssr_html_readability",
+        label: "Initial HTML Readability & Headings",
         targetType: "both",
         bucket: "common",
-        weight: 20,
-        passed: titleLength > 0,
-        message: titleLength > 0 ? "BlogPosting JSON-LD ready" : "Add title for Article Schema",
-        hint: "Article structured data helps AI engines parse title, author, and dates.",
+        weight: 7,
+        passed: wordCount >= 150 && hasH1,
+        message:
+          wordCount >= 150 && hasH1
+            ? `Content readable in HTML (${wordCount} words, H1 present)`
+            : "Insufficient readable content or missing H1",
+        hint: "Serve clean semantic HTML with H1 and main text.",
       },
       {
-        key: "faqSchema",
-        label: "FAQ Schema",
+        key: "non_commodity_depth",
+        label: "Non-Commodity People-First Value",
         bucket: "common",
-        weight: 25,
-        passed: hasFaq,
-        message: hasFaq ? "FAQPage structured data ready" : "Missing FAQ block / FAQPage schema",
-        hint: "Add an FAQ Accordion block for direct AI Q&A extraction.",
+        weight: 15,
+        passed: hasNonCommodity,
+        message: hasNonCommodity
+          ? "Original structure and concrete detail present"
+          : "Strengthen original takeaways, sections, and concrete detail",
+        hint: "Google's AI Optimization Guide stresses original, non-commodity value beyond generic AI summaries.",
       },
       {
-        key: "summaryBlock",
-        label: "Summary / Answer Block",
+        key: "fact_citation_density",
+        label: "Statistics & Authoritative Citations",
+        evidenceTier: "academic_research",
         bucket: "other",
-        weight: 20,
-        passed: hasAnswerBlock,
-        message: hasAnswerBlock
-          ? "Direct Answer summary block present"
-          : "Missing summary block near top of post",
-        hint: "Add a concise 2–3 sentence Answer Block for AI overviews.",
-      },
-      {
-        key: "geoContentTypes",
-        label: "GEO Content Types (Tables & Lists)",
-        bucket: "other",
-        weight: 20,
-        passed: hasTableOrList,
-        message: hasTableOrList
-          ? "Tables or structured lists present"
-          : "Add comparison tables or bullet lists",
-        hint: "Tables and lists improve LLM fact extraction accuracy.",
+        weight: 12,
+        passed: hasFactsOrCitations,
+        message: hasFactsOrCitations
+          ? "Facts or external citations detected"
+          : "Missing verifiable statistics or authoritative source citations",
+        hint: "Academic GEO research (Princeton KDD 2024) links stats & credible citations to stronger AI visibility.",
       },
       {
         key: "author_eeat_signals",
-        label: "Author E-E-A-T Attribution",
+        label: "Author Attribution (Who & Why)",
         bucket: "other",
-        weight: 15,
+        weight: 10,
         passed: hasAuthor,
-        message: hasAuthor ? `Credited author: ${postData.author}` : "Set specific verified author",
-        hint: "Assign a real author name to strengthen E-E-A-T trust signals.",
+        message: hasAuthor ? `Real named author: ${postData.author}` : "Missing real named author",
+        hint: "Assign a real named author to support E-E-A-T trust clarity.",
       },
+      {
+        key: "internal_link_discovery",
+        label: "Internal Links for Discovery",
+        targetType: "both",
+        bucket: "other",
+        weight: 5,
+        passed: hasInternalLinks,
+        message: hasInternalLinks ? "Internal links connected" : "Add internal links for discovery",
+        hint: "Google recommends internal links for Search & AI crawl discovery.",
+      },
+      {
+        key: "multimedia_support",
+        label: "Quality Supporting Media (Images/Video)",
+        targetType: "both",
+        bucket: "other",
+        weight: 4,
+        passed: hasMultimedia,
+        message: hasMultimedia ? "Supporting visual media with alt present" : "Add quality image (with alt) or video",
+        hint: "Pair structured text with helpful images or video.",
+      },
+      {
+        key: "articleSchema",
+        label: "Article Structured Data (Context)",
+        targetType: "both",
+        bucket: "other",
+        weight: 4,
+        passed: titleLength > 0 && postData.enableArticleSchema !== false,
+        message:
+          titleLength > 0 && postData.enableArticleSchema !== false
+            ? "BlogPosting JSON-LD ready"
+            : "Add title & enable Article Schema",
+        hint: "Optional context for search engines; not a special requirement for Google AI Search.",
+      },
+      {
+        key: "org_entity_schema",
+        label: "Brand Entity Identity (sameAs)",
+        targetType: "both",
+        bucket: "other",
+        weight: 4,
+        passed: hasOrgEntity,
+        message: hasOrgEntity
+          ? "Organization schema includes sameAs entity links"
+          : "Missing Organization entity schema with sameAs profiles",
+        hint: "Connect Organization JSON-LD with verified official social/LinkedIn profiles.",
+      },
+      {
+        key: "sxo_cta_product_link",
+        label: "Shopify SXO (Product / CTA Path)",
+        evidenceTier: "sxo_ux",
+        bucket: "other",
+        weight: 4,
+        passed: hasProductCta,
+        message: hasProductCta ? "Product or CTA link present" : "Add product card or collection CTA for SXO",
+        hint: "Connect informational articles to relevant /products/ or /collections/ pages.",
+      },
+      {
+        key: "geoContentTypes",
+        label: "Structured Lists & Tables",
+        evidenceTier: "academic_research",
+        bucket: "other",
+        weight: 3,
+        passed: hasTableOrList,
+        message: hasTableOrList ? "Tables or structured lists present" : "Consider adding structured table or bullet list",
+        hint: "Tables and lists improve scannability for readers and LLMs.",
+      },
+      {
+        key: "summaryBlock",
+        label: "Summary / TL;DR Box (AEO Practice)",
+        evidenceTier: "aeo_optional",
+        bucket: "other",
+        weight: 2,
+        passed: hasAnswerBlock,
+        message: hasAnswerBlock ? "Summary block present below featured image" : "Optional: Add concise Summary block",
+        hint: "AEO readability practice (unconfirmed by Google as a ranking factor).",
+      },
+      {
+        key: "faqSchema",
+        label: "FAQ Accordion & Markup (Optional AEO)",
+        evidenceTier: "aeo_optional",
+        bucket: "other",
+        weight: 2,
+        passed: hasFaq,
+        message: hasFaq ? "FAQ Accordion & FAQPage markup ready" : "Optional: No FAQ section / FAQPage schema",
+        hint: "Google dropped FAQ rich results on May 7, 2026; keep FAQs when genuinely helpful for readers & AI bots.",
+      },
+      {
+        key: "question_headings",
+        label: "Question-Style Headings (AEO Practice)",
+        evidenceTier: "aeo_optional",
+        bucket: "other",
+        weight: 1,
+        passed: hasQuestionHeading,
+        message: hasQuestionHeading ? "Question-style H2/H3 heading present" : "Optional: No question-based subheadings",
+        hint: "AEO formatting practice (not officially confirmed by Google).",
+      },
+      ...(isComparisonPost
+        ? [
+            {
+              key: "comparison_transparency",
+              label: "Comparison Transparency",
+              evidenceTier: "academic_research",
+              bucket: "other",
+              weight: 5,
+              passed: hasTableOrList,
+              message: hasTableOrList
+                ? "Comparison article includes structured tables/lists"
+                : "Comparison/review post missing structured comparison table",
+              hint: "Include a clear comparison table on best-of/review posts.",
+            },
+          ]
+        : []),
     ];
 
     const maxGeoW = geoItems.reduce((s, c) => s + c.weight, 0);
@@ -501,6 +689,7 @@ export function ScratchSidebarSeo({
         }
 
         setServerAudit(data);
+        setRecentlyFixedKeys([]);
         const auditPatch = {
           ...(data.persistedBlogId ? { id: data.persistedBlogId } : {}),
           seoScore: data.seo?.score,
@@ -526,6 +715,63 @@ export function ScratchSidebarSeo({
     [customScanUrl, postData, blocks, onAuditPersisted, onUpdatePostData]
   );
 
+  const syncFixToBackend = useCallback(
+    async ({
+      mergedPostData,
+      patchPostData = {},
+      mergedBlocks,
+      createRedirect = false,
+      oldHandle = "",
+      baseMessage = "",
+    }) => {
+      let syncMsg = baseMessage;
+      try {
+        const syncRes = await fetch("/api/blogs/sync-seo-fix", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            blogId: mergedPostData.id || mergedPostData._id || null,
+            shopifyArticleId: mergedPostData.shopifyArticleId || null,
+            postData: mergedPostData,
+            patchPostData,
+            blocks: mergedBlocks,
+            createRedirect,
+            oldHandle,
+            blogHandle:
+              mergedPostData.blogHandle ||
+              (mergedPostData.blogCategory || "news").toLowerCase(),
+          }),
+        });
+        const syncData = await syncRes.json().catch(() => ({}));
+        if (syncData?.shopifySynced) {
+          syncMsg = `${syncMsg} (Saved to DB & synced to Shopify)`;
+          await new Promise((r) => setTimeout(r, 600));
+        } else if (syncData?.dbSaved) {
+          syncMsg = `${syncMsg} (Saved to DB)`;
+        }
+      } catch {
+        // Ignore network errors cleanly
+      }
+      return syncMsg;
+    },
+    []
+  );
+
+  const handleInlineLiveUpdate = useCallback(
+    ({ patchPostData = {}, nextBlocks = null }) => {
+      if (onApplyQuickFix) {
+        onApplyQuickFix({ patchPostData, nextBlocks });
+      } else if (
+        patchPostData &&
+        Object.keys(patchPostData).length > 0 &&
+        onUpdatePostData
+      ) {
+        onUpdatePostData(patchPostData);
+      }
+    },
+    [onApplyQuickFix, onUpdatePostData]
+  );
+
   const handleInlineSaveAndSync = useCallback(
     async ({
       ruleKey,
@@ -536,7 +782,6 @@ export function ScratchSidebarSeo({
       message = "",
     }) => {
       setFixingKey(ruleKey);
-      setFixBanner(null);
       try {
         const mergedPostData = {
           ...postData,
@@ -544,53 +789,26 @@ export function ScratchSidebarSeo({
         };
         const mergedBlocks = nextBlocks || blocks;
 
-        if (onApplyQuickFix) {
-          onApplyQuickFix({
-            patchPostData,
-            nextBlocks,
-          });
-        } else if (patchPostData && Object.keys(patchPostData).length > 0 && onUpdatePostData) {
-          onUpdatePostData(patchPostData);
-        }
+        handleInlineLiveUpdate({ patchPostData, nextBlocks });
 
-        let syncMsg = message || `Saved fix for ${ruleKey}.`;
-        try {
-          const syncRes = await fetch("/api/blogs/sync-seo-fix", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              blogId: postData.id || postData._id || null,
-              shopifyArticleId: postData.shopifyArticleId || null,
-              postData: mergedPostData,
-              patchPostData,
-              blocks: mergedBlocks,
-              createRedirect,
-              oldHandle,
-              blogHandle: postData.blogHandle || "news",
-            }),
-          });
-          const syncData = await syncRes.json().catch(() => ({}));
-          if (syncData?.shopifySynced) {
-            syncMsg = `${syncMsg} (Saved to DB & synced to Shopify)`;
-            await new Promise((r) => setTimeout(r, 600));
-          } else if (syncData?.dbSaved) {
-            syncMsg = `${syncMsg} (Saved to DB)`;
-          }
-        } catch {
-          // Ignore 
-        }
-
-        setFixBanner(syncMsg);
-        await handleRunScan({
-          overridePostData: mergedPostData,
-          overrideBlocks: mergedBlocks,
-          preferDraft: !mergedPostData.liveUrl,
+        const syncMsg = await syncFixToBackend({
+          mergedPostData,
+          patchPostData,
+          mergedBlocks,
+          createRedirect,
+          oldHandle,
+          baseMessage: message || `Saved fix for ${ruleKey}.`,
         });
+
+        setRecentlyFixedKeys((prev) =>
+          prev.includes(ruleKey) ? prev : [...prev, ruleKey]
+        );
+        shopify.toast?.show(syncMsg);
       } finally {
         setFixingKey(null);
       }
     },
-    [postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]
+    [postData, blocks, handleInlineLiveUpdate, syncFixToBackend, shopify]
   );
 
   const handleSaveStorefrontPassword = useCallback(async () => {
@@ -606,20 +824,19 @@ export function ScratchSidebarSeo({
       });
       if (res.ok) {
         setShowPasswordFix(false);
-        setFixBanner("Storefront Password saved to DB. Re-scanning live HTML...");
+        shopify.toast?.show("Storefront Password saved. Re-scanning live HTML...");
         await handleRunScan();
       }
     } finally {
       setSavingPassword(false);
     }
-  }, [storefrontPasswordInput, handleRunScan]);
+  }, [storefrontPasswordInput, handleRunScan, shopify]);
 
   const handleQuickFixItem = useCallback(
     async (item) => {
       const ruleKey = item?.key || item?.id;
       if (!ruleKey) return;
       setFixingKey(ruleKey);
-      setFixBanner(null);
       try {
         const result = applySeoQuickFix(ruleKey, postData, blocks);
         if (!result) return;
@@ -630,26 +847,28 @@ export function ScratchSidebarSeo({
         };
         const mergedBlocks = result.nextBlocks || blocks;
 
-        if (onApplyQuickFix) {
-          onApplyQuickFix({
-            patchPostData: result.patchPostData,
-            nextBlocks: result.nextBlocks,
-          });
-        } else if (result.patchPostData && onUpdatePostData) {
-          onUpdatePostData(result.patchPostData);
-        }
-
-        setFixBanner(result.message || `Applied quick fix for ${item.label || ruleKey}.`);
-        await handleRunScan({
-          overridePostData: mergedPostData,
-          overrideBlocks: mergedBlocks,
-          preferDraft: true,
+        handleInlineLiveUpdate({
+          patchPostData: result.patchPostData,
+          nextBlocks: result.nextBlocks,
         });
+
+        const syncMsg = await syncFixToBackend({
+          mergedPostData,
+          patchPostData: result.patchPostData || {},
+          mergedBlocks,
+          baseMessage:
+            result.message || `Applied quick fix for ${item.label || ruleKey}.`,
+        });
+
+        setRecentlyFixedKeys((prev) =>
+          prev.includes(ruleKey) ? prev : [...prev, ruleKey]
+        );
+        shopify.toast?.show(syncMsg);
       } finally {
         setFixingKey(null);
       }
     },
-    [postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]
+    [postData, blocks, handleInlineLiveUpdate, syncFixToBackend, shopify]
   );
 
   const fixableActiveItems = useMemo(() => {
@@ -663,17 +882,19 @@ export function ScratchSidebarSeo({
   const handleQuickFixAll = useCallback(async () => {
     if (fixableActiveItems.length === 0) return;
     setFixingKey("__all__");
-    setFixBanner(null);
     try {
       let curPost = { ...postData };
       let curBlocks = JSON.parse(JSON.stringify(blocks));
       let combinedPatch = {};
       let fixedCount = 0;
+      const fixedKeysBatch = [];
 
       for (const item of fixableActiveItems) {
-        const res = applySeoQuickFix(item.key || item.id, curPost, curBlocks);
+        const k = item.key || item.id;
+        const res = applySeoQuickFix(k, curPost, curBlocks);
         if (res) {
           fixedCount += 1;
+          if (k) fixedKeysBatch.push(k);
           if (res.patchPostData) {
             combinedPatch = { ...combinedPatch, ...res.patchPostData };
             curPost = { ...curPost, ...res.patchPostData };
@@ -685,25 +906,25 @@ export function ScratchSidebarSeo({
       }
 
       if (fixedCount > 0) {
-        if (onApplyQuickFix) {
-          onApplyQuickFix({
-            patchPostData: combinedPatch,
-            nextBlocks: curBlocks,
-          });
-        } else if (onUpdatePostData) {
-          onUpdatePostData(combinedPatch);
-        }
-        setFixBanner(`Applied ${fixedCount} quick fix(es) to your article draft.`);
-        await handleRunScan({
-          overridePostData: curPost,
-          overrideBlocks: curBlocks,
-          preferDraft: true,
+        handleInlineLiveUpdate({
+          patchPostData: combinedPatch,
+          nextBlocks: curBlocks,
         });
+        const syncMsg = await syncFixToBackend({
+          mergedPostData: curPost,
+          patchPostData: combinedPatch,
+          mergedBlocks: curBlocks,
+          baseMessage: `Applied ${fixedCount} quick fix(es) to your article.`,
+        });
+        setRecentlyFixedKeys((prev) =>
+          Array.from(new Set([...prev, ...fixedKeysBatch]))
+        );
+        shopify.toast?.show(syncMsg);
       }
     } finally {
       setFixingKey(null);
     }
-  }, [fixableActiveItems, postData, blocks, onApplyQuickFix, onUpdatePostData, handleRunScan]);
+  }, [fixableActiveItems, postData, blocks, handleInlineLiveUpdate, syncFixToBackend, shopify]);
 
   const languageOptions = [
     { label: "English (Primary)", value: "en" },
@@ -844,12 +1065,6 @@ export function ScratchSidebarSeo({
               </Card>
             </Collapsible>
 
-            {fixBanner && (
-              <Banner tone="success" onDismiss={() => setFixBanner(null)}>
-                <p>{fixBanner}</p>
-              </Banner>
-            )}
-
             <Card padding="400">
               <BlockStack gap="300">
                 {isScanning ? (
@@ -894,6 +1109,10 @@ export function ScratchSidebarSeo({
                     />
                   </InlineGrid>
                 )}
+
+                <Text as="p" variant="bodyXs" tone="subdued" alignment="center">
+                  Estimated readiness based on Google Search Central &amp; GEO research — not internal ranking scores.
+                </Text>
 
                 <Button
                   fullWidth
@@ -996,13 +1215,16 @@ export function ScratchSidebarSeo({
                 compact
                 onQuickFix={handleQuickFixItem}
                 fixingKey={fixingKey}
-                canInlineFix={isAutoFixableRule}
+                fixedKeys={recentlyFixedKeys}
+                canInlineFix={isInlineFixableRule}
                 renderInlineFix={(item, { close }) => (
                   <InlineSeoFixForm
                     item={item}
                     postData={postData}
                     blocks={blocks}
+                    onLiveUpdate={handleInlineLiveUpdate}
                     onSaveAndSync={handleInlineSaveAndSync}
+                    onRescan={handleRunScan}
                     onClose={close}
                   />
                 )}

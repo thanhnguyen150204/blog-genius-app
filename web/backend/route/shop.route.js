@@ -14,10 +14,6 @@ router.get("/current", (req, res) => {
   });
 });
 
-/**
- * GET /api/shop/settings
- * Returns persisted store settings (including storefrontPassword) from DB
- */
 router.get("/settings", (req, res) => {
   res.status(200).json({
     success: true,
@@ -28,10 +24,6 @@ router.get("/settings", (req, res) => {
   });
 });
 
-/**
- * PUT /api/shop/settings
- * Persists store settings (including storefrontPassword) into MongoDB
- */
 router.put("/settings", async (req, res, next) => {
   try {
     const storefrontPassword =
@@ -53,10 +45,6 @@ router.put("/settings", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/info
- * Queries live store profile from Shopify Admin GraphQL
- */
 router.get("/info", async (req, res, next) => {
   try {
     const info = await shopifyGraphqlService.getShopInfo(req.shopDomain);
@@ -69,10 +57,6 @@ router.get("/info", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/articles
- * Queries all store articles from Shopify Admin GraphQL
- */
 router.get("/articles", async (req, res, next) => {
   try {
     const data = await shopifyGraphqlService.getAllShopArticles(
@@ -88,10 +72,6 @@ router.get("/articles", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/products
- * Queries products from Shopify store via GraphQL
- */
 router.get("/products", async (req, res, next) => {
   try {
     const products = await shopifyGraphqlService.getShopProducts(req.shopDomain, req.query);
@@ -104,10 +84,21 @@ router.get("/products", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/products/:handle
- * Queries a single product by handle from Shopify store via GraphQL
- */
+router.get("/collections", async (req, res, next) => {
+  try {
+    const collections = await shopifyGraphqlService.getShopCollections(
+      req.shopDomain,
+      req.query
+    );
+    res.status(200).json({
+      success: true,
+      collections,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/products/:handle", async (req, res, next) => {
   try {
     const product = await shopifyGraphqlService.getShopProductByHandle(
@@ -129,10 +120,6 @@ router.get("/products/:handle", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/blogs
- * Queries blogs defined on Shopify store via GraphQL
- */
 router.get("/blogs", async (req, res, next) => {
   try {
     const blogs = await shopifyGraphqlService.getShopBlogs(req.shopDomain);
@@ -145,10 +132,6 @@ router.get("/blogs", async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/shop/authors
- * Queries article authors from Shopify store via GraphQL
- */
 router.get("/authors", async (req, res, next) => {
   try {
     const authors = await shopifyGraphqlService.getShopAuthors(req.shopDomain);

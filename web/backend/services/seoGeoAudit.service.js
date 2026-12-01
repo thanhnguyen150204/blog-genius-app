@@ -9,6 +9,7 @@ import {
 import { evaluateSeoCriteria } from "./audit/seoEvaluators.js";
 import { evaluateGeoCriteria } from "./audit/geoEvaluators.js";
 import { getShopArticleById } from "./shopifyGraphql.service.js";
+import { resolveAuthorProfileForBlog } from "./author.service.js";
 import * as shopRepo from "../repo/shop.repo.js";
 
 export const runSeoGeoAudit = async ({
@@ -128,10 +129,15 @@ export const runSeoGeoAudit = async ({
             : `${fetched.blockReason || "Live URL blocked"}; audited via Shopify Admin API & editor content.`;
           console.log(`[SEO/GEO Audit] Fallback -> ${fallbackNote}`);
 
+          const resolvedAuthor = await resolveAuthorProfileForBlog(
+            shopDomain,
+            adminPostData
+          ).catch(() => null);
           const compiled = compileDraftToHtml({
             postData: adminPostData,
             blocks: Array.isArray(blocks) ? blocks : [],
             shopDomain,
+            authorProfile: resolvedAuthor,
           });
           htmlToParse =
             compiled.html ||
@@ -166,10 +172,15 @@ export const runSeoGeoAudit = async ({
   }
 
   if (mode === "draft") {
+    const resolvedAuthor = await resolveAuthorProfileForBlog(
+      shopDomain,
+      postData || {}
+    ).catch(() => null);
     const compiled = compileDraftToHtml({
       postData: postData || {},
       blocks: Array.isArray(blocks) ? blocks : [],
       shopDomain,
+      authorProfile: resolvedAuthor,
     });
     htmlToParse = compiled.html;
     finalUrl = compiled.syntheticUrl;
@@ -228,12 +239,12 @@ export const runSeoGeoAudit = async ({
     ),
   ]);
 
-  const seoIssuesCount = Array.isArray(seo?.checks)
-    ? seo.checks.filter((c) => !c.passed).length
-    : seo?.issueCount ?? "?";
-  const geoIssuesCount = Array.isArray(geo?.checks)
-    ? geo.checks.filter((c) => !c.passed).length
-    : geo?.issueCount ?? "?";
+  const seoIssuesCount = Array.isArray(seo?.criteriaList)
+    ? seo.criteriaList.filter((c) => !c.passed).length
+    : "?";
+  const geoIssuesCount = Array.isArray(geo?.criteriaList)
+    ? geo.criteriaList.filter((c) => !c.passed).length
+    : "?";
   console.log(
     `[SEO/GEO Audit] Done in ${Date.now() - startedAt}ms | finalMode=${mode} | SEO=${seo?.score ?? "n/a"} (${seoIssuesCount} issues) | GEO=${geo?.score ?? "n/a"} (${geoIssuesCount} issues) | words=${signals.wordCount}`
   );

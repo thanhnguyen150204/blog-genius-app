@@ -1,0 +1,13 @@
+{
+  "blocks": {
+    "seo_geo_head": {
+      "name": "BlogGenius SEO & GEO Schema"
+    },
+    "blog_enhancements": {
+      "name": "BlogGenius Reader & UX"
+    },
+    "author_eeat_box": {
+      "name": "Author E-E-A-T Profile"
+    }
+  }
+}

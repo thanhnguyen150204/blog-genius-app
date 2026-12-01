@@ -21,6 +21,7 @@ const makeSeoItem = ({
   bucket = "other",
   lostScore = 0,
   targetType = "seo",
+  evidenceTier = "google_official",
   msgPass,
   msgFail,
   hint,
@@ -36,6 +37,7 @@ const makeSeoItem = ({
     key,
     label,
     targetType,
+    evidenceTier,
     passed: Boolean(passed),
     bucket: effectiveBucket,
     rank,
@@ -198,8 +200,6 @@ export const evaluateSeoCriteria = async ({
   ]);
 
   const criteria = [];
-
-  // 1. http_status
   criteria.push(
     makeSeoItem({
       key: "http_status",
@@ -216,7 +216,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 2. page_redirect
   const redirectOk = !isLiveUrl || (!redirectLoop && redirectChain.length <= 1);
   criteria.push(
     makeSeoItem({
@@ -240,7 +239,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 3. https_ssl
   const hasMixed = signals.mixedContentAssets.length > 0;
   criteria.push(
     makeSeoItem({
@@ -260,7 +258,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 4. page_meta_robot
   const robotsDirectives = [
     ...signals.metaRobots,
     signals.xRobotsTag,
@@ -286,8 +283,6 @@ export const evaluateSeoCriteria = async ({
         : null,
     })
   );
-
-  // 5. page_canonical_link
   const canonicalCount = signals.canonicals.length;
   const canonicalVal = signals.canonicals[0] || "";
   const canonicalValid =
@@ -313,7 +308,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 6. robots_txt (search bots)
   const robotsInfo = domainSignals?.robots;
   const robotsSearchPass =
     !robotsInfo || (robotsInfo.exists && robotsInfo.searchBotsUnblocked);
@@ -334,7 +328,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 7. aiCrawlers (Shared SEO & GEO)
   const aiPass = !robotsInfo || robotsInfo.aiCrawlersUnblocked;
   criteria.push(
     makeSeoItem({
@@ -350,9 +343,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 8. (llms.txt removed from SEO scoring per modern Google guidelines)
-
-  // 9. page_viewport
   const viewportValid = signals.viewports.some((v) =>
     /width\s*=\s*device-width/i.test(v)
   );
@@ -372,7 +362,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 10. favicon
   const favInfo = domainSignals?.favicon;
   const favPass = !favInfo || (favInfo.found && favInfo.meetsGoogleSize);
   criteria.push(
@@ -390,7 +379,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 11. hreflang
   const hreflangInvalid = signals.hreflangs.filter(
     (h) => !/^[a-z]{2}(-[a-z0-9]{2,4})?$|^x-default$/i.test(h.hreflang) || !h.href
   );
@@ -412,16 +400,41 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 12. page_title
   const titleCount = signals.titles.length;
   const titleVal = signals.titles[0] || "";
   const titleLen = titleVal.length;
+  const estimateTitlePixelWidth = (str = "") => {
+    let px = 0;
+    for (const ch of String(str)) {
+      if ("ijlftI1|!.,:'\" ".includes(ch)) px += 4.8;
+      else if (ch === "-") px += 5.5;
+      else if ("MWGQO@".includes(ch)) px += 14.8;
+      else if (ch >= "A" && ch <= "Z") px += 12.2;
+      else if (ch >= "0" && ch <= "9") px += 9.0;
+      else if (ch.charCodeAt(0) > 127) px += 10.5;
+      else px += 8.6;
+    }
+    return Math.round(px);
+  };
+  const brandSuffixMatch = titleVal.match(/\s+(?:[-–—|•·:])\s+([^-–—|•·:]{2,35})$/);
+  const coreTitleVal = brandSuffixMatch
+    ? titleVal.slice(0, titleVal.length - brandSuffixMatch[0].length).trim()
+    : titleVal;
+  const coreTitleLen = coreTitleVal.length;
+  const hasBrandSuffix = Boolean(brandSuffixMatch && coreTitleLen >= 18);
+  const titlePixelWidth = estimateTitlePixelWidth(titleVal);
   const cleanKw = (focusKeyword || "").trim().toLowerCase();
   const hasKwInTitle = !cleanKw || titleVal.toLowerCase().includes(cleanKw);
   const kwNearFront =
     !cleanKw || titleVal.toLowerCase().indexOf(cleanKw) <= 35;
-  const titlePass =
-    titleCount === 1 && titleLen >= 30 && titleLen <= 60 && hasKwInTitle;
+  const titleLengthPass = hasBrandSuffix
+    ? coreTitleLen >= 25 &&
+      coreTitleLen <= 55 &&
+      (titleLen <= 64 || titlePixelWidth <= 600)
+    : (titleLen >= 30 && titleLen <= 60) ||
+      (titleLen >= 30 && titleLen <= 64 && titlePixelWidth <= 600);
+  const titleTooShort = hasBrandSuffix ? coreTitleLen < 25 : titleLen < 30;
+  const titlePass = titleCount === 1 && titleLengthPass && hasKwInTitle;
   criteria.push(
     makeSeoItem({
       key: "page_title",
@@ -431,30 +444,38 @@ export const evaluateSeoCriteria = async ({
       lostScore: 12,
       msgPass:
         cleanKw && kwNearFront
-          ? `Optimal meta title (${titleLen} chars, keyword near front)`
-          : `Optimal meta title length (${titleLen} chars)`,
+          ? hasBrandSuffix
+            ? `Optimal meta title (${coreTitleLen} chars + store suffix = ${titleLen} chars, ~${titlePixelWidth}px, keyword near front)`
+            : `Optimal meta title (${titleLen} chars, ~${titlePixelWidth}px, keyword near front)`
+          : hasBrandSuffix
+          ? `Optimal meta title length (${coreTitleLen} chars + store suffix = ${titleLen} chars, ~${titlePixelWidth}px)`
+          : `Optimal meta title length (${titleLen} chars, ~${titlePixelWidth}px)`,
       msgFail:
         titleCount === 0
           ? "Missing meta title"
           : titleCount > 1
           ? `Multiple meta titles (${titleCount})`
-          : titleLen < 30
-          ? `Too short meta title (${titleLen} chars, min 30)`
-          : titleLen > 60
-          ? `Too long meta title (${titleLen} chars, max 60 / ~600px)`
+          : titleTooShort
+          ? `Too short meta title (${hasBrandSuffix ? coreTitleLen : titleLen} chars, min 30)`
+          : !titleLengthPass
+          ? `Too long meta title (${titleLen} chars, ~${titlePixelWidth}px, max 60 / ~600px)`
           : `Focus keyword "${focusKeyword}" missing from meta title`,
-      hint: "Keep one <title> tag between 30–60 chars (~600px max) with your primary keyword placed near the beginning.",
+      hint: "Keep one <title> tag between 30–60 chars (~600px max). When Shopify appends ' - StoreName', aim for <= 52 chars in SEO Title.",
       data: titleCount
         ? { dataType: "array", tagType: "title", value: signals.titles }
         : null,
     })
   );
 
-  // 13. page_description
   const descCount = signals.descriptions.length;
   const descVal = signals.descriptions[0] || "";
   const descLen = descVal.length;
-  const descPass = descCount === 1 && descLen >= 70 && descLen <= 160;
+  const isKeywordListDesc =
+    descVal.length > 0 &&
+    descVal.split(",").length >= 5 &&
+    !/[.!?]/.test(descVal);
+  const descPass =
+    descCount === 1 && descLen >= 50 && descLen <= 165 && !isKeywordListDesc;
   criteria.push(
     makeSeoItem({
       key: "page_description",
@@ -462,23 +483,24 @@ export const evaluateSeoCriteria = async ({
       passed: descPass,
       bucket: "common",
       lostScore: 8,
-      msgPass: `Optimal meta description length (${descLen} chars)`,
+      msgPass: `Descriptive summary meta description (${descLen} chars)`,
       msgFail:
         descCount === 0
           ? "Missing meta description"
           : descCount > 1
           ? `Multiple meta descriptions (${descCount})`
-          : descLen < 70
-          ? `Too short meta description (${descLen} chars, min 70)`
-          : `Too long meta description (${descLen} chars, max 160)`,
-      hint: "Write a compelling unique meta description between 70 and 160 characters.",
+          : isKeywordListDesc
+          ? "Meta description reads like a keyword list (Google skips keyword-only strings)"
+          : descLen < 50
+          ? `Too short meta description (${descLen} chars, aim for concise summary)`
+          : `Long meta description (${descLen} chars — likely truncated on mobile/desktop SERPs)`,
+      hint: "Google does not enforce a strict character limit, but snippets truncate by display width (~155–160 chars). Write a unique, human-readable summary rather than a string of keywords.",
       data: descCount
         ? { dataType: "array", tagType: "description", value: signals.descriptions }
         : null,
     })
   );
 
-  // 14. duplicate_meta_title
   criteria.push(
     makeSeoItem({
       key: "duplicate_meta_title",
@@ -497,7 +519,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 15. duplicate_meta_description
   criteria.push(
     makeSeoItem({
       key: "duplicate_meta_description",
@@ -516,28 +537,31 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 16. page_url
+  const hasRandomIdSlug = /\/(?:[a-f0-9]{16,}|\d{8,})(?:\/|$)/i.test(
+    signals.pathname
+  );
   const cleanSlugOk =
     signals.pathname.length <= 100 &&
     !/[A-Z_]|%20/.test(signals.pathname) &&
+    !hasRandomIdSlug &&
     !signals.search;
   criteria.push(
     makeSeoItem({
       key: "page_url",
-      label: "URL structure",
+      label: "URL structure & descriptive words",
       passed: cleanSlugOk,
       bucket: "other",
       lostScore: 4,
-      msgPass: "Clean, SEO-friendly URL slug",
-      msgFail:
-        signals.pathname.length > 100
-          ? `URL path is too long (${signals.pathname.length} chars)`
-          : "URL contains uppercase letters, underscores, or query parameters",
-      hint: "Use short, lowercase, hyphen-separated URLs (< 100 chars) without special characters.",
+      msgPass: "Clean, human-readable URL slug suitable for breadcrumbs",
+      msgFail: hasRandomIdSlug
+        ? "URL contains random ID/hash strings instead of descriptive words"
+        : signals.pathname.length > 100
+        ? `URL path is too long (${signals.pathname.length} chars)`
+        : "URL contains uppercase letters, underscores, or query parameters",
+      hint: "Google recommends descriptive words in URLs (shown in Search breadcrumbs) rather than opaque IDs or tracking query parameters.",
     })
   );
 
-  // 17. page_meta_og
   const ogKeys = new Set(signals.ogTags.map((t) => (t.property || t.name || "").toLowerCase()));
   const hasCoreOg =
     ogKeys.has("og:title") &&
@@ -560,7 +584,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 18. page_h1
   const h1Count = signals.h1List.length;
   const h1Val = signals.h1List[0] || "";
   const h1Pass = h1Count === 1 && h1Val.length > 0 && h1Val.length <= 70;
@@ -587,30 +610,57 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 19. page_heading (hierarchy order)
+  const normalizeWords = (str = "") =>
+    String(str || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+  const titleTokens = normalizeWords(coreTitleVal || titleVal);
+  const h1Tokens = new Set(normalizeWords(h1Val));
+  const sharedTitleH1Count = titleTokens.filter((w) => h1Tokens.has(w)).length;
+  const titleH1MatchRatio =
+    titleTokens.length > 0 ? sharedTitleH1Count / titleTokens.length : 1;
+  const titleH1Pass =
+    !titleVal || !h1Val || titleH1MatchRatio >= 0.4 || sharedTitleH1Count >= 2;
+  criteria.push(
+    makeSeoItem({
+      key: "title_h1_consistency",
+      label: "Title & H1 consistency",
+      passed: Boolean(titleVal && h1Val && titleH1Pass),
+      bucket: "other",
+      lostScore: 4,
+      msgPass: "Page <title> and H1 headline are aligned on topic",
+      msgFail:
+        !titleVal || !h1Val
+          ? "Missing either <title> or main H1 to align title link signals"
+          : "Page <title> and visible H1 diverge — Google may rewrite your title link",
+      hint: "Google Search generates title links from both <title> and your prominent H1 heading. Keep them consistent and concise.",
+    })
+  );
+
   const outOfOrderHeadings = signals.headings.filter((h) => !h.isSequence);
   const headingOrderPass =
     signals.headings.length > 0 && outOfOrderHeadings.length === 0;
   criteria.push(
     makeSeoItem({
       key: "page_heading",
-      label: "Heading hierarchy",
+      label: "Heading structure (Accessibility)",
       passed: headingOrderPass,
       bucket: "other",
-      lostScore: 5,
-      msgPass: "Headings follow sequential H1 -> H2 -> H3 order",
+      lostScore: 2,
+      msgPass: "Headings follow clean H1 -> H2 -> H3 navigation hierarchy",
       msgFail:
         signals.headings.length === 0
-          ? "No headings found on page"
-          : `Incorrect heading hierarchy (${outOfOrderHeadings.length} skipped levels)`,
-      hint: "Avoid skipping heading levels (e.g., jumping from H1 directly to H3 or H4).",
+          ? "No headings found to organize the article"
+          : `Heading levels skip order (${outOfOrderHeadings.length} skipped levels)`,
+      hint: "Google Search does not enforce strict heading order, but sequential H1 -> H2 -> H3 structure helps screen readers and reader navigation (SEO Starter Guide).",
       data: signals.headings.length
         ? { dataType: "array", tagType: "heading", value: signals.headings }
         : null,
     })
   );
 
-  // 20. page_heading_length
   const longHeadings = signals.headings.filter((h) => h.text.length > 120);
   criteria.push(
     makeSeoItem({
@@ -618,7 +668,7 @@ export const evaluateSeoCriteria = async ({
       label: "Heading length",
       passed: longHeadings.length === 0,
       bucket: "other",
-      lostScore: 3,
+      lostScore: 2,
       msgPass: "All headings are concise (<= 120 chars)",
       msgFail: `${longHeadings.length} heading(s) exceed 120 characters`,
       hint: "Keep headings brief and scannable; avoid wrapping entire paragraphs inside heading tags.",
@@ -628,54 +678,67 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 21. wordCount
-  const minWords = pageType === "product" ? 150 : 300;
+  const hasSubstantiveBody = signals.wordCount >= 80;
   criteria.push(
     makeSeoItem({
       key: "wordCount",
-      label: "Word count",
-      passed: signals.wordCount >= minWords,
+      label: "Substantive content",
+      passed: hasSubstantiveBody,
       bucket: "other",
-      lostScore: 7,
-      msgPass: `Sufficient content depth (${signals.wordCount} words)`,
-      msgFail: `Thin content detected (${signals.wordCount} words, minimum ${minWords})`,
-      hint: "Aim for at least 300 words (600+ words for blog guides) of helpful main content.",
+      lostScore: 5,
+      msgPass: `Readable main content present (${signals.wordCount} words)`,
+      msgFail: `Very thin or stub article (${signals.wordCount} words)`,
+      hint: "Google Search has no minimum word-count rule, but helpful articles need enough concrete detail to answer reader intent cleanly.",
       data: { dataType: "text", tagType: "wordCount", value: signals.wordCount },
     })
   );
 
-  // 22. keyword_optimization (only penalizes if focusKeyword provided)
+  const hasOrganizedParagraphs =
+    (signals.paragraphCount || 0) >= 2 && (signals.longParagraphCount || 0) === 0;
+  criteria.push(
+    makeSeoItem({
+      key: "paragraph_readability",
+      label: "Paragraph readability & scannability",
+      passed: hasOrganizedParagraphs,
+      bucket: "other",
+      lostScore: 4,
+      msgPass: `Well-organized into ${signals.paragraphCount || 1} digestible paragraphs`,
+      msgFail:
+        (signals.longParagraphCount || 0) > 0
+          ? `${signals.longParagraphCount} long wall-of-text paragraph(s) (> 180 words)`
+          : "Break content into clear, scannable paragraphs & sections",
+      hint: "Google's SEO Starter Guide emphasizes well-organized text broken into clear paragraphs and headings so readers can scan effortlessly.",
+    })
+  );
+
   if (focusKeyword && focusKeyword.trim()) {
     const kw = focusKeyword.trim().toLowerCase();
     const inTitle = titleVal.toLowerCase().includes(kw);
     const inH1 = h1Val.toLowerCase().includes(kw);
-    const inDesc = descVal.toLowerCase().includes(kw);
-    const first100 = signals.mainText.split(/\s+/).slice(0, 100).join(" ").toLowerCase();
-    const inIntro = first100.includes(kw);
     const matches = signals.mainText.toLowerCase().split(kw).length - 1;
     const kwWords = kw.split(/\s+/).length;
     const density =
       signals.wordCount > 0 ? ((matches * kwWords) / signals.wordCount) * 100 : 0;
-    const kwPass = inTitle && inH1 && (inDesc || inIntro) && density <= 3.5;
+    const notStuffing = density <= 3.5;
+    const topicAligned = inTitle || inH1 || matches >= 1;
+    const kwPass = notStuffing && topicAligned;
 
     criteria.push(
       makeSeoItem({
         key: "keyword_optimization",
-        label: "Keyword placement",
+        label: "Topic alignment & anti-stuffing",
         passed: kwPass,
-        bucket: "other",
-        lostScore: 5,
-        msgPass: `Target keyword "${focusKeyword}" placed well (density ${density.toFixed(1)}%)`,
-        msgFail:
-          density > 3.5
-            ? `Keyword density too high (${density.toFixed(1)}% — risk of stuffing)`
-            : `Target keyword "${focusKeyword}" missing in key placements (Title: ${inTitle}, H1: ${inH1}, Intro: ${inIntro})`,
-        hint: "Include your target keyword naturally in Title, H1, Meta Description, and the opening paragraph.",
+        bucket: notStuffing ? "other" : "common",
+        lostScore: notStuffing ? 4 : 10,
+        msgPass: `Topic "${focusKeyword}" reflected naturally without stuffing (${density.toFixed(1)}%)`,
+        msgFail: !notStuffing
+          ? `Keyword stuffing risk (${density.toFixed(1)}% > 3.5% violates Google spam policies)`
+          : `Topic "${focusKeyword}" missing from title, H1, and main body`,
+        hint: "Google understands natural synonyms and variations — focus on how readers search rather than forcing exact-match repetition (which can trigger spam penalties).",
       })
     );
   }
 
-  // 23. page_image (Alt text)
   const missingAltImages = signals.images.filter(
     (img) => !img.hasAltAttr || img.alt === ""
   );
@@ -702,7 +765,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 24. image_technical (dimensions / modern format)
   const imagesWithoutDims = signals.images.filter(
     (img) => !img.width || !img.height
   );
@@ -719,7 +781,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 25. page_link_status (broken links)
   criteria.push(
     makeSeoItem({
       key: "page_link_status",
@@ -738,7 +799,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 26. page_internal_link
   const internalLinks = signals.links.filter((l) => l.isInternal);
   const nofollowInternal = internalLinks.filter((l) => l.isNofollow);
   const utmInternal = internalLinks.filter((l) =>
@@ -783,7 +843,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 27. page_external_link
   const externalLinks = signals.links.filter((l) => l.isExternal);
   const tooManyExternal = externalLinks.length >= 100;
   criteria.push(
@@ -799,7 +858,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 28. page_link_descriptive_text
   const nonDescriptiveLinks = signals.links.filter((l) => {
     if (l.isNonHttpScheme || !l.isCrawlable) return false;
     const lbl = (l.effectiveLabel || "").toLowerCase().trim();
@@ -828,7 +886,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 29. page_link_links_crawlable
   const uncrawlableLinks = signals.links.filter(
     (l) => !l.isCrawlable && !l.isNonHttpScheme
   );
@@ -845,7 +902,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 30. page_schema (Shared SEO & GEO)
   const primarySchemaNode =
     pageType === "product"
       ? signals.productNode
@@ -872,7 +928,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 31. breadcrumb
   const breadcrumbPass =
     Boolean(signals.breadcrumbNode) &&
     Array.isArray(signals.breadcrumbNode.itemListElement) &&
@@ -890,7 +945,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 32. site_name
   const siteNamePass = Boolean(
     signals.websiteNode && signals.websiteNode.name
   );
@@ -907,7 +961,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 33. org_schema (Shared SEO & GEO)
   const orgPass = Boolean(signals.orgNode && signals.orgNode.name);
   criteria.push(
     makeSeoItem({
@@ -923,7 +976,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 34. missing_blog_article (Domain/Site signal)
   criteria.push(
     makeSeoItem({
       key: "missing_blog_article",
@@ -937,7 +989,6 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 35. non_standard_policy_pages
   criteria.push(
     makeSeoItem({
       key: "non_standard_policy_pages",
@@ -951,19 +1002,20 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  // 36. core_web_vitals (Optional PSI)
   if (cwvResult) {
-    const cwvPass = cwvResult.performanceScore >= 80;
+    const lcpOk = cwvResult.lcpMs == null || cwvResult.lcpMs <= 2500;
+    const clsOk = cwvResult.cls == null || cwvResult.cls <= 0.1;
+    const cwvPass = cwvResult.performanceScore >= 80 && lcpOk && clsOk;
     criteria.push(
       makeSeoItem({
         key: "core_web_vitals",
-        label: "Core Web Vitals (Mobile)",
+        label: "Core Web Vitals (Mobile CrUX/PSI)",
         passed: cwvPass,
         bucket: "other",
         lostScore: 5,
-        msgPass: `Mobile Performance score ${cwvResult.performanceScore}/100`,
-        msgFail: `Low Mobile Performance score (${cwvResult.performanceScore}/100)`,
-        hint: "Optimize LCP (<= 2.5s), CLS (<= 0.1), and TBT (<= 200ms) for better Core Web Vitals.",
+        msgPass: `Performance ${cwvResult.performanceScore}/100 (LCP <= 2.5s, CLS <= 0.1)`,
+        msgFail: `Low CWV / Performance (${cwvResult.performanceScore}/100${!lcpOk ? `, LCP ${(cwvResult.lcpMs / 1000).toFixed(1)}s > 2.5s` : ""}${!clsOk ? `, CLS ${cwvResult.cls} > 0.1` : ""})`,
+        hint: "Google evaluates Core Web Vitals at the 75th percentile of real users: LCP <= 2.5s, INP <= 200ms, CLS <= 0.1.",
       })
     );
   }

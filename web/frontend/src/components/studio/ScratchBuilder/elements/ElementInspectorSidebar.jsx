@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import "../scratchSidebar.scss";
 import { ProductPickerModal } from "./ProductPickerModal";
 import {
   Text,
@@ -34,10 +35,11 @@ function CollapsibleCard({ title, isOpen, onToggle, children }) {
   return (
     <div
       style={{
-        border: "1px solid #e4e4e7",
-        borderRadius: "8px",
+        border: "1px solid #e5e7eb",
+        borderRadius: "10px",
         overflow: "hidden",
         backgroundColor: "#ffffff",
+        boxShadow: "0 1px 2px rgba(17, 24, 39, 0.04)",
       }}
     >
       <button
@@ -45,17 +47,17 @@ function CollapsibleCard({ title, isOpen, onToggle, children }) {
         onClick={onToggle}
         style={{
           width: "100%",
-          padding: "10px 14px",
+          padding: "12px 14px",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          background: "#fafafa",
+          background: "#ffffff",
           border: "none",
-          borderBottom: isOpen ? "1px solid #e4e4e7" : "none",
+          borderBottom: isOpen ? "1px solid #f3f4f6" : "none",
           cursor: "pointer",
-          fontWeight: 700,
+          fontWeight: 600,
           fontSize: "13px",
-          color: "#09090b",
+          color: "#111827",
         }}
       >
         <span>{title}</span>
@@ -366,129 +368,97 @@ export function ElementInspectorSidebar({
     if (block.type === "fact-highlight") return "Fact Highlight Card";
     if (block.type === "contact-grid") return "Contact Channels Grid";
     if (block.type === "social-strip") return "Social Channels Strip";
+    if (block.type === "answer-block") return "Summary";
     return block.type.charAt(0).toUpperCase() + block.type.slice(1);
   };
 
   return (
-    <div
-      style={{
-        width: "clamp(400px, 27vw, 450px)",
-        backgroundColor: "#ffffff",
-        borderRight: "1px solid #e4e4e7",
-        height: "calc(100vh - 56px)",
-        display: "flex",
-        flexDirection: "column",
-        flexShrink: 0,
-        boxSizing: "border-box",
-        overflowY: "auto",
-        overflowX: "hidden",
-        scrollbarGutter: "stable",
-        userSelect: "none",
-      }}
-    >
-      {/* 1. Sticky Language Selector Bar */}
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 10,
-          backgroundColor: "#ffffff",
-          padding: "10px 14px",
-          borderBottom: "1px solid #f1f2f4",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "8px",
-        }}
-      >
-        <div style={{ flex: 1 }}>
-          <Select
-            label="Language"
-            labelHidden
-            options={languages.map((l) => ({ label: l.label, value: l.code }))}
-            value={selectedLanguage}
-            onChange={setSelectedLanguage}
-          />
+    <div className="sb-sidebar-shell" style={{ userSelect: "none" }}>
+      <div className="sb-sidebar-scroll">
+        {/* 1. Floating Language Card */}
+        <div className="sb-translation-slot">
+          <div className="sb-translation-bar">
+            <div className="sb-translation-bar__select">
+              <Select
+                label="Language"
+                labelHidden
+                options={languages.map((l) => ({ label: l.label, value: l.code }))}
+                value={selectedLanguage}
+                onChange={setSelectedLanguage}
+              />
+            </div>
+
+            <Tooltip content="Translate element" preferredPosition="below">
+              <Button
+                icon={LanguageTranslateIcon}
+                variant="tertiary"
+                accessibilityLabel="Translate"
+              />
+            </Tooltip>
+          </div>
         </div>
 
-        <Tooltip content="Translate element" preferredPosition="below">
-          <Button
-            icon={LanguageTranslateIcon}
-            variant="tertiary"
-            accessibilityLabel="Translate"
-          />
-        </Tooltip>
-      </div>
+        <div className="sb-inspector-inner">
+          {/* 2. Header with Back Chevron < and Element Title + Action Icons */}
+          <div className="sb-inspector-inner__header">
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <button
+                type="button"
+                onClick={onBack}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: "4px",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: "6px",
+                  color: "#18181b",
+                }}
+                aria-label="Back"
+              >
+                <Icon source={ChevronLeftIcon} tone="base" />
+              </button>
+              <Text variant="headingMd" as="h5">
+                {getInspectorTitle()}
+              </Text>
+            </div>
 
-      {/* 2. Header with Back Chevron < and Element Title + Action Icons */}
-      <div
-        style={{
-          padding: "12px 14px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          borderBottom: "1px solid #f1f2f4",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <button
-            type="button"
-            onClick={onBack}
+            <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+              {onDuplicateBlock && block.type !== "answer-block" && (
+                <Tooltip content="Duplicate section">
+                  <Button
+                    size="micro"
+                    variant="tertiary"
+                    icon={DuplicateIcon}
+                    onClick={onDuplicateBlock}
+                    accessibilityLabel="Duplicate"
+                  />
+                </Tooltip>
+              )}
+              {onDeleteBlock && (
+                <Tooltip content="Delete section">
+                  <Button
+                    size="micro"
+                    variant="tertiary"
+                    icon={DeleteIcon}
+                    onClick={onDeleteBlock}
+                    accessibilityLabel="Delete"
+                  />
+                </Tooltip>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Main Settings Body */}
+          <div
             style={{
-              background: "none",
-              border: "none",
-              padding: "4px",
-              cursor: "pointer",
               display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "4px",
-              color: "#18181b",
+              flexDirection: "column",
+              gap: "10px",
             }}
-            aria-label="Back"
           >
-            <Icon source={ChevronLeftIcon} tone="base" />
-          </button>
-          <Text variant="headingMd" as="h3" fontWeight="bold">
-            {getInspectorTitle()}
-          </Text>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-          {onDuplicateBlock && (
-            <Tooltip content="Duplicate section">
-              <Button
-                size="micro"
-                variant="tertiary"
-                icon={DuplicateIcon}
-                onClick={onDuplicateBlock}
-                accessibilityLabel="Duplicate"
-              />
-            </Tooltip>
-          )}
-          {onDeleteBlock && (
-            <Tooltip content="Delete section">
-              <Button
-                size="micro"
-                variant="tertiary"
-                icon={DeleteIcon}
-                onClick={onDeleteBlock}
-                accessibilityLabel="Delete"
-              />
-            </Tooltip>
-          )}
-        </div>
-      </div>
-
-      {/* 3. Main Settings Body */}
-      <div
-        style={{
-          padding: "14px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "14px",
-        }}
-      >
         {/* ==================== 1. TEXT ELEMENTS ==================== */}
 
         {/* Heading */}
@@ -2498,6 +2468,185 @@ export function ElementInspectorSidebar({
           </>
         )}
 
+        {/* Summary / Direct Answer Block */}
+        {block.type === "answer-block" && (() => {
+          const SUMMARY_PRESETS = {
+            "blog-builder": {
+              bgColor: "#f4f6f8",
+              borderColor: "#e2e8f0",
+              accentColor: "#111827",
+              titleColor: "#111827",
+              textColor: "#202223",
+              borderRadius: 6,
+            },
+            "ai-green": {
+              bgColor: "#f0fdf4",
+              borderColor: "#bbf7d0",
+              accentColor: "#15803d",
+              titleColor: "#15803d",
+              textColor: "#166534",
+              borderRadius: 10,
+            },
+            "left-accent": {
+              bgColor: "#f8fafc",
+              borderColor: "#e2e8f0",
+              accentColor: "#2563eb",
+              titleColor: "#1e3a8a",
+              textColor: "#1e293b",
+              borderRadius: 6,
+            },
+            "clean-outline": {
+              bgColor: "#ffffff",
+              borderColor: "#d1d5db",
+              accentColor: "#111827",
+              titleColor: "#111827",
+              textColor: "#374151",
+              borderRadius: 8,
+            },
+          };
+
+          const handleApplySummaryPreset = (presetKey) => {
+            const preset = SUMMARY_PRESETS[presetKey] || SUMMARY_PRESETS["blog-builder"];
+            onUpdateBlock({
+              ...block,
+              variantStyle: presetKey,
+              ...preset,
+            });
+          };
+
+          return (
+            <>
+              <CollapsibleCard
+                title="Summary Style & Content"
+                isOpen={openSections.summaryContent !== false}
+                onToggle={() => toggleSection("summaryContent")}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                  <Select
+                    label="Style Preset"
+                    options={[
+                      { label: "Blog Builder Clean (#f4f6f8)", value: "blog-builder" },
+                      { label: "AI Answer Green", value: "ai-green" },
+                      { label: "Left Accent Bar", value: "left-accent" },
+                      { label: "Minimal White Outline", value: "clean-outline" },
+                    ]}
+                    value={block.variantStyle || "blog-builder"}
+                    onChange={handleApplySummaryPreset}
+                  />
+                  <ToggleSwitch
+                    label="Show Heading"
+                    checked={block.showTitle !== false}
+                    onChange={(val) => onUpdateBlock({ ...block, showTitle: val })}
+                  />
+                  {block.showTitle !== false && (
+                    <div>
+                      <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
+                        Heading Label
+                      </label>
+                      <input
+                        type="text"
+                        value={block.title ?? "Direct Answer Summary"}
+                        onChange={(e) => onUpdateBlock({ ...block, title: e.target.value })}
+                        placeholder="Direct Answer Summary"
+                        style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", boxSizing: "border-box" }}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
+                      Summary Text
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={block.text || ""}
+                      onChange={(e) => onUpdateBlock({ ...block, text: e.target.value })}
+                      placeholder="Write a concise 2–3 sentence summary..."
+                      style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", fontFamily: "inherit", fontSize: "13px", lineHeight: 1.5, boxSizing: "border-box", resize: "vertical" }}
+                    />
+                  </div>
+                </div>
+              </CollapsibleCard>
+
+              <CollapsibleCard
+                title="Colors"
+                isOpen={openSections.summaryColors !== false}
+                onToggle={() => toggleSection("summaryColors")}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  <ColorSwatchInput
+                    label="Background Color"
+                    value={block.bgColor || "#f4f6f8"}
+                    onChange={(hex) => onUpdateBlock({ ...block, bgColor: hex })}
+                  />
+                  <ColorSwatchInput
+                    label="Border Color"
+                    value={block.borderColor || "#e2e8f0"}
+                    onChange={(hex) => onUpdateBlock({ ...block, borderColor: hex })}
+                  />
+                  {(block.variantStyle === "left-accent") && (
+                    <ColorSwatchInput
+                      label="Left Accent Color"
+                      value={block.accentColor || "#2563eb"}
+                      onChange={(hex) => onUpdateBlock({ ...block, accentColor: hex })}
+                    />
+                  )}
+                  <ColorSwatchInput
+                    label="Heading Color"
+                    value={block.titleColor || "#111827"}
+                    onChange={(hex) => onUpdateBlock({ ...block, titleColor: hex })}
+                  />
+                  <ColorSwatchInput
+                    label="Body Text Color"
+                    value={block.textColor || "#202223"}
+                    onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
+                  />
+                </div>
+              </CollapsibleCard>
+
+              <CollapsibleCard
+                title="Typography & Spacing"
+                isOpen={openSections.summarySpacing !== false}
+                onToggle={() => toggleSection("summarySpacing")}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                  <SliderSetting
+                    label="Font Size"
+                    value={block.fontSize ?? 15}
+                    min={13}
+                    max={20}
+                    unit="px"
+                    onChange={(v) => onUpdateBlock({ ...block, fontSize: v })}
+                  />
+                  <SliderSetting
+                    label="Corner Radius"
+                    value={block.borderRadius ?? 6}
+                    min={0}
+                    max={20}
+                    unit="px"
+                    onChange={(v) => onUpdateBlock({ ...block, borderRadius: v })}
+                  />
+                  <SliderSetting
+                    label="Padding Top / Bottom"
+                    value={block.paddingVertical ?? 14}
+                    min={8}
+                    max={32}
+                    unit="px"
+                    onChange={(v) => onUpdateBlock({ ...block, paddingVertical: v })}
+                  />
+                  <SliderSetting
+                    label="Padding Left / Right"
+                    value={block.paddingHorizontal ?? 18}
+                    min={10}
+                    max={36}
+                    unit="px"
+                    onChange={(v) => onUpdateBlock({ ...block, paddingHorizontal: v })}
+                  />
+                </div>
+              </CollapsibleCard>
+            </>
+          );
+        })()}
+
         {/* --- RESPONSIVE SECTION --- */}
         <CollapsibleCard
           title="Responsive"
@@ -2522,16 +2671,18 @@ export function ElementInspectorSidebar({
             />
           </div>
         </CollapsibleCard>
-
-        {/* Shopify GraphQL Product Picker Modal */}
-        <ProductPickerModal
-          open={isProductPickerOpen}
-          onClose={() => setIsProductPickerOpen(false)}
-          multiSelect={productPickerMode === "multi"}
-          onSelectProduct={handleSelectProductForCard}
-          onSelectProducts={handleSelectProductsForGrid}
-        />
+          </div>
+        </div>
       </div>
+
+      {/* Shopify GraphQL Product Picker Modal */}
+      <ProductPickerModal
+        open={isProductPickerOpen}
+        onClose={() => setIsProductPickerOpen(false)}
+        multiSelect={productPickerMode === "multi"}
+        onSelectProduct={handleSelectProductForCard}
+        onSelectProducts={handleSelectProductsForGrid}
+      />
     </div>
   );
 }

@@ -31,15 +31,21 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
   "page_description",
   "duplicate_meta_description",
   "page_h1",
+  "title_h1_consistency",
   "page_heading",
   "page_heading_length",
   "wordCount",
+  "paragraph_readability",
   "ssr_html_readability",
+  "non_commodity_depth",
   "keyword_optimization",
   "page_image",
+  "multimedia_support",
   "image_technical",
   "page_url",
   "page_internal_link",
+  "internal_link_discovery",
+  "sxo_cta_product_link",
   "page_link_links_crawlable",
   "page_link_descriptive_text",
   "page_schema",
@@ -50,6 +56,7 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
   "org_entity_schema",
   "page_meta_og",
   "page_canonical_link",
+  "https_ssl",
   "faqSchema",
   "summaryBlock",
   "geoContentTypes",
@@ -61,6 +68,27 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
 ]);
 
 export const isAutoFixableRule = (key) => AUTO_FIXABLE_RULE_KEYS.has(key);
+
+export const INLINE_FIXABLE_RULE_KEYS = new Set([
+  ...AUTO_FIXABLE_RULE_KEYS,
+  "aiCrawlers",
+  "robots_txt",
+  "ai_meta_directives",
+  "page_meta_robot",
+  "http_status",
+  "page_redirect",
+  "https_ssl",
+  "page_viewport",
+  "favicon",
+  "hreflang",
+  "page_link_status",
+  "page_external_link",
+  "missing_blog_article",
+  "non_standard_policy_pages",
+  "core_web_vitals",
+]);
+
+export const isInlineFixableRule = (key) => INLINE_FIXABLE_RULE_KEYS.has(key);
 
 export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
   const title = postData.title || "Complete Store Guide";
@@ -75,17 +103,17 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       const base = keyword && !title.toLowerCase().includes(keyword.toLowerCase())
         ? `${keyword}: ${title}`
         : title;
-      let fixed = trimAtWordBoundary(base, 58);
+      let fixed = trimAtWordBoundary(base, 48);
       if (fixed.length < 30) {
-        fixed = trimAtWordBoundary(`${fixed} | Complete Store Guide`, 58);
+        fixed = trimAtWordBoundary(`${fixed} | Store Guide`, 48);
       }
       if (ruleKey === "duplicate_meta_title") {
-        fixed = trimAtWordBoundary(`${fixed.replace(/\s*\|\s*2026$/i, "")} | 2026`, 58);
+        fixed = trimAtWordBoundary(`${fixed.replace(/\s*\|\s*2026$/i, "")} | 2026`, 48);
       }
       patchPostData.seoTitle = fixed;
       return {
         patchPostData,
-        message: `Updated SEO Meta Title (${fixed.length} chars).`,
+        message: `Updated SEO Meta Title (${fixed.length} chars — leaves room for store suffix).`,
       };
     }
 
@@ -117,31 +145,20 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
     }
 
     case "page_h1": {
-      let seenFirstH1 = false;
+      const shortH1 = trimAtWordBoundary(postData.title || title, 66);
+      patchPostData.title = shortH1;
+      let demotedAny = false;
       const updated = nextBlocks.map((b) => {
         if (b.type === "heading" && String(b.level || "").toLowerCase() === "h1") {
-          if (!seenFirstH1) {
-            seenFirstH1 = true;
-            const fixedText = trimAtWordBoundary(b.text || title, 66);
-            return { ...b, text: fixedText, html: fixedText };
-          }
+          demotedAny = true;
           return { ...b, level: "h2" };
         }
         return b;
       });
-      if (!seenFirstH1) {
-        const h1Text = trimAtWordBoundary(title, 66);
-        updated.unshift({
-          id: makeId("h1"),
-          type: "heading",
-          level: "h1",
-          text: h1Text,
-          html: h1Text,
-        });
-      }
       return {
-        nextBlocks: updated,
-        message: "Optimized single H1 heading (<= 70 chars).",
+        patchPostData,
+        ...(demotedAny ? { nextBlocks: updated } : {}),
+        message: `Updated main H1 article title (${shortH1.length} chars <= 70).`,
       };
     }
 
@@ -294,7 +311,8 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       };
     }
 
-    case "page_internal_link": {
+    case "page_internal_link":
+    case "internal_link_discovery": {
       const cleanRel = (html = "") =>
         String(html || "").replace(/\s*rel=(["'])[^"']*nofollow[^"']*\1/gi, "");
       let changed = false;
@@ -322,6 +340,121 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
         patchPostData,
         nextBlocks: changed ? updated : nextBlocks,
         message: "Configured dofollow internal links.",
+      };
+    }
+
+    case "sxo_cta_product_link": {
+      const targetHref = "/collections/all";
+      const label = trimAtWordBoundary(`Explore ${keyword || title}`, 45);
+      nextBlocks.push({
+        id: makeId("cta"),
+        type: "button",
+        text: label,
+        buttonLabel: label,
+        url: targetHref,
+        align: "center",
+      });
+      return {
+        nextBlocks,
+        message: "Added Shopify collection/product CTA block for SXO conversion.",
+      };
+    }
+
+    case "title_h1_consistency": {
+      const alignedSeo = trimAtWordBoundary(postData.seoTitle || title, 48);
+      const alignedH1 = trimAtWordBoundary(title || postData.seoTitle, 66);
+      patchPostData.seoTitle = alignedSeo;
+      patchPostData.title = alignedH1;
+      let demotedAny = false;
+      const updated = nextBlocks.map((b) => {
+        if (b.type === "heading" && String(b.level || "").toLowerCase() === "h1") {
+          demotedAny = true;
+          return { ...b, level: "h2" };
+        }
+        return b;
+      });
+      return {
+        patchPostData,
+        ...(demotedAny ? { nextBlocks: updated } : {}),
+        message: "Aligned SEO Title and main H1 heading cleanly.",
+      };
+    }
+
+    case "paragraph_readability": {
+      const splitNext = [];
+      let didSplit = false;
+      for (const b of nextBlocks) {
+        if (b.type === "paragraph") {
+          const rawTxt = stripTags(b.html || b.text || "");
+          const words = rawTxt.split(/\s+/).filter(Boolean);
+          if (words.length > 160) {
+            didSplit = true;
+            const mid = Math.floor(words.length / 2);
+            splitNext.push(
+              { ...b, text: words.slice(0, mid).join(" "), html: undefined },
+              { id: makeId("p"), type: "paragraph", text: words.slice(mid).join(" ") }
+            );
+            continue;
+          }
+        }
+        splitNext.push(b);
+      }
+      if (!didSplit && splitNext.filter((b) => b.type === "paragraph").length < 2) {
+        splitNext.push({
+          id: makeId("p"),
+          type: "paragraph",
+          text: `Key takeaway for ${keyword || title}: compare core requirements step-by-step and match options to your exact daily needs.`,
+        });
+      }
+      return {
+        nextBlocks: splitNext,
+        message: "Improved paragraph readability & scannable breaks.",
+      };
+    }
+
+    case "multimedia_support": {
+      const fallbackAlt = trimAtWordBoundary(keyword || title, 90) || "Article image";
+      if (postData.featuredImage && !postData.imageAlt?.trim()) {
+        patchPostData.imageAlt = fallbackAlt;
+      }
+      const hasAnyImg =
+        Boolean(postData.featuredImage) ||
+        nextBlocks.some((b) => b.type === "image" || b.type === "image-text" || b.type === "video");
+      const updated = [...nextBlocks];
+      if (!hasAnyImg) {
+        updated.push({
+          id: makeId("img"),
+          type: "image",
+          url: "https://images.unsplash.com/photo-1497366216548-37526070297c?w=800&auto=format&fit=crop&q=80",
+          alt: fallbackAlt,
+        });
+      }
+      return {
+        patchPostData,
+        nextBlocks: updated,
+        message: "Added descriptive media / alt text support.",
+      };
+    }
+
+    case "non_commodity_depth": {
+      const topic = keyword || title || "this topic";
+      nextBlocks.push(
+        {
+          id: makeId("h2"),
+          type: "heading",
+          level: "h2",
+          text: `Practical Trade-Offs & Real-World Checklist for ${trimAtWordBoundary(topic, 45)}`,
+          html: `Practical Trade-Offs & Real-World Checklist for ${trimAtWordBoundary(topic, 45)}`,
+        },
+        {
+          id: makeId("p"),
+          type: "paragraph",
+          text: `When evaluating ${topic} in real-world scenarios, look beyond surface descriptions: verify compatibility constraints, ongoing upkeep requirements, and measurable criteria that directly affect daily performance.`,
+        }
+      );
+      return {
+        nextBlocks,
+        message: "Added original, practical trade-off insight section.",
       };
     }
 
@@ -367,21 +500,31 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       if (!hasAnswer) {
         const firstPara = nextBlocks.find((b) => b.type === "paragraph");
         const summaryText = firstPara?.text
-          ? trimAtWordBoundary(firstPara.text, 220)
-          : `${title} — here is a clear, structured summary of the key recommendations, sizing tips, and practical steps so you can make confident decisions fast.`;
-        const insertIdx = nextBlocks[0]?.type === "heading" ? 1 : 0;
-        nextBlocks.splice(insertIdx, 0, {
+          ? trimAtWordBoundary(stripTags(firstPara.text), 220)
+          : `${title} outlines the core criteria, key comparisons, and practical recommendations around ${keyword || title} so readers can evaluate options and act with confidence.`;
+        nextBlocks.unshift({
           id: makeId("ans"),
           type: "answer-block",
-          title: "Direct Answer Summary Block",
+          title: "Direct Answer Summary",
+          showTitle: true,
           text: summaryText,
+          variantStyle: "blog-builder",
+          bgColor: "#f4f6f8",
+          borderColor: "#e2e8f0",
+          accentColor: "#111827",
+          titleColor: "#111827",
+          textColor: "#202223",
+          borderRadius: 6,
+          paddingVertical: 14,
+          paddingHorizontal: 18,
+          fontSize: 15,
         });
       }
       patchPostData.hasAnswerBlock = true;
       return {
         patchPostData,
         nextBlocks,
-        message: "Added Direct Answer Summary Block near top of article.",
+        message: "Added Direct Answer Summary Block below Featured Image.",
       };
     }
 
@@ -389,20 +532,21 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       const hasFaq = nextBlocks.some(
         (b) => b.type === "faq-accordion" || b.type === "faq"
       );
+      const topic = keyword || trimAtWordBoundary(title, 50) || "this topic";
       if (!hasFaq) {
         nextBlocks.push({
           id: makeId("faq"),
           type: "faq-accordion",
           items: [
             {
-              question: `What is the key takeaway from ${trimAtWordBoundary(title, 55)}?`,
+              question: `What is the main takeaway from ${trimAtWordBoundary(title, 55)}?`,
               answer:
-                "Focus on fit, durable breathable materials, and complementary colors or accessories tailored to your daily use case.",
+                `Focus on matching core features and verified specifications of ${topic} to your primary goals and practical constraints.`,
             },
             {
-              question: `How can I pick the best option for ${keyword || "my needs"}?`,
+              question: `How can I choose the best option for ${topic}?`,
               answer:
-                "Compare key specifications side-by-side, verify sizing measurements before ordering, and follow care instructions for long-lasting quality.",
+                "Compare essential specifications side-by-side, verify requirements in advance, and follow recommended guidelines for long-term value.",
             },
           ],
         });
@@ -419,15 +563,16 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       const hasStructured = nextBlocks.some(
         (b) => b.type === "list" || b.type === "table"
       );
+      const topic = keyword || title || "your target option";
       if (!hasStructured) {
         nextBlocks.push({
           id: makeId("list"),
           type: "list",
           style: "bullet",
           items: [
-            "Prioritize comfort, sizing fit, and authentic material quality.",
-            "Pair neutral basics with balanced accent pieces for versatile looks.",
-            "Follow product care guidelines to extend longevity.",
+            `Clarify your primary goal and requirements for ${topic}.`,
+            "Compare verified specifications, usability, and transparent pricing side-by-side.",
+            "Follow a structured checklist before making your final choice.",
           ],
         });
       }
@@ -464,40 +609,42 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
     }
 
     case "fact_citation_density": {
+      const topic = keyword || title || "this category";
       nextBlocks.push({
         id: makeId("fact"),
         type: "paragraph",
-        text: `Updated for 2026: Over 75% of shoppers compare at least 3 key attributes—fit, durability, and care requirements—before purchasing ${keyword || "featured items"}. Always verify product specifications before checkout.`,
+        text: `2026 Evaluation Note: When reviewing ${topic}, benchmark core criteria across a 30 days evaluation window and verify concrete specifications before making a final decision.`,
       });
       return {
         nextBlocks,
-        message: "Added concrete stats & 2026 context for higher fact density.",
+        message: "Added concrete 2026 benchmark details for fact density.",
       };
     }
 
     case "wordCount":
     case "ssr_html_readability": {
+      const topic = keyword || title || "this topic";
       nextBlocks.push(
         {
           id: makeId("h2"),
           type: "heading",
           level: "h2",
-          text: "Key Buying Checklist & Practical Recommendations",
-          html: "Key Buying Checklist & Practical Recommendations",
+          text: `Key Evaluation Checklist for ${trimAtWordBoundary(topic, 45)}`,
+          html: `Key Evaluation Checklist for ${trimAtWordBoundary(topic, 45)}`,
         },
         {
           id: makeId("p"),
           type: "paragraph",
-          text: `Selecting the right ${keyword || title} comes down to balancing everyday comfort, construction quality, and versatile styling. Before finalizing your pick, compare weight, sizing tolerances, material breathability, and long-term care requirements across available options.`,
+          text: `Selecting the right ${topic} comes down to balancing practical requirements, build or feature quality, and long-term usability. Before finalizing your decision, compare key specifications, compatibility constraints, and total lifecycle value across available options.`,
         },
         {
           id: makeId("list"),
           type: "list",
           style: "bullet",
           items: [
-            "Check exact measurements against your regular fit preference.",
-            "Choose breathable, easy-care fabrics suitable for both active use and casual wear.",
-            "Review warranty, return policy, and care tips to protect your purchase over time.",
+            "Verify exact requirements against your primary day-to-day use case.",
+            "Compare core specifications and performance trade-offs side-by-side.",
+            "Review documentation, support coverage, and long-term maintenance guidelines.",
           ],
         }
       );
@@ -580,6 +727,33 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
         patchPostData,
         message: "Enabled Open Graph (og:title, og:description, og:image, og:url) tags.",
       };
+
+    case "https_ssl": {
+      const upgradeHttp = (val = "") =>
+        String(val || "").replace(/http:\/\//gi, "https://");
+      const updated = nextBlocks.map((b) => ({
+        ...b,
+        ...(b.url ? { url: upgradeHttp(b.url) } : {}),
+        ...(b.imageUrl ? { imageUrl: upgradeHttp(b.imageUrl) } : {}),
+        ...(b.text ? { text: upgradeHttp(b.text) } : {}),
+        ...(b.html ? { html: upgradeHttp(b.html) } : {}),
+        ...(Array.isArray(b.images)
+          ? {
+              images: b.images.map((im) =>
+                im?.url ? { ...im, url: upgradeHttp(im.url) } : im
+              ),
+            }
+          : {}),
+      }));
+      if (postData.featuredImage && /^http:\/\//i.test(postData.featuredImage)) {
+        patchPostData.featuredImage = upgradeHttp(postData.featuredImage);
+      }
+      return {
+        patchPostData,
+        nextBlocks: updated,
+        message: "Upgraded http:// links and media URLs inside article to https://.",
+      };
+    }
 
     default:
       return null;

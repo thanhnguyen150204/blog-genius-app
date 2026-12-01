@@ -273,6 +273,8 @@ export function ScratchCanvas({
   viewport = "desktop",
   selectedBlockIndex = null,
   onSelectBlock,
+  isTocSelected = false,
+  onSelectToc,
 }) {
   const [editingBlockId, setEditingBlockId] = useState(null);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -458,7 +460,134 @@ export function ScratchCanvas({
           )}
         </div>
 
-        {/* Table of Contents Container (matching ToC + articleCanvas.scss) */}
+        {(() => {
+          const summaryEntries = blocks
+            .map((b, i) => ({ block: b, index: i }))
+            .filter(({ block }) => block?.type === "answer-block");
+          if (summaryEntries.length === 0) return null;
+
+          return (
+            <div className="ba-sortable" style={{ marginTop: "14px", marginBottom: "6px" }}>
+              {summaryEntries.map(({ block, index }) => {
+                const blockKey = block.id || index;
+                const isEditing = editingBlockId === blockKey;
+                const isSelected = selectedBlockIndex === index;
+                const isHiddenOnCurrentViewport =
+                  (block.hideDesktop && viewport === "desktop") ||
+                  (block.hideTablet && viewport === "tablet") ||
+                  (block.hideMobile && viewport === "mobile");
+
+                const variantStyle = block.variantStyle || "blog-builder";
+                const bgColor = block.bgColor || "#f4f6f8";
+                const borderColor = block.borderColor || "#e2e8f0";
+                const accentColor = block.accentColor || "#2563eb";
+                const titleColor = block.titleColor || "#111827";
+                const textColor = block.textColor || "#202223";
+                const borderRadius = block.borderRadius ?? 6;
+                const paddingV = block.paddingVertical ?? 14;
+                const paddingH = block.paddingHorizontal ?? 18;
+                const fontSize = block.fontSize ?? 15;
+
+                return (
+                  <div
+                    key={blockKey}
+                    id={block.id || `b-${index}`}
+                    className={`ba-sortitem-wrapper ${isSelected ? "is-selected" : ""} ${
+                      isEditing ? "is-text-editing" : ""
+                    }`}
+                    style={{ opacity: isHiddenOnCurrentViewport ? 0.4 : 1 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsEditingTitle(false);
+                      setIsEditingFeaturedImage(false);
+                      setInsertMenuTargetIndex(null);
+                      setMoveMenuTargetIndex(null);
+                      if (onSelectBlock) onSelectBlock(index);
+                    }}
+                  >
+                    <div className="drag-and-add" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="ba-gutter-btn is-danger"
+                        title="Delete summary block"
+                        onClick={() => onDeleteBlock && onDeleteBlock(index)}
+                      >
+                        <Icon source={DeleteIcon} />
+                      </button>
+                    </div>
+
+                    <div className="ba-sortitem">
+                      <div
+                        className={`spb-item type_answer_block ${
+                          isSelected || isEditing ? "editing-item" : ""
+                        }`}
+                      >
+                        <div className="spb-item-inner">
+                          <div
+                            className="tp-answer-block geo-answer-block"
+                            style={{
+                              backgroundColor: bgColor,
+                              border: `1px solid ${borderColor}`,
+                              ...(variantStyle === "left-accent"
+                                ? { borderLeft: `4px solid ${accentColor}` }
+                                : {}),
+                              borderRadius: `${borderRadius}px`,
+                              padding:
+                                viewport === "mobile"
+                                  ? `${Math.max(10, paddingV - 2)}px ${Math.max(12, paddingH - 4)}px`
+                                  : `${paddingV}px ${paddingH}px`,
+                            }}
+                          >
+                            {block.showTitle !== false && (
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  color: titleColor,
+                                  fontWeight: 700,
+                                  fontSize: "13.5px",
+                                  marginBottom: "6px",
+                                }}
+                              >
+                                {variantStyle === "ai-green" && (
+                                  <Icon source={MagicIcon} tone="success" />
+                                )}
+                                <span>{block.title || "Direct Answer Summary"}</span>
+                              </div>
+                            )}
+                            <AutoGrowTextarea
+                              value={block.text || ""}
+                              onChange={(e) =>
+                                onUpdateBlock(index, { ...block, text: e.target.value })
+                              }
+                              onFocus={() => {
+                                setEditingBlockId(blockKey);
+                                if (onSelectBlock) onSelectBlock(index);
+                              }}
+                              onBlur={() => setEditingBlockId(null)}
+                              placeholder="Enter direct answer summary..."
+                              style={{
+                                fontSize:
+                                  viewport === "mobile"
+                                    ? `${Math.max(13, fontSize - 1)}px`
+                                    : `${fontSize}px`,
+                                color: textColor,
+                                lineHeight: "1.6",
+                                fontWeight: 400,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+
         {postData.tableOfContents?.enabled && (() => {
           const toc = postData.tableOfContents;
           const excluded = (toc.excludedHeadingTypes || []).map((t) => t.toLowerCase());
@@ -483,7 +612,17 @@ export function ScratchCanvas({
               : "";
 
           return (
-            <div className="tpt-toc-card-outer" onClick={(e) => e.stopPropagation()}>
+            <div
+              className={`tpt-toc-card-outer ${isTocSelected ? "is-editing" : ""}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsEditingFeaturedImage(false);
+                setIsEditingTitle(false);
+                setMoveMenuTargetIndex(null);
+                setInsertMenuTargetIndex(null);
+                if (onSelectToc) onSelectToc();
+              }}
+            >
               <div className="tpt-toc-canvas-wrapper">
                 {detectedHeadings.length === 0 ? (
                   <div
@@ -595,9 +734,9 @@ export function ScratchCanvas({
           );
         })()}
 
-        {/* Main Editable Blocks Stack */}
         <div className="ba-sortable">
           {blocks.map((block, index) => {
+            if (!block || block.type === "answer-block") return null;
             const blockKey = block.id || index;
             const isEditing = editingBlockId === blockKey;
             const isSelected = selectedBlockIndex === index;
@@ -1100,47 +1239,6 @@ export function ScratchCanvas({
                               }}
                             />
                           </div>
-                        </div>
-                      )}
-
-                      {block.type === "answer-block" && (
-                        <div
-                          style={{
-                            backgroundColor: "#f0fdf4",
-                            border: "1px solid #bbf7d0",
-                            borderRadius: "10px",
-                            padding: viewport === "mobile" ? "14px 16px" : "18px 22px",
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              color: "#15803d",
-                              fontWeight: 700,
-                              fontSize: "13px",
-                              marginBottom: "8px",
-                            }}
-                          >
-                            <Icon source={MagicIcon} tone="success" />
-                            <span>{block.title || "Direct Answer Summary"}</span>
-                          </div>
-                          <AutoGrowTextarea
-                            value={block.text}
-                            onChange={(e) =>
-                              onUpdateBlock(index, { ...block, text: e.target.value })
-                            }
-                            onFocus={() => setEditingBlockId(blockKey)}
-                            onBlur={() => setEditingBlockId(null)}
-                            placeholder="Enter direct answer summary..."
-                            style={{
-                              fontSize: viewport === "mobile" ? "13.5px" : "14.5px",
-                              color: "#166534",
-                              lineHeight: "1.65",
-                              fontWeight: 500,
-                            }}
-                          />
                         </div>
                       )}
 

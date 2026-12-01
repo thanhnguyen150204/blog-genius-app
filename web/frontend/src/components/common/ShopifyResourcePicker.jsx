@@ -130,8 +130,40 @@ export default function ShopifyResourcePicker({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
   const [useFallbackModal, setUseFallbackModal] = useState(false);
+  const [liveItems, setLiveItems] = useState(null);
 
-  // Sync initial selection
+  useEffect(() => {
+    if (!open || !useFallbackModal) return;
+    let active = true;
+    const isCollection = resourceType.toLowerCase() === "collection";
+    const endpoint = isCollection
+      ? "/api/shop/collections?limit=50"
+      : "/api/shop/products?limit=50";
+    fetch(endpoint)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const rows = isCollection ? data.collections : data.products;
+        if (Array.isArray(rows) && rows.length > 0) {
+          setLiveItems(
+            rows.map((item) => ({
+              id: item.id,
+              title: item.title,
+              handle: item.handle,
+              vendor: item.vendor || "",
+              price: item.price || "",
+              productsCount: item.productsCount ?? 0,
+              image: item.imageUrl || item.image || "",
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, useFallbackModal, resourceType]);
+
   useEffect(() => {
     if (open) {
       const ids = (initialSelection || []).map((item) =>
@@ -141,7 +173,6 @@ export default function ShopifyResourcePicker({
     }
   }, [open, initialSelection]);
 
-  // Try App Bridge ResourcePicker first if available
   useEffect(() => {
     let isCancelled = false;
 
@@ -160,7 +191,6 @@ export default function ShopifyResourcePicker({
               if (onSelect) onSelect(resources);
               if (onClose) onClose();
             } else if (!isCancelled && resources === undefined) {
-              // User cancelled App Bridge picker
               if (onClose) onClose();
             }
           })
@@ -178,9 +208,12 @@ export default function ShopifyResourcePicker({
     };
   }, [open, resourceType, multiple, shopify, useFallbackModal, initialSelection, onSelect, onClose]);
 
-  const rawItems = resourceType.toLowerCase() === "collection"
-    ? DEFAULT_SAMPLE_COLLECTIONS
-    : DEFAULT_SAMPLE_PRODUCTS;
+  const rawItems =
+    Array.isArray(liveItems) && liveItems.length > 0
+      ? liveItems
+      : resourceType.toLowerCase() === "collection"
+      ? DEFAULT_SAMPLE_COLLECTIONS
+      : DEFAULT_SAMPLE_PRODUCTS;
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();

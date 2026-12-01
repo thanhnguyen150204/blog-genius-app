@@ -1,0 +1,146 @@
+.bg-authors-page {
+  padding-bottom: 32px;
+}
+
+.bg-authors-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bg-authors-kpi-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-authors-table-cell-link {
+  color: #005bd3;
+  font-size: 12.5px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-authors-table-cell-link:hover {
+  text-decoration: underline;
+}
+
+.bg-authors-byline-preview {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 16px;
+  background: #f9fafb;
+}
+
+.bg-authors-byline-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bg-authors-sameas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  font-size: 11.5px;
+  color: #374151;
+}
+
+.bg-authors-jsonld-box {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 290px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bg-authors-sameas-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.bg-authors-advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 12px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2937;
+  transition: background-color 0.15s ease;
+}
+
+.bg-authors-advanced-toggle:hover {
+  background: #f3f4f6;
+}
+
+.bg-authors-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 8px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.bg-authors-library-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.bg-authors-library-thumb:hover {
+  border-color: #93c5fd;
+  transform: translateY(-1px);
+}
+
+.bg-authors-library-thumb.is-selected {
+  border-color: #005bd3;
+}
+
+.bg-authors-library-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

@@ -121,33 +121,38 @@ export function ContentIdeasSettingsDrawer({
   const drawerTabs = [
     {
       id: "rules",
-      content: "Scraping Rules",
-      icon: SettingsIcon,
+      content: (
+        <InlineStack gap="150" blockAlign="center">
+          <Icon source={SettingsIcon} />
+          <span>Scraping Rules</span>
+        </InlineStack>
+      ),
     },
     {
       id: "usage",
-      content: "AI Model & Usage",
-      icon: MagicIcon,
+      content: (
+        <InlineStack gap="150" blockAlign="center">
+          <Icon source={MagicIcon} />
+          <span>AI Model & Usage</span>
+        </InlineStack>
+      ),
     },
   ];
 
   return (
     <>
-      {/* Backdrop overlay */}
       <div
         className={`content-ideas-drawer-backdrop ${isOpen ? "open" : ""}`}
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Slide-over Drawer Panel */}
       <aside
         className={`content-ideas-right-drawer ${isOpen ? "open" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="Radar Settings & AI Telemetry"
       >
-        {/* Drawer Header */}
         <div className="drawer-header">
           <InlineStack align="space-between" blockAlign="center">
             <BlockStack gap="050">
@@ -170,7 +175,6 @@ export function ContentIdeasSettingsDrawer({
             />
           </InlineStack>
 
-          {/* Sub Navigation Switcher using Polaris Tabs */}
           <Box paddingBlockStart="300">
             <Tabs
               tabs={drawerTabs}
@@ -181,12 +185,9 @@ export function ContentIdeasSettingsDrawer({
           </Box>
         </div>
 
-        {/* Drawer Scrollable Body */}
         <div className="drawer-body">
           {activeTab === "rules" ? (
-            /* TAB 1: SCRAPING ENGINE RULES */
             <BlockStack gap="400">
-              {/* Group A: Quality Thresholds */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <InlineStack gap="150" blockAlign="center">
@@ -275,7 +276,6 @@ export function ContentIdeasSettingsDrawer({
                 </BlockStack>
               </Card>
 
-              {/* Group C: Store Catalog & Negative Keywords */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <InlineStack gap="150" blockAlign="center">
@@ -312,7 +312,6 @@ export function ContentIdeasSettingsDrawer({
                 </BlockStack>
               </Card>
 
-              {/* Group D: Target Region & Schedule */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <InlineStack gap="150" blockAlign="center">
@@ -340,9 +339,7 @@ export function ContentIdeasSettingsDrawer({
               </Card>
             </BlockStack>
           ) : (
-            /* TAB 2: AI MODEL & USAGE TELEMETRY */
             <BlockStack gap="400">
-              {/* Quota & Credits Tracker */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <InlineStack align="space-between" blockAlign="center">
@@ -402,7 +399,6 @@ export function ContentIdeasSettingsDrawer({
                 </BlockStack>
               </Card>
 
-              {/* Multi-AI Model Allocation Breakdown */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <InlineStack align="space-between" blockAlign="center">
@@ -451,7 +447,6 @@ export function ContentIdeasSettingsDrawer({
                 </BlockStack>
               </Card>
 
-              {/* GEO Engine Platform Citations */}
               <Card padding="400">
                 <BlockStack gap="300">
                   <Text variant="headingSm" as="h3">
@@ -486,7 +481,6 @@ export function ContentIdeasSettingsDrawer({
                 </BlockStack>
               </Card>
 
-              {/* Cache Efficiency Banner */}
               <Banner tone="success">
                 <Text variant="bodySm" as="p">
                   <strong>{telemetry.cacheStats.hitRate} Cache Hit Rate:</strong> Intelligent trend caching saved{" "}
@@ -497,7 +491,6 @@ export function ContentIdeasSettingsDrawer({
           )}
         </div>
 
-        {/* Drawer Sticky Footer */}
         <div className="drawer-footer">
           <InlineStack align="space-between" blockAlign="center">
             <Button variant="plain" onClick={handleReset}>

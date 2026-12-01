@@ -276,8 +276,8 @@ export default function Research() {
                       {auditResult.geo?.score ?? 0} / 100
                     </div>
                     <Text variant="bodySm" tone="subdued">
-                      Full 13-rule: {auditResult.geo?.fullScore ?? 0} | Core 6-rule:{" "}
-                      {auditResult.geo?.core6Score ?? 0}
+                      Full GEO Readiness: {auditResult.geo?.fullScore ?? 0} | Core 6:{" "}
+                      {auditResult.geo?.core6Score ?? 0} (Estimated guidance, not Google ranking data)
                     </Text>
                   </BlockStack>
                 </Card>

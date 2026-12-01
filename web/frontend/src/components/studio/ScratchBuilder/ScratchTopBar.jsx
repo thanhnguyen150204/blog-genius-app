@@ -9,6 +9,7 @@ import {
   UndoIcon,
   RedoIcon,
   ViewIcon,
+  ExternalIcon,
   DesktopIcon,
   TabletIcon,
   MobileIcon,
@@ -23,6 +24,8 @@ export function ScratchTopBar({
   onViewportChange,
   onPreview,
   onSave,
+  onPublish,
+  isSaving = false,
   onBack,
   canUndo = false,
   canRedo = false,
@@ -30,6 +33,7 @@ export function ScratchTopBar({
   onRedo,
 }) {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const isPublished = status.toLowerCase() === "published";
 
   return (
     <div
@@ -120,12 +124,21 @@ export function ScratchTopBar({
           />
         </ButtonGroup>
 
-        <Button icon={ViewIcon} variant="secondary" onClick={onPreview}>
-          Preview
+        <Button
+          icon={isPublished ? ExternalIcon : ViewIcon}
+          variant="secondary"
+          onClick={onPreview}
+          disabled={isSaving}
+        >
+          {isPublished ? "View" : "Preview"}
         </Button>
 
-        <Button variant="primary" onClick={onSave}>
-          Publish
+        <Button
+          variant="primary"
+          onClick={onPublish || onSave}
+          loading={isSaving}
+        >
+          {isPublished ? "Save & Sync" : "Publish"}
         </Button>
 
         <ButtonGroup variant="segmented">

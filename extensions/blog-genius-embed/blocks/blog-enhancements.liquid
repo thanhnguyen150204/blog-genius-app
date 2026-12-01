@@ -1,0 +1,143 @@
+{% comment %}
+  BlogGenius Reader & UX App Embed
+  Provides interactive JS/CSS enhancements for ToC, FAQ accordions, reading progress,
+  optional fallback social sharing, and custom blog CSS/JS from metafields.
+{% endcomment %}
+
+{{ 'blog-genius.css' | asset_url | stylesheet_tag }}
+
+{% if block.settings.enable_reading_progress and request.page_type == 'article' %}
+  <div
+    id="bg-reading-progress-bar"
+    class="bg-reading-progress"
+    style="--bg-accent-color: {{ block.settings.accent_color | default: '#111827' }};"
+    aria-hidden="true"
+  ></div>
+{% endif %}
+
+<div
+  id="blog-genius-embed-root"
+  data-enable-ux="{{ block.settings.enable_toc_faq_ux }}"
+  data-enable-progress="{% if block.settings.enable_reading_progress and request.page_type == 'article' %}true{% else %}false{% endif %}"
+  style="display:none;"
+></div>
+
+{% if block.settings.enable_social_share and request.page_type == 'article' and article %}
+  {% assign share_url = shop.url | append: article.url %}
+  {% assign enc_url = share_url | url_encode %}
+  {% assign enc_title = article.title | url_encode %}
+  <div
+    id="bg-embed-social-share"
+    class="bg-social-share-bar"
+    style="display:none; justify-content: {{ block.settings.share_alignment | default: 'flex-start' }};"
+  >
+    <span class="bg-social-share-bar__label">Share:</span>
+    {% if block.settings.share_facebook %}
+      <a class="bg-social-btn" style="background:#1877f2;" href="https://www.facebook.com/sharer/sharer.php?u={{ enc_url }}" target="_blank" rel="noopener noreferrer">Facebook</a>
+    {% endif %}
+    {% if block.settings.share_x %}
+      <a class="bg-social-btn" style="background:#111827;" href="https://twitter.com/intent/tweet?url={{ enc_url }}&text={{ enc_title }}" target="_blank" rel="noopener noreferrer">X</a>
+    {% endif %}
+    {% if block.settings.share_linkedin %}
+      <a class="bg-social-btn" style="background:#0a66c2;" href="https://www.linkedin.com/sharing/share-offsite/?url={{ enc_url }}" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+    {% endif %}
+    {% if block.settings.share_pinterest %}
+      <a class="bg-social-btn" style="background:#e60023;" href="https://pinterest.com/pin/create/button/?url={{ enc_url }}&description={{ enc_title }}" target="_blank" rel="noopener noreferrer">Pinterest</a>
+    {% endif %}
+    {% if block.settings.share_copylink %}
+      <button type="button" class="bg-social-btn" style="background:#475569;" data-bg-copy-url="{{ share_url }}">Copy Link</button>
+    {% endif %}
+  </div>
+{% endif %}
+
+{% assign bg_custom_css = app.metafields.bloggenius.css | default: shop.metafields.bloggenius.css %}
+{% if bg_custom_css != blank %}
+  <style id="blog-genius-custom-css">
+    {{ bg_custom_css }}
+  </style>
+{% endif %}
+
+<script src="{{ 'blog-genius.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "t:blocks.blog_enhancements.name",
+  "target": "body",
+  "templates": [
+    "article",
+    "blog",
+    "page"
+  ],
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "enable_toc_faq_ux",
+      "label": "Interactive ToC smooth scroll & FAQ accordion fallback",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_reading_progress",
+      "label": "Show reading progress bar on articles",
+      "default": true
+    },
+    {
+      "type": "color",
+      "id": "accent_color",
+      "label": "Reading progress accent color",
+      "default": "#111827"
+    },
+    {
+      "type": "header",
+      "content": "Social Share Fallback"
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_social_share",
+      "label": "Show social share bar when article body has no inline share block",
+      "default": true
+    },
+    {
+      "type": "select",
+      "id": "share_alignment",
+      "label": "Alignment",
+      "options": [
+        { "value": "flex-start", "label": "Left" },
+        { "value": "center", "label": "Center" },
+        { "value": "flex-end", "label": "Right" }
+      ],
+      "default": "flex-start"
+    },
+    {
+      "type": "checkbox",
+      "id": "share_facebook",
+      "label": "Enable Facebook",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "share_x",
+      "label": "Enable X",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "share_linkedin",
+      "label": "Enable LinkedIn",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "share_pinterest",
+      "label": "Enable Pinterest",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "share_copylink",
+      "label": "Enable Copy Link",
+      "default": true
+    }
+  ]
+}
+{% endschema %}

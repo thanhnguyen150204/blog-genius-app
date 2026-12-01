@@ -199,7 +199,25 @@
   padding: 18px 22px;
   margin: 4px 0 8px 0;
   box-sizing: border-box;
-  transition: padding 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition:
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    padding 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.26s ease,
+    outline-color 0.2s ease;
+}
+
+.tpt-toc-card-outer:hover:not(.is-editing) {
+  outline: 1.5px dashed #cbd5e1;
+}
+
+.tpt-toc-card-outer.is-editing {
+  outline: 2px solid rgba(44, 110, 203, 1);
+  outline-offset: -2px;
+  transform: scale(0.99);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
 }
 
 .device_f_m_ .tpt-toc-card-outer {

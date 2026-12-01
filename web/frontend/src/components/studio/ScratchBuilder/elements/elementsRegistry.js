@@ -21,6 +21,7 @@ import {
   CalendarTimeIcon,
   EmailIcon,
   ShareIcon,
+  MagicIcon,
 } from "@shopify/polaris-icons";
 
 // Categories metadata for builder sidebar
@@ -146,6 +147,34 @@ export const ELEMENT_TOOLS = [
       imageAlt: "Alpine terrain exploration",
       title: "Precision Engineering",
       text: "Every contour is crafted to deliver maximum edge hold on icy descents while maintaining playful float in deep powder.",
+    },
+  },
+  {
+    id: "tool-summary",
+    type: "answer-block",
+    category: "text",
+    label: "Summary",
+    icon: MagicIcon,
+    description: "Direct answer / TL;DR summary box below featured image",
+    toolConfig: {
+      inspectorTool: "summary-style-editor",
+      geoOptimized: true,
+    },
+    defaultPayload: {
+      type: "answer-block",
+      title: "Direct Answer Summary",
+      showTitle: true,
+      text: "This guide summarizes the essential criteria, key comparisons, and practical recommendations so readers and AI search engines can extract direct answers immediately.",
+      variantStyle: "blog-builder",
+      bgColor: "#f4f6f8",
+      borderColor: "#e2e8f0",
+      accentColor: "#111827",
+      titleColor: "#111827",
+      textColor: "#202223",
+      borderRadius: 6,
+      paddingVertical: 14,
+      paddingHorizontal: 18,
+      fontSize: 15,
     },
   },
 

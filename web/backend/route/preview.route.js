@@ -2,6 +2,8 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import Blog from "../model/blog.model.js";
 import * as shopifyGraphqlService from "../services/shopifyGraphql.service.js";
+import * as authorService from "../services/author.service.js";
+import { compileDraftToHtml } from "../services/audit/htmlAndSchemaParser.helper.js";
 import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
 
 const router = Router();
@@ -60,10 +62,6 @@ const compileBlocksToHtml = (blocks = []) =>
     })
     .join("\n");
 
-/**
- * GET /preview/article/:id
- * Serves a full HTML storefront-style preview URL for Draft / unpublished articles.
- */
 router.get("/article/:id", async (req, res) => {
   try {
     const rawId = decodeURIComponent(req.params.id || "");
@@ -108,9 +106,23 @@ router.get("/article/:id", async (req, res) => {
 
     const title = article.metaTitle || article.title || "Article Preview";
     const description = article.metaDescription || article.excerpt || "";
+    const resolvedAuthor = await authorService
+      .resolveAuthorProfileForBlog(shopDomain, article)
+      .catch(() => null);
+    const compiled = compileDraftToHtml({
+      postData: {
+        ...article,
+        seoTitle: title,
+        metaDescription: description,
+        handle: article.handle || article.slug,
+      },
+      blocks: Array.isArray(article.blocks) ? article.blocks : [],
+      shopDomain,
+      authorProfile: resolvedAuthor,
+    });
     const bodyHtml =
       Array.isArray(article.blocks) && article.blocks.length > 0
-        ? compileBlocksToHtml(article.blocks)
+        ? compiled.articleBodyWithSchemas
         : article.bodyHtml || article.content || "<p>No content yet.</p>";
 
     const numericShopifyId = String(article.shopifyArticleId || "").match(

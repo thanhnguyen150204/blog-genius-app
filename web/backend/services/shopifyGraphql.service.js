@@ -6,6 +6,7 @@ import {
   GET_SHOP_INFO_QUERY,
   GET_STORE_PRODUCTS_QUERY,
   GET_PRODUCT_BY_HANDLE_QUERY,
+  GET_STORE_COLLECTIONS_QUERY,
   GET_STORE_BLOGS_QUERY,
   GET_STORE_AUTHORS_QUERY,
   GET_ALL_STORE_ARTICLES_QUERY,
@@ -18,9 +19,6 @@ import {
 
 export { executeShopifyGraphQL };
 
-/**
- * 0. GET SHOP INFO VIA SHOPIFY GRAPHQL
- */
 export const getShopInfo = async (shopDomain) => {
   const result = await executeShopifyGraphQL(shopDomain, GET_SHOP_INFO_QUERY);
   const shop = result?.data?.shop || null;
@@ -96,9 +94,6 @@ const mapShopifyProductNode = (node) => {
   };
 };
 
-/**
- * 1. GET PRODUCTS VIA SHOPIFY GRAPHQL & PERSIST IN DB
- */
 export const getShopProducts = async (
   shopDomain,
   { limit = 20, query = "" } = {}
@@ -143,9 +138,6 @@ export const getShopProducts = async (
   }
 };
 
-/**
- * 1b. GET SINGLE PRODUCT BY HANDLE VIA SHOPIFY GRAPHQL & PERSIST IN DB
- */
 export const getShopProductByHandle = async (shopDomain, handle) => {
   if (!handle) return null;
 
@@ -180,9 +172,38 @@ export const getShopProductByHandle = async (shopDomain, handle) => {
   }
 };
 
-/**
- * 2. GET BLOG CATEGORIES VIA SHOPIFY GRAPHQL
- */
+export const getShopCollections = async (
+  shopDomain,
+  { limit = 50, query = "" } = {}
+) => {
+  const variables = {
+    first: Math.min(100, Math.max(1, Number(limit) || 50)),
+    query: query || null,
+  };
+
+  const result = await executeShopifyGraphQL(
+    shopDomain,
+    GET_STORE_COLLECTIONS_QUERY,
+    variables
+  );
+  const edges = result?.data?.collections?.edges || [];
+  return edges
+    .map(({ node }) => {
+      if (!node) return null;
+      return {
+        id: node.id,
+        title: node.title || "",
+        handle: node.handle || "",
+        description: node.description || "",
+        descriptionHtml: node.descriptionHtml || node.description || "",
+        imageUrl: node.image?.url || "",
+        imageAlt: node.image?.altText || node.title || "",
+        productsCount: node.productsCount?.count ?? 0,
+      };
+    })
+    .filter(Boolean);
+};
+
 export const getShopBlogs = async (shopDomain) => {
   const result = await executeShopifyGraphQL(shopDomain, GET_STORE_BLOGS_QUERY);
   const edges = result?.data?.blogs?.edges || [];
@@ -194,9 +215,6 @@ export const getShopBlogs = async (shopDomain) => {
   }));
 };
 
-/**
- * 3. GET ARTICLE AUTHORS VIA SHOPIFY GRAPHQL
- */
 export const getShopAuthors = async (shopDomain) => {
   const result = await executeShopifyGraphQL(shopDomain, GET_STORE_AUTHORS_QUERY);
   const edges = result?.data?.articles?.edges || [];
@@ -214,10 +232,6 @@ export const getShopAuthors = async (shopDomain) => {
   }));
 };
 
-/**
- * 4. GET ALL STORE ARTICLES VIA SHOPIFY GRAPHQL
- * Paginates up to maxPages (default 10 x 250) with adaptive throttle handling.
- */
 export const getAllShopArticles = async (
   shopDomain,
   { limit = 250, query = "", maxPages = 10 } = {}
@@ -310,9 +324,6 @@ export const getAllShopArticles = async (
   return { articles, primaryHost, source, authWarning };
 };
 
-/**
- * 4b. GET SINGLE ARTICLE BY GID VIA SHOPIFY ADMIN GRAPHQL (bypasses storefront lock cleanly via Admin API)
- */
 export const getShopArticleById = async (shopDomain, articleId) => {
   if (!articleId) return null;
   const result = await executeShopifyGraphQL(
@@ -354,15 +365,30 @@ export const getShopArticleById = async (shopDomain, articleId) => {
   };
 };
 
-/**
- * 5. PUBLISH ARTICLE MUTATION VIA SHOPIFY GRAPHQL
- */
+const assertLiveShopifyResult = (result, actionLabel = "Shopify operation") => {
+  if (!result) {
+    const err = new Error(`${actionLabel} failed: empty response from Shopify`);
+    err.isAuthOrMock = true;
+    throw err;
+  }
+  if (result._source === "dev_mock" || result._source === "shopify_graphql_error") {
+    const err = new Error(
+      result._authWarning ||
+        `${actionLabel} skipped: store is not connected with an active Shopify Admin access token.`
+    );
+    err.isAuthOrMock = true;
+    throw err;
+  }
+};
+
 export const publishArticleToShopify = async (shopDomain, articleInput) => {
   const result = await executeShopifyGraphQL(
     shopDomain,
     CREATE_SHOPIFY_ARTICLE_MUTATION,
     { article: articleInput }
   );
+
+  assertLiveShopifyResult(result, "Shopify articleCreate");
 
   const payload = result?.data?.articleCreate;
   if (payload?.userErrors && payload.userErrors.length > 0) {
@@ -385,6 +411,8 @@ export const updateArticleOnShopify = async (
     { id: shopifyArticleId, article: articleInput }
   );
 
+  assertLiveShopifyResult(result, "Shopify articleUpdate");
+
   const payload = result?.data?.articleUpdate;
   if (payload?.userErrors && payload.userErrors.length > 0) {
     const errorMsg = payload.userErrors.map((e) => e.message).join(", ");
@@ -397,7 +425,7 @@ export const updateArticleOnShopify = async (
 export const setArticleSeoMetafields = async (
   shopDomain,
   ownerId,
-  { seoTitle, metaDescription } = {}
+  { seoTitle, metaDescription, authorProfile } = {}
 ) => {
   if (!ownerId) return [];
   const metafields = [];
@@ -419,6 +447,22 @@ export const setArticleSeoMetafields = async (
       value: metaDescription.trim(),
     });
   }
+  if (authorProfile && typeof authorProfile === "object" && authorProfile.name) {
+    const profilePayload = {
+      name: String(authorProfile.name || "").trim(),
+      role: String(authorProfile.jobTitle || authorProfile.role || "").trim(),
+      bio: String(authorProfile.bio || "").trim(),
+      avatar: String(authorProfile.avatar || authorProfile.image || "").trim(),
+      url: String(authorProfile.profileUrl || authorProfile.url || "").trim(),
+    };
+    metafields.push({
+      ownerId,
+      namespace: "bloggenius",
+      key: "author_profile",
+      type: "json",
+      value: JSON.stringify(profilePayload),
+    });
+  }
   if (metafields.length === 0) return [];
 
   const result = await executeShopifyGraphQL(
@@ -427,6 +471,8 @@ export const setArticleSeoMetafields = async (
     { metafields }
   );
 
+  assertLiveShopifyResult(result, "Shopify metafieldsSet");
+
   const payload = result?.data?.metafieldsSet;
   if (payload?.userErrors && payload.userErrors.length > 0) {
     const errorMsg = payload.userErrors.map((e) => e.message).join(", ");
@@ -434,6 +480,183 @@ export const setArticleSeoMetafields = async (
   }
 
   return payload?.metafields || [];
+};
+
+export const syncArticleWithShopify = async (
+  shopDomain,
+  articleData = {},
+  { oldHandle = "", createRedirect = false } = {}
+) => {
+  if (!shopDomain) {
+    return {
+      shopifySynced: false,
+      shopifyArticle: null,
+      resolvedBlogId: null,
+      shopifyWarning: "Missing shopDomain for Shopify sync.",
+    };
+  }
+
+  try {
+    let resolvedBlogId = articleData.shopifyBlogId || null;
+    let resolvedBlogHandle = articleData.blogHandle || "news";
+    const blogs = await getShopBlogs(shopDomain).catch(() => []);
+    if (Array.isArray(blogs) && blogs.length > 0) {
+      const targetCat = String(articleData.blogCategory || "").trim().toLowerCase();
+      const targetHandle = String(articleData.blogHandle || "").trim().toLowerCase();
+      const matchedBlog =
+        blogs.find(
+          (b) =>
+            (targetHandle && String(b.handle || "").toLowerCase() === targetHandle) ||
+            (targetCat && String(b.title || "").toLowerCase() === targetCat)
+        ) || blogs[0];
+      if (!resolvedBlogId || (matchedBlog && matchedBlog.id !== resolvedBlogId && targetCat)) {
+        resolvedBlogId = matchedBlog?.id || resolvedBlogId;
+      }
+      if (matchedBlog?.handle) {
+        resolvedBlogHandle = matchedBlog.handle;
+      }
+    }
+
+    const isUpdate = Boolean(articleData.shopifyArticleId);
+    const articleInput = {};
+
+    if (typeof articleData.title === "string" && articleData.title.trim()) {
+      articleInput.title = articleData.title.trim();
+    } else if (!isUpdate) {
+      articleInput.title = "Untitled Article";
+    }
+
+    const rawHandle = String(articleData.handle || articleData.slug || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (rawHandle) {
+      articleInput.handle = rawHandle;
+    }
+
+    const compiledBody = String(
+      articleData.bodyHtml || articleData.content || ""
+    ).trim();
+    if (compiledBody) {
+      articleInput.body = compiledBody;
+    }
+
+    if (typeof articleData.excerpt === "string") {
+      articleInput.summary = articleData.excerpt;
+    }
+
+    const tagSource =
+      typeof articleData.tags === "string" && articleData.tags.trim()
+        ? articleData.tags.split(",")
+        : Array.isArray(articleData.keywords)
+        ? articleData.keywords
+        : [];
+    const cleanTags = tagSource
+      .map((t) => String(t || "").trim())
+      .filter(Boolean);
+    if (cleanTags.length > 0 || isUpdate) {
+      articleInput.tags = cleanTags;
+    }
+
+    const isPublished =
+      String(articleData.status || "").toLowerCase() === "published";
+    articleInput.isPublished = isPublished;
+
+    const cleanAuthor = String(articleData.author || "").trim();
+    if (cleanAuthor && cleanAuthor !== "Default (Store Default)") {
+      articleInput.author = { name: cleanAuthor };
+    } else if (!isUpdate) {
+      articleInput.author = {
+        name:
+          String(shopDomain)
+            .replace(/\.myshopify\.com$/i, "")
+            .trim() || "Store Editorial",
+      };
+    }
+
+    if (
+      typeof articleData.featuredImage === "string" &&
+      /^https?:\/\//i.test(articleData.featuredImage.trim())
+    ) {
+      articleInput.image = {
+        url: articleData.featuredImage.trim(),
+        altText: String(articleData.imageAlt || "").trim(),
+      };
+    }
+
+    if (resolvedBlogId) {
+      articleInput.blogId = resolvedBlogId;
+    }
+
+    if (!isUpdate && !articleInput.blogId) {
+      throw new Error(
+        "Could not resolve a target Shopify Blog (blogId) on this store."
+      );
+    }
+
+    const shopifyArticle = isUpdate
+      ? await updateArticleOnShopify(
+          shopDomain,
+          articleData.shopifyArticleId,
+          articleInput
+        )
+      : await publishArticleToShopify(shopDomain, articleInput);
+
+    if (shopifyArticle?.id) {
+      const seoTitle =
+        articleData.metaTitle || articleData.seoTitle || "";
+      const metaDescription = articleData.metaDescription || "";
+      const authorProfilePayload =
+        articleData.authorProfile && articleData.authorProfile.name
+          ? articleData.authorProfile
+          : articleData.author
+          ? { name: articleData.author }
+          : null;
+      if (seoTitle.trim() || metaDescription.trim() || authorProfilePayload) {
+        await setArticleSeoMetafields(shopDomain, shopifyArticle.id, {
+          seoTitle,
+          metaDescription,
+          authorProfile: authorProfilePayload,
+        }).catch((err) =>
+          console.warn("[ShopifySync] Metafields sync warning:", err.message)
+        );
+      }
+
+      if (
+        (createRedirect || isPublished) &&
+        oldHandle &&
+        shopifyArticle.handle &&
+        oldHandle !== shopifyArticle.handle
+      ) {
+        const cleanBlogHandle = String(resolvedBlogHandle || "news").toLowerCase();
+        await createUrlRedirectOnShopify(shopDomain, {
+          path: `/blogs/${cleanBlogHandle}/${oldHandle}`,
+          target: `/blogs/${cleanBlogHandle}/${shopifyArticle.handle}`,
+        }).catch((err) =>
+          console.warn("[ShopifySync] Redirect warning:", err.message)
+        );
+      }
+    }
+
+    return {
+      shopifySynced: Boolean(shopifyArticle?.id),
+      shopifyArticle,
+      resolvedBlogId: shopifyArticle?.blog?.id || resolvedBlogId,
+      resolvedBlogHandle: shopifyArticle?.blog?.handle || resolvedBlogHandle,
+      resolvedBlogTitle: shopifyArticle?.blog?.title || articleData.blogCategory || "News",
+      shopifyWarning: null,
+    };
+  } catch (err) {
+    console.warn(`[ShopifySync] ${shopDomain}:`, err.message);
+    return {
+      shopifySynced: false,
+      shopifyArticle: null,
+      resolvedBlogId: articleData.shopifyBlogId || null,
+      resolvedBlogHandle: articleData.blogHandle || "news",
+      shopifyWarning: err.message,
+    };
+  }
 };
 
 export const createUrlRedirectOnShopify = async (

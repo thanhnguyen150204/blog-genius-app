@@ -43,7 +43,7 @@ export function sanitizeCandidateTitle(raw = "") {
 }
 
 /**
- * Score a candidate title against ScratchSidebarSeo.jsx rules (30-65 chars + primary keyword).
+ * Score a candidate title against storefront SERP SEO rules (<= 55 chars to accommodate Shopify " - StoreName" suffix + primary keyword).
  */
 export function scoreTitleSeo(title = "", primaryKeyword = "") {
   const cleanTitle = String(title || "").trim();
@@ -54,14 +54,17 @@ export function scoreTitleSeo(title = "", primaryKeyword = "") {
   let score = 0;
   const reasons = [];
 
-  if (len >= 30 && len <= 65) {
+  if (len >= 32 && len <= 52) {
     score += 40;
-    reasons.push(`Optimal length (${len}/65 chars)`);
-  } else if (len >= 20 && len <= 75) {
+    reasons.push(`Storefront-safe SEO length (${len}/52 chars)`);
+  } else if (len > 52 && len <= 58) {
+    score += 34;
+    reasons.push(`Good SEO length (${len}/58 chars)`);
+  } else if (len >= 24 && len <= 65) {
     score += 20;
     reasons.push(`Acceptable length (${len} chars)`);
   } else {
-    reasons.push(`Suboptimal length (${len} chars, target 30-65)`);
+    reasons.push(`Suboptimal length (${len} chars, target 32-52)`);
   }
 
   if (kwLower && titleLower.includes(kwLower)) {
@@ -85,7 +88,7 @@ export function scoreTitleSeo(title = "", primaryKeyword = "") {
   return {
     title: cleanTitle,
     length: len,
-    isOptimalLength: len >= 30 && len <= 65,
+    isOptimalLength: len >= 32 && len <= 55,
     hasKeyword: kwLower ? titleLower.includes(kwLower) : false,
     seoScore: Math.min(100, score),
     reasons,
