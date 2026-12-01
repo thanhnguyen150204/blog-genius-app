@@ -37,6 +37,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
   const [outline, setOutline] = useState([]);
   const [generateFeaturedImage, setGenerateFeaturedImage] = useState(true);
   const [productImage, setProductImage] = useState(null);
+  const [selectedProducts, setSelectedProducts] = useState([]);
   const [featuredImagePrompt, setFeaturedImagePrompt] = useState("");
   const [featuredImageQuality, setFeaturedImageQuality] = useState("Medium");
 
@@ -176,6 +177,74 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
   const [generatingProgress, setGeneratingProgress] = useState(20);
   const [generatingStep, setGeneratingStep] = useState("Step 1/3: Analyzing topic & outline...");
 
+  const buildBriefReferenceContext = () => {
+    const sections = [];
+
+    if (businessDesc?.trim()) {
+      sections.push(`Store / Brand Context: ${businessDesc.trim()}`);
+    }
+
+    if (selectedProducts.length > 0) {
+      sections.push(
+        `Featured Shopify Store Products (integrate naturally when relevant):\n${selectedProducts
+          .map(
+            (p) =>
+              `- ${p.title}${p.price ? ` (${p.price})` : ""}${
+                p.handle ? ` [Product handle: /products/${p.handle}]` : ""
+              }`
+          )
+          .join("\n")}`
+      );
+    }
+
+    if (Array.isArray(initialBrief?.key_talking_points) && initialBrief.key_talking_points.length > 0) {
+      const pointsText = initialBrief.key_talking_points
+        .map((pt, idx) => {
+          if (typeof pt === "string") return `${idx + 1}. ${pt}`;
+          const text = pt?.point || "";
+          const cite =
+            pt?.verification_status === "verified" && pt?.source_url
+              ? ` [Verified Source: ${pt.source_title || pt.source_domain || "Reference"} | URL: ${pt.source_url}]`
+              : "";
+          return `${idx + 1}. ${text}${cite}`;
+        })
+        .filter(Boolean)
+        .join("\n");
+      if (pointsText) {
+        sections.push(`Verified E-E-A-T Key Talking Points & Citations:\n${pointsText}`);
+      }
+    }
+
+    if (initialBrief?.geo_blueprint) {
+      const gb = initialBrief.geo_blueprint;
+      const geoLines = [];
+      if (gb.answer_block_focus) geoLines.push(`- Direct Answer Block Focus: ${gb.answer_block_focus}`);
+      if (gb.comparison_table_idea) geoLines.push(`- Comparison Table Plan: ${gb.comparison_table_idea}`);
+      if (Array.isArray(gb.faq_questions) && gb.faq_questions.length > 0) {
+        geoLines.push(`- Target FAQ Questions:\n  * ${gb.faq_questions.join("\n  * ")}`);
+      }
+      if (geoLines.length > 0) {
+        sections.push(`GEO Blueprint Guidance:\n${geoLines.join("\n")}`);
+      }
+    }
+
+    if (initialBrief?.suggested_cta) {
+      sections.push(`Suggested Call-to-Action: ${initialBrief.suggested_cta}`);
+    }
+
+    return sections.join("\n\n");
+  };
+
+  const outlineBriefContext = {
+    search_intent: initialBrief?.dominant_intent || "Informational",
+    target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
+    tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
+    writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
+    language,
+    target_word_count: initialBrief?.target_word_count || 1800,
+    referenceContext: buildBriefReferenceContext(),
+  };
+
   const handleGenerate = async () => {
     const hasKw = Array.isArray(keywords)
       ? keywords.length > 0
@@ -240,8 +309,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             title: title.trim(),
             keyword: title.trim(),
             secondary_keywords: Array.isArray(keywords) ? keywords : [keywords],
-            target_audience: targetCustomer || "General Readers",
-            tone_of_voice: voiceTone || "Professional & Informative",
+            dominant_intent: initialBrief?.dominant_intent || "Informational",
+            target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
+            tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
+            writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
+            language,
+            referenceContext: buildBriefReferenceContext(),
             featuredImagePrompt: featuredImagePrompt,
             productImage: productImage,
           },
@@ -414,6 +487,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               outline={outline}
               onOutlineChange={setOutline}
               keywords={keywords}
+              briefContext={outlineBriefContext}
               generateFeaturedImage={generateFeaturedImage}
               onToggleGenerateFeaturedImage={() =>
                 setGenerateFeaturedImage(!generateFeaturedImage)
@@ -492,6 +566,9 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         onSelect={(selected) => {
           const item = selected[0];
           if (item) {
+            setSelectedProducts((prev) =>
+              prev.some((p) => p.title === item.title) ? prev : [...prev, item]
+            );
             setBusinessDesc((prev) =>
               `${prev ? prev + " " : ""}Featured Product: ${item.title} (${item.price || ""}).`
             );

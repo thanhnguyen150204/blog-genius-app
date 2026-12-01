@@ -7,9 +7,7 @@ import {
   Badge,
   Card,
   Box,
-  Divider,
   Banner,
-  Button,
   List,
 } from "@shopify/polaris";
 import { ClipboardIcon, ExternalIcon, CheckIcon } from "@shopify/polaris-icons";
@@ -53,6 +51,19 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
     }
   };
 
+  const getEvidenceBadge = (item) => {
+    if (!item || typeof item === "string") return null;
+    if (item.verification_status === "verified") {
+      return { tone: "success", label: "Verified Source" };
+    }
+    if (item.verification_status === "unverified") {
+      return { tone: "warning", label: "Needs Review" };
+    }
+    return { tone: "info", label: "Guideline" };
+  };
+
+  const verificationSummary = brief.verification_summary;
+
   return (
     <Modal
       open={open}
@@ -92,9 +103,6 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                   </Text>
                 </BlockStack>
                 <InlineStack gap="200" blockAlign="center">
-                  {brief.source === "qlora" && (
-                    <Badge tone="magic">Fine-tuned QLoRA</Badge>
-                  )}
                   <Badge tone={getIntentTone(brief.dominant_intent)}>
                     {brief.dominant_intent || "Informational"} Intent
                   </Badge>
@@ -136,12 +144,12 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
               >
                 <Box padding="200" background="bg-surface-secondary" borderRadius="200">
                   <Text variant="bodyXs" tone="subdued">RECOMMENDED CONTENT TYPE</Text>
-                  <Text variant="bodyMd" fontWeight="semibold">{brief.recommended_content_type || "Comprehensive Guide"}</Text>
+                  <Text variant="bodyMd" fontWeight="semibold">{brief.recommended_content_type || "Informational"}</Text>
                 </Box>
                 <Box padding="200" background="bg-surface-secondary" borderRadius="200">
                   <Text variant="bodyXs" tone="subdued">WRITING TONE & STYLE</Text>
                   <Text variant="bodyMd" fontWeight="semibold">
-                    {brief.recommended_tone || "Authoritative"} ({brief.recommended_style || "Educational"})
+                    {brief.recommended_tone || "Authoritative"} ({brief.recommended_style || "Informative"})
                   </Text>
                 </Box>
                 <Box padding="200" background="bg-surface-secondary" borderRadius="200">
@@ -159,22 +167,83 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
             </BlockStack>
           </Card>
 
-          {/* Key Talking Points (E-E-A-T) */}
+          {/* Key Talking Points (E-E-A-T Backed) */}
           {Array.isArray(brief.key_talking_points) && brief.key_talking_points.length > 0 && (
             <Card>
-              <BlockStack gap="200">
-                <InlineStack align="space-between" blockAlign="center">
+              <BlockStack gap="250">
+                <InlineStack align="space-between" blockAlign="center" wrap>
                   <Text variant="headingSm" as="h4">
                     Key Talking Points (E-E-A-T Backed)
                   </Text>
-                  <Badge tone="magic">Citations & Data</Badge>
+                  <InlineStack gap="150" blockAlign="center">
+                    {verificationSummary ? (
+                      <>
+                        {verificationSummary.verified_count > 0 && (
+                          <Badge tone="success">
+                            {verificationSummary.verified_count} Verified Source(s)
+                          </Badge>
+                        )}
+                        {verificationSummary.unverified_count > 0 && (
+                          <Badge tone="warning">
+                            {verificationSummary.unverified_count} Needs Review
+                          </Badge>
+                        )}
+                      </>
+                    ) : (
+                      <Badge tone="magic">Citations & Data</Badge>
+                    )}
+                  </InlineStack>
                 </InlineStack>
+
+                {verificationSummary?.unverified_count > 0 && (
+                  <Banner tone="warning">
+                    <Text variant="bodySm">
+                      {`Có ${verificationSummary.unverified_count} ý chứa số liệu/dẫn chứng chưa khớp nguồn xác thực — vui lòng kiểm tra lại trước khi xuất bản.`}
+                    </Text>
+                  </Banner>
+                )}
+
                 <List type="bullet">
-                  {brief.key_talking_points.map((point, idx) => (
-                    <List.Item key={idx}>
-                      <Text variant="bodyMd">{typeof point === "string" ? point : JSON.stringify(point)}</Text>
-                    </List.Item>
-                  ))}
+                  {brief.key_talking_points.map((pointItem, idx) => {
+                    const isString = typeof pointItem === "string";
+                    const pointText = isString ? pointItem : pointItem?.point || "";
+                    const badgeInfo = getEvidenceBadge(pointItem);
+                    const sourceUrl = !isString ? pointItem?.source_url : null;
+                    const sourceTitle = !isString ? pointItem?.source_title : null;
+                    const sourceDomain = !isString ? pointItem?.source_domain : null;
+                    const isUnverified = !isString && pointItem?.verification_status === "unverified";
+
+                    return (
+                      <List.Item key={idx}>
+                        <BlockStack gap="100">
+                          <InlineStack gap="150" blockAlign="center" wrap>
+                            {badgeInfo && <Badge tone={badgeInfo.tone}>{badgeInfo.label}</Badge>}
+                            {sourceUrl && (
+                              <a
+                                href={sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  fontSize: "12.5px",
+                                  color: "#005bd3",
+                                  fontWeight: 500,
+                                  textDecoration: "underline",
+                                }}
+                              >
+                                {sourceTitle || sourceDomain || sourceUrl}
+                              </a>
+                            )}
+                          </InlineStack>
+                          <Text variant="bodyMd">{pointText}</Text>
+                          {isUnverified && pointItem?.verification_note && (
+                            <Text variant="bodyXs" tone="caution">
+                              {pointItem.verification_note}
+                            </Text>
+                          )}
+                        </BlockStack>
+                      </List.Item>
+                    );
+                  })}
                 </List>
               </BlockStack>
             </Card>
@@ -257,4 +326,3 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
   );
 }
 export default ContentBriefModal;
-

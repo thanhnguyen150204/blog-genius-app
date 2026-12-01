@@ -117,6 +117,7 @@ export function OutlineModal({
   onSave,
   postTitle = "",
   keywords = "",
+  briefContext = null,
   onGeneratingProgress,
   onValidationError,
 }) {
@@ -186,10 +187,13 @@ export function OutlineModal({
           brief: {
             keyword: cleanTitle,
             secondary_keywords: Array.isArray(keywords) ? keywords : [cleanKeywords],
-            search_intent: "Informational",
-            target_audience: "General Readers",
-            tone_of_voice: "Professional & Informative",
-            target_word_count: 1800,
+            search_intent: briefContext?.search_intent || "Informational",
+            target_audience: briefContext?.target_audience || "General Readers",
+            tone_of_voice: briefContext?.tone_of_voice || "Professional & Informative",
+            writing_style: briefContext?.writing_style || "Informative",
+            language: briefContext?.language || "English(US)",
+            target_word_count: briefContext?.target_word_count || 1800,
+            referenceContext: briefContext?.referenceContext || "",
           },
         }),
       });

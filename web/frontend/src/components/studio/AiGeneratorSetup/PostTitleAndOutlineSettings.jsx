@@ -71,6 +71,7 @@ export function PostTitleAndOutlineSettings({
   outline = [],
   onOutlineChange,
   keywords = "",
+  briefContext = null,
   generateFeaturedImage = true,
   onToggleGenerateFeaturedImage,
   productImage = null,
@@ -527,6 +528,7 @@ export function PostTitleAndOutlineSettings({
         onSave={handleSaveOutline}
         postTitle={title}
         keywords={Array.isArray(keywords) ? keywords.join(", ") : keywords}
+        briefContext={briefContext}
         onValidationError={onOutlineValidationError}
         onGeneratingProgress={(isGen, prog, step) => {
           setIsOutlineGenerating(isGen);

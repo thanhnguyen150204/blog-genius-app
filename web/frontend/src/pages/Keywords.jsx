@@ -257,7 +257,13 @@ export default function Keywords() {
     } catch {
       // Resilient fallback to mock keywords
       const generated = generateKeywordsForTopics(effectiveTopics);
-      setSuggestedList(generated.map((k) => ({ keyword: k, intent: "Informational" })));
+      setSuggestedList(
+        generated.map((k) => ({
+          keyword: k,
+          intent: "Informational",
+          signal_source: "offline_template",
+        }))
+      );
     } finally {
       setIsGenerating(false);
       setHasGenerated(true);
@@ -265,13 +271,12 @@ export default function Keywords() {
     }
   };
 
-  const pollBriefJob = async (jobId, maxWaitMs = 360000) => {
+  const pollBriefJob = async (jobId, maxWaitMs = 180000) => {
     const startTime = Date.now();
-    // Exponential backoff: 2.5s → 5s (after 30s) → 8s (after 2min) — reduces backend load
     const getInterval = (elapsed) => {
-      if (elapsed < 30000) return 2500;
-      if (elapsed < 120000) return 5000;
-      return 8000;
+      if (elapsed < 12000) return 1200;
+      if (elapsed < 45000) return 2500;
+      return 5000;
     };
 
     while (Date.now() - startTime < maxWaitMs) {
@@ -361,6 +366,7 @@ export default function Keywords() {
           ...brief,
           language: studioLang,
           business_desc: businessDesc.trim() || brief?.business_desc || "",
+          target_audience: brief?.target_audience || targetCustomer.trim() || "",
         },
       },
     });
@@ -865,7 +871,7 @@ export default function Keywords() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 140px 220px",
+                gridTemplateColumns: "1fr 130px 180px 220px",
                 alignItems: "center",
                 padding: "12px 20px",
                 borderBottom: "1px solid #e1e3e5",
@@ -885,6 +891,7 @@ export default function Keywords() {
                 <span>Keyword</span>
               </div>
               <div style={{ textAlign: "center" }}>Search Intent</div>
+              <div style={{ textAlign: "left", paddingLeft: "8px" }}>Search Signal</div>
               <div style={{ textAlign: "right", paddingRight: "8px" }}>Actions</div>
             </div>
 
@@ -893,18 +900,30 @@ export default function Keywords() {
               {suggestedList.map((item, idx) => {
                 const kw = getKwString(item);
                 const intent = getKwIntent(item);
+                const signalSource = typeof item === "object" ? item.signal_source : null;
+                const rationale = typeof item === "object" ? item.rationale : null;
                 const isAdded =
                   isKeywordSaved(kw) ||
                   savedKws.some((s) => s.toLowerCase() === kw.toLowerCase());
                 const isChecked = selectedKws.has(kw);
                 const isThisAnalyzing = isAnalyzingBrief && analyzingKw === kw;
 
+                const sourceLabel =
+                  signalSource === "google_autocomplete"
+                    ? "Google Suggest"
+                    : signalSource === "gemini_curated" || signalSource === "gemini_grounded"
+                    ? "GEO Query"
+                    : "Template";
+
+                const sourceTone =
+                  signalSource === "google_autocomplete" ? "info" : "subdued";
+
                 return (
                   <div
                     key={`${kw}-${idx}`}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 140px 220px",
+                      gridTemplateColumns: "1fr 130px 180px 220px",
                       alignItems: "center",
                       padding: "12px 20px",
                       borderBottom: "1px solid #f1f2f3",
@@ -925,15 +944,26 @@ export default function Keywords() {
                         checked={isChecked}
                         onChange={() => handleToggleSelectRow(item)}
                       />
-                      <span style={{ fontSize: "13.5px", color: "#202223", fontWeight: 500 }}>
-                        {kw}
-                      </span>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                        <span style={{ fontSize: "13.5px", color: "#202223", fontWeight: 500 }}>
+                          {kw}
+                        </span>
+                        {rationale && (
+                          <span style={{ fontSize: "11.5px", color: "#6d7175" }}>
+                            {rationale}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div style={{ textAlign: "center" }}>
                       <Badge tone={getIntentTone(intent)}>
                         {intent}
                       </Badge>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", paddingLeft: "8px" }}>
+                      <Badge tone={sourceTone}>{sourceLabel}</Badge>
                     </div>
 
                     <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px" }}>

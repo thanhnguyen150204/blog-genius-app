@@ -4,6 +4,10 @@ import react from "@vitejs/plugin-react";
 const backendPort = process.env.BACKEND_PORT || "3001";
 const proxyTarget = `http://127.0.0.1:${backendPort}`;
 
+const hostFromEnv = process.env.HOST
+  ? process.env.HOST.replace(/^https?:\/\//, "").split(":")[0]
+  : null;
+
 export default defineConfig({
   root: "./",
   plugins: [
@@ -26,6 +30,15 @@ export default defineConfig({
   server: {
     host: "localhost",
     port: parseInt(process.env.FRONTEND_PORT) || 8002,
+    allowedHosts: [
+      ".trycloudflare.com",
+      ".ngrok-free.dev",
+      ".ngrok-free.app",
+      ".ngrok.io",
+      "localhost",
+      "127.0.0.1",
+      ...(hostFromEnv ? [hostFromEnv] : []),
+    ],
     // Derive HMR host/protocol from browser URL at runtime to avoid reload loops on port 64999 or tunnel mismatch
     hmr: process.env.DISABLE_HMR === "true" ? false : true,
     proxy: {
