@@ -43,6 +43,7 @@ const makeGeoItem = ({
   hint,
   actionType = null,
   actionText = null,
+  data = null,
 }) => ({
   key,
   title: label,
@@ -63,6 +64,7 @@ const makeGeoItem = ({
   hint,
   actionType,
   actionText,
+  ...(data ? { data } : {}),
 });
 
 const computeWeightedScore = (criteriaList, weightMap) => {
@@ -327,6 +329,9 @@ export const evaluateGeoCriteria = ({
       msgPass: "BlogPosting/Article JSON-LD included with metadata",
       msgFail: "Missing or incomplete BlogPosting/Article JSON-LD",
       hint: "Google states structured data is optional for AI Search (not a special AI ranking requirement), though valid BlogPosting JSON-LD clarifies headline, author, and dates.",
+      data: signals.articleNode
+        ? { dataType: "array", tagType: "schemaJson", value: [signals.articleNode] }
+        : null,
     }),
     makeGeoItem({
       key: "org_entity_schema",
@@ -339,6 +344,9 @@ export const evaluateGeoCriteria = ({
       msgPass: "Organization / Brand schema includes verified sameAs links",
       msgFail: "Missing Organization entity schema with official social/profile sameAs links",
       hint: "Connect your brand site cleanly to verified official profiles (LinkedIn, social channels) via Organization JSON-LD sameAs.",
+      data: signals.orgNode
+        ? { dataType: "array", tagType: "schemaJson", value: [signals.orgNode] }
+        : null,
     }),
 
     makeGeoItem({
@@ -367,7 +375,7 @@ export const evaluateGeoCriteria = ({
       ? [
           makeGeoItem({
             key: "summaryBlock",
-            label: "Summary / TL;DR Box (AEO Practice)",
+            label: "Summary / TL;DR Box",
             evidenceTier: "aeo_optional",
             passed: hasSummary,
             bucket: "other",
@@ -394,12 +402,15 @@ export const evaluateGeoCriteria = ({
             hint: "Note: Google dropped FAQ rich results from Search on May 7, 2026 and doesn't require FAQ markup for AI Search. Keep FAQ sections only when genuinely helpful for readers and third-party AI engines.",
             actionType: "ADD_FAQ_BLOCK",
             actionText: "Add FAQ Block",
+            data: signals.faqNode
+              ? { dataType: "array", tagType: "schemaJson", value: [signals.faqNode] }
+              : null,
           }),
         ]
       : []),
     makeGeoItem({
       key: "question_headings",
-      label: "Question-Style Headings (AEO Practice)",
+      label: "Question-Style Headings",
       evidenceTier: "aeo_optional",
       passed: hasQuestionHeadings,
       bucket: "other",

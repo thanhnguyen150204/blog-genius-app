@@ -16,9 +16,6 @@ const INTRO_PREAMBLE_PATTERN =
 const META_ECHO_LINE_PATTERN =
   /^(?:từ khóa(?:\s+chính|\s+phụ)?|keywords?|primary keyword|secondary keywords?|ngôn ngữ|language|giọng văn|tone|nhiệm vụ|task|phong cách(?:\s+tiếp cận)?|style angle)\s*:/i;
 
-/**
- * Extract a clean single-line title from raw LLM output, skipping preambles or meta echoes.
- */
 export function sanitizeCandidateTitle(raw = "") {
   const lines = String(raw || "")
     .split(/\r?\n/)
@@ -42,19 +39,30 @@ export function sanitizeCandidateTitle(raw = "") {
     .trim();
 }
 
-/**
- * Score a candidate title against storefront SERP SEO rules (<= 55 chars to accommodate Shopify " - StoreName" suffix + primary keyword).
- */
-export function scoreTitleSeo(title = "", primaryKeyword = "") {
+export function scoreTitleSeo(title = "", primaryKeyword = "", { mode = "create" } = {}) {
   const cleanTitle = String(title || "").trim();
   const len = cleanTitle.length;
   const kwLower = String(primaryKeyword || "").trim().toLowerCase();
   const titleLower = cleanTitle.toLowerCase();
+  const isH1Mode = mode === "optimize-h1";
 
   let score = 0;
   const reasons = [];
 
-  if (len >= 32 && len <= 52) {
+  if (isH1Mode) {
+    if (len >= 30 && len <= 65) {
+      score += 40;
+      reasons.push(`Optimal H1 length (${len}/70 chars)`);
+    } else if (len > 65 && len <= 70) {
+      score += 34;
+      reasons.push(`Valid H1 length (${len}/70 chars)`);
+    } else if (len >= 20 && len <= 75) {
+      score += 15;
+      reasons.push(`Borderline H1 length (${len} chars, recommend <= 70)`);
+    } else {
+      reasons.push(`Too long/short H1 (${len} chars, target 30-65)`);
+    }
+  } else if (len >= 32 && len <= 52) {
     score += 40;
     reasons.push(`Storefront-safe SEO length (${len}/52 chars)`);
   } else if (len > 52 && len <= 58) {
@@ -88,16 +96,13 @@ export function scoreTitleSeo(title = "", primaryKeyword = "") {
   return {
     title: cleanTitle,
     length: len,
-    isOptimalLength: len >= 32 && len <= 55,
+    isOptimalLength: isH1Mode ? len >= 30 && len <= 70 : len >= 32 && len <= 55,
     hasKeyword: kwLower ? titleLower.includes(kwLower) : false,
     seoScore: Math.min(100, score),
     reasons,
   };
 }
 
-/**
- * Parse JSON object cleanly from Cloud LLM response text.
- */
 function parseCloudTitlesJson(rawText = "") {
   const cleaned = String(rawText || "").replace(/```(?:json)?|```/gi, "").trim();
   const match = cleaned.match(/\{[\s\S]*\}/);
@@ -105,9 +110,6 @@ function parseCloudTitlesJson(rawText = "") {
   return Array.isArray(parsed.titles) ? parsed.titles : [];
 }
 
-/**
- * Call hosted OpenAI-compatible fine-tuned endpoint (Colab + ngrok or Modal).
- */
 async function callFineTunedTitleEndpoint(prompt, temperature = 0.5) {
   const endpoint = process.env.AI_TITLE_API_URL?.trim();
   if (!endpoint) {
@@ -149,9 +151,6 @@ async function callFineTunedTitleEndpoint(prompt, temperature = 0.5) {
   return sanitizeCandidateTitle(rawContent);
 }
 
-/**
- * Call OpenAI-compatible Cloud LLM provider (DeepSeek / Qwen / OpenAI) for JSON fallback.
- */
 async function callOpenAiCompatibleFallback({ providerName, url, apiKey, model, prompt }) {
   const res = await fetch(url, {
     method: "POST",
@@ -177,9 +176,6 @@ async function callOpenAiCompatibleFallback({ providerName, url, apiKey, model, 
   return parseCloudTitlesJson(rawContent);
 }
 
-/**
- * Fallback to configured Cloud LLM providers when fine-tuned endpoint is offline or unconfigured.
- */
 async function callCloudTitleFallback(params) {
   const prompt = GENERATE_TITLES_CLOUD_JSON_PROMPT(params);
 
@@ -247,9 +243,6 @@ const TITLE_ANGLE_VARIANTS = [
   { angle: "Comparison and smart choice angle", temperature: 0.9 },
 ];
 
-/**
- * Generate and rank Top N (default 5) blog/SEO titles using fine-tuned model with Cloud LLM fallback.
- */
 export async function generateTitleService({
   keyword = "",
   secondaryKeywords = [],
@@ -269,7 +262,6 @@ export async function generateTitleService({
   }
 
   const targetCount = Math.max(1, Math.min(10, Number(count) || 5));
-  // Request extra pool from cloud/fine-tuned so top N after deduplication stays populated
   const poolSize = Math.min(TITLE_ANGLE_VARIANTS.length, Math.max(targetCount, targetCount + 2));
   const promptParams = {
     keyword: cleanKw || cleanCurrentTitle,
@@ -310,7 +302,6 @@ export async function generateTitleService({
     source = fallbackResult.provider;
   }
 
-  // Case-insensitive deduplication preserving first occurrence
   const seen = new Set();
   const uniqueTitles = [];
   for (const cand of rawCandidates) {
@@ -322,7 +313,7 @@ export async function generateTitleService({
   }
 
   const candidates = uniqueTitles
-    .map((t) => scoreTitleSeo(t, cleanKw || cleanCurrentTitle))
+    .map((t) => scoreTitleSeo(t, cleanKw || cleanCurrentTitle, { mode }))
     .sort((a, b) => {
       if (b.seoScore !== a.seoScore) return b.seoScore - a.seoScore;
       return Number(b.isOptimalLength) - Number(a.isOptimalLength);

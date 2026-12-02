@@ -17,6 +17,7 @@ import {
   DeleteIcon,
   CheckIcon,
   RefreshIcon,
+  ExternalIcon,
 } from "@shopify/polaris-icons";
 import { applySeoQuickFix } from "../../utils/seoQuickFixer";
 
@@ -202,6 +203,45 @@ const THEME_FIX_GUIDES = {
       "Add both policy pages to your Footer menu in Navigation so E-E-A-T trust links appear sitewide.",
     ],
   },
+  page_heading: {
+    title: "Fix Heading Order (Article & Theme)",
+    adminPath: "Online Store -> Themes -> Customize / Edit code",
+    steps: [
+      "Inside your article body, keep subheadings sequential under the post H1 title (H2 -> H3 -> H4).",
+      "If skipped headings come from Shopify Theme chrome (such as Country/Region H2 in Dawn header/footer), disable the Country/Region selector in Themes -> Customize.",
+      "Or edit snippets/country-localization.liquid and replace the <h2> tag with <span class=\"h2\"> below:",
+    ],
+    snippet: `<span class="h2">{{ 'localization.country_label' | t }}</span>`,
+    copyLabel: "Copy Liquid snippet",
+    autoPostRuleKey: "page_heading",
+    autoPostLabel: "Normalize Article Headings & Sync",
+  },
+  duplicate_article_schema: {
+    title: "Remove Duplicate Theme Article Schema",
+    steps: [
+      "Open Shopify Theme Code Editor and locate the article structured data script.",
+      "Delete that <script type=\"application/ld+json\"> block, or wrap it with the guard below so non-BlogGenius posts keep their schema.",
+      "Click Save in Shopify Theme Editor, then Re-scan SEO & GEO.",
+    ],
+    snippet: `{%- unless article.content contains 'author="blog-genus"' -%}\n<script type="application/ld+json">\n  {{ article | structured_data }}\n</script>\n{%- endunless -%}`,
+    snippetFilename: "Theme Liquid guard",
+    copyLabel: "Copy",
+    isThemeInspectGuide: true,
+  },
+  image_technical: {
+    title: "Fix Image Dimensions (width / height) for CLS",
+    adminPath: "Shopify Admin -> Online Store -> Themes -> Edit code (or Article Blocks)",
+    steps: [
+      "Check each flagged <img> below to see whether it lives in your Shopify Theme (e.g. header logo, article banner) or inside your Article body.",
+      "If it's inside your Shopify Theme: copy the class/filename token, find that <img> or image_tag in Online Store -> Themes -> Edit code, and add explicit width & height attributes.",
+      "If it's inside your Article blocks, click 'Add width/height to Article Blocks & Sync' below.",
+    ],
+    snippet: `{{ image | image_url: width: 1200 | image_tag: width: image.width, height: image.height, loading: 'lazy' }}`,
+    snippetFilename: "Shopify Liquid image_tag",
+    copyLabel: "Copy",
+    autoPostRuleKey: "image_technical",
+    autoPostLabel: "Add width/height to Article Blocks & Sync",
+  },
   core_web_vitals: {
     title: "Improve Core Web Vitals (LCP <= 2.5s, INP <= 200ms, CLS <= 0.1)",
     adminPath: "Shopify Admin -> Online Store -> Themes (App embeds & media optimization)",
@@ -241,6 +281,117 @@ async function requestGeoAiFix({
   return payload;
 }
 
+function TitleSuggestionsPanel({
+  candidates = [],
+  selectedTitle = "",
+  source = "",
+  onSelect,
+  onClear,
+}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const headingLabel =
+    source === "finetuned-qwen-qlora" ? "AI suggestions (Qwen)" : "AI suggestions";
+
+  return (
+    <div style={{ marginTop: "4px", display: "flex", flexDirection: "column", gap: "8px" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+        }}
+      >
+        <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#475569" }}>
+          {headingLabel}
+        </span>
+        {onClear && (
+          <Button variant="plain" size="micro" onClick={onClear}>
+            Hide
+          </Button>
+        )}
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+        {candidates.map((cand, idx) => {
+          const isSelected = cand.title === selectedTitle;
+          const isStrong = Number(cand.seoScore) >= 90;
+          return (
+            <button
+              key={`${cand.title}-${idx}`}
+              type="button"
+              onClick={() => onSelect?.(cand)}
+              style={{
+                width: "100%",
+                padding: "10px 12px",
+                borderRadius: "8px",
+                border: isSelected ? "1.5px solid #2563eb" : "1px solid #e2e8f0",
+                backgroundColor: isSelected ? "#eff6ff" : "#ffffff",
+                boxShadow: isSelected
+                  ? "0 1px 3px rgba(37, 99, 235, 0.14)"
+                  : "0 1px 2px rgba(15, 23, 42, 0.04)",
+                outline: "none",
+                cursor: "pointer",
+                textAlign: "left",
+                transition: "border-color 0.15s ease, background-color 0.15s ease",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "12.5px",
+                  fontWeight: isSelected ? 600 : 500,
+                  color: isSelected ? "#1e40af" : "#0f172a",
+                  lineHeight: 1.45,
+                  wordBreak: "break-word",
+                }}
+              >
+                {cand.title}
+              </div>
+              <div
+                style={{
+                  marginTop: "6px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                }}
+              >
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ fontSize: "11px", fontWeight: 600, color: "#64748b" }}>
+                    #{idx + 1}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      padding: "1px 7px",
+                      borderRadius: "999px",
+                      backgroundColor: isStrong ? "#dcfce7" : "#f1f5f9",
+                      color: isStrong ? "#15803d" : "#475569",
+                    }}
+                  >
+                    {cand.seoScore} SEO
+                  </span>
+                </div>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ fontSize: "11px", color: "#64748b" }}>
+                    {cand.length} chars
+                  </span>
+                  {isSelected && (
+                    <span style={{ fontSize: "11px", fontWeight: 600, color: "#2563eb" }}>
+                      Selected
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function InlineSeoFixForm({
   item,
   postData = {},
@@ -253,9 +404,12 @@ export function InlineSeoFixForm({
   const navigate = useNavigate();
   const ruleKey = item?.key || item?.id || "";
   const [saving, setSaving] = useState(false);
+  const [themeWarning, setThemeWarning] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState(null);
   const [aiSuccessNote, setAiSuccessNote] = useState(null);
+  const [titleCandidates, setTitleCandidates] = useState([]);
+  const [titleSource, setTitleSource] = useState("");
 
   const [seoTitle, setSeoTitle] = useState(
     postData.seoTitle || postData.title || ""
@@ -388,6 +542,10 @@ export function InlineSeoFixForm({
   const [expandBulletsText, setExpandBulletsText] = useState("");
 
   const [copiedRobots, setCopiedRobots] = useState(false);
+  const [themeInspect, setThemeInspect] = useState({
+    loading: false,
+    data: null,
+  });
 
   const [customAuthors, setCustomAuthors] = useState([]);
   const [storeAuthors, setStoreAuthors] = useState([]);
@@ -397,8 +555,33 @@ export function InlineSeoFixForm({
   const [anchorText, setAnchorText] = useState(
     postData.keyword || postData.title || ""
   );
+  const [sxoBlockType, setSxoBlockType] = useState("product-card");
+  const [sxoCtaLabel, setSxoCtaLabel] = useState("View Product");
+  const [sxoInsertPos, setSxoInsertPos] = useState("end");
 
   useEffect(() => {
+    setTitleCandidates([]);
+    setTitleSource("");
+    setAiError(null);
+    setAiSuccessNote(null);
+    if (ruleKey === "duplicate_article_schema") {
+      let cancelled = false;
+      setThemeInspect({ loading: true, data: null });
+      fetch("/api/blogs/theme-article-schema-info")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!cancelled) {
+            setThemeInspect({ loading: false, data: data || null });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setThemeInspect({ loading: false, data: null });
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (ruleKey === "author_eeat_signals") {
       Promise.all([
         fetch("/api/authors")
@@ -474,9 +657,31 @@ export function InlineSeoFixForm({
         setStoreProducts(products);
         setStoreCollections(collections);
 
-        if (collections[0]?.handle) {
-          setSelectedTargetLink(`collection:${collections[0].handle}`);
-          if (!anchorText) setAnchorText(collections[0].title || "");
+        const preferredCollection =
+          collections.find((c) => c.handle && c.handle !== "frontpage") ||
+          collections[0] ||
+          null;
+
+        if (ruleKey === "sxo_cta_product_link") {
+          if (products[0]?.handle) {
+            setSxoBlockType("product-card");
+            setSxoCtaLabel("View Product");
+            setSelectedTargetLink(`product:${products[0].handle}`);
+          } else if (preferredCollection?.handle) {
+            setSxoBlockType("collection-card");
+            setSxoCtaLabel("Shop Collection");
+            setSelectedTargetLink(`collection:${preferredCollection.handle}`);
+          } else {
+            setSxoBlockType("collection-card");
+            setSxoCtaLabel("Shop Collection");
+            setSelectedTargetLink("collection:all");
+          }
+          return;
+        }
+
+        if (preferredCollection?.handle) {
+          setSelectedTargetLink(`collection:${preferredCollection.handle}`);
+          if (!anchorText) setAnchorText(preferredCollection.title || "");
         } else if (products[0]?.handle) {
           setSelectedTargetLink(`product:${products[0].handle}`);
           if (!anchorText) setAnchorText(products[0].title || "");
@@ -487,22 +692,44 @@ export function InlineSeoFixForm({
     }
   }, [ruleKey]);
 
+  useEffect(() => {
+    if (typeof postData.title === "string") {
+      setH1Title(postData.title);
+    }
+  }, [postData.title]);
+
+  useEffect(() => {
+    if (typeof postData.seoTitle === "string") {
+      setSeoTitle(postData.seoTitle);
+    }
+  }, [postData.seoTitle]);
+
   const submitPatch = async ({
     patchPostData = {},
     nextBlocks = null,
     redirect = false,
+    dedupeThemeSchema = false,
     message = "",
   }) => {
     setSaving(true);
+    setThemeWarning(null);
     try {
-      await onSaveAndSync({
+      const res = await onSaveAndSync({
         ruleKey,
         patchPostData,
         nextBlocks,
         createRedirect: redirect,
+        dedupeThemeSchema,
         oldHandle: postData.handle || "",
         message,
       });
+      if (res?.keepOpen) {
+        setThemeWarning(
+          res.warning ||
+            "Shopify blocked automatic theme edits. Paste the snippet above into sections/main-article.liquid."
+        );
+        return;
+      }
       if (onClose) onClose();
     } finally {
       setSaving(false);
@@ -1926,109 +2153,459 @@ export function InlineSeoFixForm({
 
   const themeGuide = THEME_FIX_GUIDES[ruleKey];
   if (themeGuide) {
+    const autoPreview = themeGuide.autoPostRuleKey
+      ? applySeoQuickFix(themeGuide.autoPostRuleKey, postData, blocks)
+      : null;
+    const flaggedHeadings =
+      ruleKey === "page_heading" && Array.isArray(item?.data?.value)
+        ? item.data.value.filter((h) => h && (h.isSequence === false || h.beforeH1))
+        : [];
+    const flaggedImages =
+      ruleKey === "image_technical" && Array.isArray(item?.data?.value)
+        ? item.data.value.filter((img) => img && (!img.width || !img.height))
+        : [];
+    const hasArticleFlaggedImages = flaggedImages.some(
+      (img) => img.location === "article"
+    );
+    const hasThemeFlaggedImages = flaggedImages.some(
+      (img) => img.location !== "article"
+    );
+    const showAutoPostButton =
+      Boolean(themeGuide.autoPostRuleKey && autoPreview) &&
+      (ruleKey !== "image_technical" ||
+        hasArticleFlaggedImages ||
+        flaggedImages.length === 0);
+    const inspectData = themeGuide.isThemeInspectGuide ? themeInspect.data : null;
+    const matchedThemeFile = inspectData?.matches?.[0] || null;
+    const activeSnippet = matchedThemeFile?.guardedSnippet || themeGuide.snippet;
+    const activeSnippetFilename =
+      matchedThemeFile?.filename ||
+      inspectData?.guardedFiles?.[0] ||
+      themeGuide.snippetFilename ||
+      "Liquid snippet";
+    const themeEditorUrl = inspectData?.editorUrl || "";
+
     const handleCopySnippet = () => {
-      if (!themeGuide.snippet) return;
-      navigator.clipboard?.writeText(themeGuide.snippet).then(() => {
+      if (!activeSnippet) return;
+      navigator.clipboard?.writeText(activeSnippet).then(() => {
         setCopiedRobots(true);
         setTimeout(() => setCopiedRobots(false), 2200);
       });
     };
 
     return (
-      <div
-        style={{
-          padding: "12px",
-          backgroundColor: "#f8fafc",
-          borderRadius: "8px",
-          border: "1px solid #e2e8f0",
-        }}
-      >
-        <BlockStack gap="200">
+      <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
           <Text as="p" variant="bodySm" fontWeight="semibold">
             {themeGuide.title}
           </Text>
           {themeGuide.adminPath && (
             <Text as="p" variant="bodyXs" tone="subdued">
-              <strong>Where:</strong> {themeGuide.adminPath}
+              {themeGuide.adminPath}
             </Text>
           )}
+        </div>
+
+        {themeGuide.isThemeInspectGuide && (
+          themeInspect.loading ? (
+            <div
+              style={{
+                padding: "7px 10px",
+                borderRadius: "7px",
+                backgroundColor: "#f1f5f9",
+                fontSize: "11.5px",
+                color: "#475569",
+              }}
+            >
+              Locating article schema file in your active Shopify theme...
+            </div>
+          ) : inspectData?.alreadyGuarded ? (
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: "7px",
+                backgroundColor: "#f0fdf4",
+                border: "1px solid #bbf7d0",
+                fontSize: "11.5px",
+                color: "#15803d",
+              }}
+            >
+              Guard detected in{" "}
+              <strong>{inspectData.guardedFiles?.join(", ")}</strong>. Click Re-scan to verify.
+            </div>
+          ) : matchedThemeFile ? (
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: "7px",
+                backgroundColor: "#eff6ff",
+                border: "1px solid #bfdbfe",
+                fontSize: "11.5px",
+                lineHeight: 1.45,
+                color: "#1e40af",
+              }}
+            >
+              Theme: <strong>{inspectData.themeName}</strong> · Found duplicate schema in{" "}
+              <code>{matchedThemeFile.filename}</code>
+              {inspectData.matches.length > 1
+                ? ` (+${inspectData.matches.length - 1} more)`
+                : ""}
+            </div>
+          ) : null
+        )}
+
+        {themeGuide.steps.length === 1 ? (
+          <p
+            style={{
+              margin: 0,
+              fontSize: "12px",
+              lineHeight: 1.5,
+              color: "#334155",
+            }}
+          >
+            {themeGuide.steps[0]}
+          </p>
+        ) : (
           <ol
             style={{
               margin: 0,
-              paddingLeft: "18px",
+              paddingLeft: "16px",
               fontSize: "12px",
               lineHeight: 1.5,
               color: "#334155",
               display: "flex",
               flexDirection: "column",
-              gap: "4px",
+              gap: "6px",
             }}
           >
             {themeGuide.steps.map((step, sIdx) => (
               <li key={sIdx}>{step}</li>
             ))}
           </ol>
+        )}
 
-          {themeGuide.snippet && (
+        {flaggedHeadings.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <Text as="p" variant="bodyXs" fontWeight="semibold" tone="subdued">
+              Detected misplaced / skipped elements:
+            </Text>
+            {flaggedHeadings.slice(0, 6).map((h, fIdx) => {
+              const tag = String(h.tagName || "h2").toLowerCase();
+              const selectorToken =
+                h.id
+                  ? `#${h.id}`
+                  : h.className
+                  ? `.${h.className.split(/\s+/)[0]}`
+                  : h.parentSelector || h.text || tag;
+              const clsAttr = h.className ? ` class="${h.className}"` : "";
+              const idAttr = h.id ? ` id="${h.id}"` : "";
+              return (
+                <div
+                  key={`${tag}-${fIdx}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "6px 8px",
+                    backgroundColor: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: "6px",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <code
+                      style={{
+                        display: "block",
+                        fontSize: "11px",
+                        color: "#991b1b",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {`<${tag}${idAttr}${clsAttr}> ${h.text || ""}`}
+                    </code>
+                    {h.parentSelector && (
+                      <span style={{ fontSize: "10.5px", color: "#64748b" }}>
+                        Container: {h.parentSelector}
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    size="micro"
+                    onClick={() => navigator.clipboard?.writeText(selectorToken)}
+                  >
+                    Copy
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {flaggedImages.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <Text as="p" variant="bodyXs" fontWeight="semibold" tone="subdued">
+              Flagged &lt;img&gt; element(s) missing width/height:
+            </Text>
+            {flaggedImages.slice(0, 6).map((img, iIdx) => {
+              const imgSrc = img.resolvedSrc || img.src || "";
+              const fileToken = String(img.src || "")
+                .split("?")[0]
+                .split("/")
+                .pop();
+              const copyToken = img.id
+                ? `#${img.id}`
+                : img.className
+                ? img.className.split(/\s+/)[0]
+                : fileToken || img.src || "";
+              const isThemeImg = img.location !== "article";
+              const missingDims = [
+                !img.width ? "width" : null,
+                !img.height ? "height" : null,
+              ]
+                .filter(Boolean)
+                .join(" & ");
+              return (
+                <div
+                  key={`${fileToken}-${iIdx}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "10px",
+                    padding: "8px",
+                    backgroundColor: "#ffffff",
+                    border: "1px solid #fecaca",
+                    borderRadius: "8px",
+                  }}
+                >
+                  {imgSrc && (
+                    <img
+                      src={imgSrc}
+                      alt=""
+                      style={{
+                        width: "46px",
+                        height: "46px",
+                        objectFit: "cover",
+                        borderRadius: "6px",
+                        border: "1px solid #e2e8f0",
+                        backgroundColor: "#f8fafc",
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                  <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 600,
+                            padding: "1px 6px",
+                            borderRadius: "999px",
+                            backgroundColor: isThemeImg ? "#fef3c7" : "#dbeafe",
+                            color: isThemeImg ? "#92400e" : "#1d4ed8",
+                          }}
+                        >
+                          {isThemeImg ? "Shopify Theme" : "Article"}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 600,
+                            padding: "1px 6px",
+                            borderRadius: "999px",
+                            backgroundColor: "#fee2e2",
+                            color: "#991b1b",
+                          }}
+                        >
+                          Missing {missingDims}
+                        </span>
+                      </div>
+                      <Button
+                        size="micro"
+                        onClick={() => navigator.clipboard?.writeText(copyToken)}
+                      >
+                        Copy search token
+                      </Button>
+                    </div>
+                    <code
+                      style={{
+                        display: "block",
+                        fontSize: "10.5px",
+                        lineHeight: 1.4,
+                        padding: "4px 6px",
+                        backgroundColor: "#fef2f2",
+                        borderRadius: "4px",
+                        color: "#991b1b",
+                        wordBreak: "break-all",
+                      }}
+                    >
+                      {img.rawTag || `<img src="${img.src || ""}">`}
+                    </code>
+                    {img.parentSelector && (
+                      <span style={{ fontSize: "10.5px", color: "#64748b" }}>
+                        Container: <code>{img.parentSelector}</code>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {hasThemeFlaggedImages && !hasArticleFlaggedImages && (
+              <div
+                style={{
+                  padding: "7px 9px",
+                  borderRadius: "7px",
+                  backgroundColor: "#eff6ff",
+                  border: "1px solid #bfdbfe",
+                  fontSize: "11.5px",
+                  color: "#1e40af",
+                }}
+              >
+                All missing dimensions above come from your Shopify Theme, so update that theme Liquid file and click Re-scan.
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeSnippet && (
+          <div
+            style={{
+              borderRadius: "8px",
+              overflow: "hidden",
+              border: "1px solid #1e293b",
+              backgroundColor: "#0f172a",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                padding: "6px 10px",
+                backgroundColor: "#1e293b",
+                borderBottom: "1px solid #334155",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "10.5px",
+                  fontWeight: 600,
+                  color: "#94a3b8",
+                  fontFamily:
+                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                }}
+              >
+                {activeSnippetFilename}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopySnippet}
+                style={{
+                  padding: "2px 8px",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  color: copiedRobots ? "#86efac" : "#e2e8f0",
+                  backgroundColor: "rgba(255,255,255,0.08)",
+                  border: "1px solid rgba(255,255,255,0.14)",
+                  borderRadius: "5px",
+                  cursor: "pointer",
+                }}
+              >
+                {copiedRobots ? "Copied!" : themeGuide.copyLabel || "Copy"}
+              </button>
+            </div>
             <pre
               style={{
                 margin: 0,
-                padding: "8px 10px",
-                backgroundColor: "#0f172a",
+                padding: "10px 12px",
                 color: "#e2e8f0",
-                borderRadius: "6px",
                 fontSize: "11px",
-                lineHeight: 1.45,
+                lineHeight: 1.5,
+                whiteSpace: "pre",
                 overflowX: "auto",
+                fontFamily:
+                  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
               }}
             >
-              {themeGuide.snippet}
+              {activeSnippet}
             </pre>
-          )}
+          </div>
+        )}
 
-          <InlineStack align="space-between" gap="200" wrap>
-            <InlineStack gap="150">
-              {themeGuide.snippet && (
-                <Button size="micro" onClick={handleCopySnippet}>
-                  {copiedRobots ? "Copied!" : themeGuide.copyLabel || "Copy snippet"}
-                </Button>
-              )}
-              {themeGuide.autoPostRuleKey && (
+        {themeWarning && (
+          <div
+            style={{
+              padding: "8px 10px",
+              borderRadius: "8px",
+              backgroundColor: "#fffbeb",
+              border: "1px solid #fde68a",
+              fontSize: "11.5px",
+              lineHeight: 1.45,
+              color: "#92400e",
+            }}
+          >
+            {themeWarning}
+          </div>
+        )}
+
+        {(themeEditorUrl ||
+          (themeGuide.isThemeInspectGuide && onRescan) ||
+          (ruleKey === "image_technical" && onRescan) ||
+          showAutoPostButton) && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: "8px",
+              paddingTop: "2px",
+            }}
+          >
+            {(themeGuide.isThemeInspectGuide || ruleKey === "image_technical") &&
+              onRescan && (
                 <Button
                   size="micro"
-                  variant="secondary"
-                  icon={MagicIcon}
-                  loading={saving}
+                  icon={RefreshIcon}
                   onClick={() => {
-                    const auto = applySeoQuickFix(
-                      themeGuide.autoPostRuleKey,
-                      postData,
-                      blocks
-                    );
-                    if (!auto) return;
-                    submitPatch({
-                      patchPostData: auto.patchPostData || {},
-                      nextBlocks: auto.nextBlocks || null,
-                      message: auto.message,
-                    });
+                    onRescan();
                   }}
                 >
-                  {themeGuide.autoPostLabel}
+                  Re-scan
                 </Button>
               )}
-            </InlineStack>
-            {onRescan && (
+            {themeEditorUrl && (
               <Button
                 size="micro"
                 variant="primary"
-                icon={RefreshIcon}
-                onClick={() => onRescan()}
+                icon={ExternalIcon}
+                url={themeEditorUrl}
+                target="_blank"
               >
-                Re-scan Live URL
+                Open Theme Code Editor
               </Button>
             )}
-          </InlineStack>
-        </BlockStack>
+            {showAutoPostButton && (
+              <Button
+                size="micro"
+                variant="secondary"
+                icon={MagicIcon}
+                loading={saving}
+                onClick={() => {
+                  submitPatch({
+                    patchPostData: autoPreview.patchPostData || {},
+                    nextBlocks: autoPreview.nextBlocks || null,
+                    message: autoPreview.message,
+                  });
+                }}
+              >
+                {themeGuide.autoPostLabel}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -2040,19 +2617,36 @@ export function InlineSeoFixForm({
       setAiError(null);
       setAiSuccessNote(null);
       try {
-        const res = await requestGeoFixAi({
-          ruleKey: "page_title",
-          postData: { ...postData, title: seoTitle || postData.title },
-          blocks,
+        const primaryKw =
+          String(postData.keyword || "").split(",")[0].trim() ||
+          seoTitle ||
+          postData.title ||
+          "";
+        const res = await fetch("/api/ai/generate-title", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            keyword: primaryKw,
+            language: postData.language || "en",
+            mode: "optimize-seo",
+            currentTitle: seoTitle || postData.title || "",
+            contentSummary: postData.excerpt || postData.metaDescription || "",
+            count: 5,
+          }),
         });
-        const suggested = String(res?.data?.seoTitle || "").trim();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || data.error || "Failed to generate title candidates.");
+        }
+        const candidates = Array.isArray(data.candidates)
+          ? data.candidates.slice(0, 5)
+          : [];
+        const suggested = String(data.recommendedTitle || candidates[0]?.title || "").trim();
+        setTitleCandidates(candidates);
+        setTitleSource(data.source || "");
         if (suggested) {
           setSeoTitle(suggested);
-          setAiSuccessNote(
-            res.source === "gemini"
-              ? `AI suggested storefront-safe SEO title (${suggested.length} chars).`
-              : `Auto-shortened SEO title (${suggested.length} chars).`
-          );
+          onLiveUpdate?.({ patchPostData: { seoTitle: suggested } });
         }
       } catch (err) {
         setAiError(err.message || "Could not optimize SEO title.");
@@ -2063,44 +2657,69 @@ export function InlineSeoFixForm({
     return (
       <BlockStack gap="300">
         {aiError && <Banner tone="critical">{aiError}</Banner>}
-        {aiSuccessNote && <Banner tone="success">{aiSuccessNote}</Banner>}
-        <TextField
-          label="Meta title (30–52 chars ideal before Shopify store suffix)"
-          value={seoTitle}
-          onChange={setSeoTitle}
-          autoComplete="off"
-          helpText={`${len}/52 ideal (${len}/60 max)${
-            len > 60
-              ? " — too long"
-              : len > 52
-              ? " — tight once Shopify adds ' - StoreName'"
-              : len < 30
-              ? " — too short"
-              : " — storefront-safe optimal"
-          }`}
-        />
-        <InlineStack gap="200" align="space-between" wrap>
-          <InlineStack gap="150">
+        <BlockStack gap="150">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+            }}
+          >
+            <Text variant="bodySm" fontWeight="medium" as="span">
+              Meta title
+            </Text>
             <Button
-              size="micro"
-              onClick={() => {
-                const auto = applySeoQuickFix(ruleKey, postData, blocks);
-                if (auto?.patchPostData?.seoTitle) {
-                  setSeoTitle(auto.patchPostData.seoTitle);
-                }
-              }}
-            >
-              Auto-suggest
-            </Button>
-            <Button
-              size="micro"
+              variant="plain"
+              size="slim"
               icon={MagicIcon}
               loading={aiLoading}
               onClick={handleAiMetaTitle}
             >
               Improve with AI
             </Button>
-          </InlineStack>
+          </div>
+          <TextField
+            label="Meta title"
+            labelHidden
+            value={seoTitle}
+            onChange={(val) => {
+              setSeoTitle(val);
+              onLiveUpdate?.({ patchPostData: { seoTitle: val } });
+            }}
+            autoComplete="off"
+            helpText={
+              len > 52
+                ? `${len} / 52 chars (+store suffix may exceed 600px)`
+                : `${len} / 52 chars`
+            }
+          />
+        </BlockStack>
+        <TitleSuggestionsPanel
+          candidates={titleCandidates}
+          selectedTitle={seoTitle}
+          source={titleSource}
+          onSelect={(cand) => {
+            setSeoTitle(cand.title);
+            onLiveUpdate?.({ patchPostData: { seoTitle: cand.title } });
+          }}
+          onClear={() => setTitleCandidates([])}
+        />
+        <InlineStack gap="200" align="space-between" wrap>
+          <Button
+            size="micro"
+            onClick={() => {
+              const auto = applySeoQuickFix(ruleKey, postData, blocks);
+              if (auto?.patchPostData?.seoTitle) {
+                setSeoTitle(auto.patchPostData.seoTitle);
+                onLiveUpdate?.({
+                  patchPostData: { seoTitle: auto.patchPostData.seoTitle },
+                });
+              }
+            }}
+          >
+            Auto-suggest
+          </Button>
           <Button
             size="micro"
             variant="primary"
@@ -2128,12 +2747,12 @@ export function InlineSeoFixForm({
     return (
       <BlockStack gap="300">
         <TextField
-          label="Meta description (70–160 chars)"
+          label="Meta description"
           value={metaDescription}
           onChange={setMetaDescription}
           multiline={2}
           autoComplete="off"
-          helpText={`${len}/160 chars${len > 160 ? " — too long" : len < 70 ? " — too short" : " — optimal"}`}
+          helpText={`${len} / 160 chars`}
         />
         <InlineStack gap="200" align="space-between">
           <Button
@@ -2168,31 +2787,65 @@ export function InlineSeoFixForm({
 
   if (ruleKey === "page_h1" || ruleKey === "title_h1_consistency") {
     const len = h1Title.trim().length;
+    const applyLiveH1Patch = (nextH1, nextSeoTitle = seoTitle) => {
+      const auto = applySeoQuickFix(
+        ruleKey,
+        { ...postData, seoTitle: nextSeoTitle, title: nextH1 },
+        blocks
+      );
+      onLiveUpdate?.({
+        patchPostData: {
+          title: nextH1,
+          ...(ruleKey === "title_h1_consistency" && nextSeoTitle
+            ? { seoTitle: nextSeoTitle }
+            : {}),
+        },
+        ...(auto?.nextBlocks ? { nextBlocks: auto.nextBlocks } : {}),
+      });
+    };
+
     const handleAiH1Rewrite = async () => {
       setAiLoading(true);
       setAiError(null);
-      setAiSuccessNote(null);
       try {
-        const res = await requestGeoFixAi({
-          ruleKey: "page_h1",
-          postData: { ...postData, title: h1Title || postData.title },
-          blocks,
+        const primaryKw =
+          String(postData.keyword || "").split(",")[0].trim() ||
+          h1Title ||
+          postData.title ||
+          "";
+        const res = await fetch("/api/ai/generate-title", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            keyword: primaryKw,
+            language: postData.language || "en",
+            mode: "optimize-h1",
+            currentTitle: h1Title || postData.title || "",
+            contentSummary: postData.excerpt || postData.metaDescription || "",
+            count: 5,
+          }),
         });
-        const suggested = String(res?.data?.h1Title || "").trim();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || data.error || "Could not generate H1 title candidates.");
+        }
+        const candidates = Array.isArray(data.candidates)
+          ? data.candidates.slice(0, 5)
+          : [];
+        const suggested = String(data.recommendedTitle || candidates[0]?.title || "").trim();
+        setTitleCandidates(candidates);
+        setTitleSource(data.source || "");
         if (suggested) {
           setH1Title(suggested);
+          let nextSeo = seoTitle;
           if (ruleKey === "title_h1_consistency") {
-            setSeoTitle(
+            nextSeo =
               suggested.length <= 50
                 ? suggested
-                : suggested.slice(0, 48).replace(/\s+\S*$/, "").trim()
-            );
+                : suggested.slice(0, 48).replace(/\s+\S*$/, "").trim();
+            setSeoTitle(nextSeo);
           }
-          setAiSuccessNote(
-            res.source === "gemini"
-              ? `AI rewrote H1 headline (${suggested.length}/70 chars). Click Save & Sync.`
-              : `Auto-shortened H1 headline (${suggested.length}/70 chars).`
-          );
+          applyLiveH1Patch(suggested, nextSeo);
         }
       } catch (err) {
         setAiError(err.message || "Could not shorten H1 heading.");
@@ -2203,86 +2856,84 @@ export function InlineSeoFixForm({
     return (
       <BlockStack gap="300">
         {aiError && <Banner tone="critical">{aiError}</Banner>}
-        {aiSuccessNote && <Banner tone="success">{aiSuccessNote}</Banner>}
         {ruleKey === "title_h1_consistency" && (
           <TextField
             label="SEO <title> tag"
             value={seoTitle}
-            onChange={setSeoTitle}
+            onChange={(val) => {
+              setSeoTitle(val);
+              onLiveUpdate?.({ patchPostData: { seoTitle: val } });
+            }}
             autoComplete="off"
           />
         )}
-        <TextField
-          label="Main H1 / Article Title (30–70 chars)"
-          value={h1Title}
-          onChange={setH1Title}
-          autoComplete="off"
-          helpText={`${len}/70 chars${len > 70 ? " — too long, shorten to <= 70" : len < 15 ? " — too short" : " — valid H1 length"}`}
-        />
-        <InlineStack align="space-between" gap="200" wrap>
-          <InlineStack gap="150">
-            <Button
-              size="micro"
-              onClick={() => {
-                const auto = applySeoQuickFix(
-                  "page_h1",
-                  { ...postData, title: h1Title || postData.title },
-                  blocks
-                );
-                if (auto?.patchPostData?.title) {
-                  setH1Title(auto.patchPostData.title);
-                }
-              }}
-            >
-              Auto-shorten
-            </Button>
-            <Button
-              size="micro"
-              icon={MagicIcon}
-              loading={aiLoading}
-              onClick={handleAiH1Rewrite}
-            >
-              Improve with AI
-            </Button>
-            {ruleKey === "title_h1_consistency" && (
-              <Button
-                size="micro"
-                onClick={() => setSeoTitle(h1Title)}
-                disabled={!h1Title.trim()}
-              >
-                Match SEO Title
-              </Button>
-            )}
-          </InlineStack>
-          <Button
-            size="micro"
-            variant="primary"
-            loading={saving}
-            disabled={!h1Title.trim()}
-            onClick={() => {
-              const auto = applySeoQuickFix(
-                ruleKey,
-                { ...postData, seoTitle, title: h1Title.trim() },
-                blocks
-              );
-              submitPatch({
-                patchPostData: {
-                  title: h1Title.trim(),
-                  ...(ruleKey === "title_h1_consistency" && seoTitle.trim()
-                    ? { seoTitle: seoTitle.trim() }
-                    : {}),
-                },
-                nextBlocks: auto?.nextBlocks || null,
-                message:
-                  ruleKey === "title_h1_consistency"
-                    ? "Aligned SEO Title and H1 heading & synced."
-                    : "Updated H1 title & synced.",
-              });
+        <BlockStack gap="150">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
             }}
           >
-            Save &amp; Sync
-          </Button>
-        </InlineStack>
+            <Text variant="bodySm" fontWeight="medium" as="span">
+              Article Title (H1)
+            </Text>
+            <InlineStack gap="200" blockAlign="center">
+              {ruleKey === "title_h1_consistency" && (
+                <Button
+                  variant="plain"
+                  size="slim"
+                  onClick={() => {
+                    setSeoTitle(h1Title);
+                    onLiveUpdate?.({ patchPostData: { seoTitle: h1Title } });
+                  }}
+                  disabled={!h1Title.trim()}
+                >
+                  Match SEO Title
+                </Button>
+              )}
+              <Button
+                variant="plain"
+                size="slim"
+                icon={MagicIcon}
+                loading={aiLoading}
+                onClick={handleAiH1Rewrite}
+              >
+                Improve with AI
+              </Button>
+            </InlineStack>
+          </div>
+          <TextField
+            label="Article Title (H1)"
+            labelHidden
+            value={h1Title}
+            onChange={(val) => {
+              setH1Title(val);
+              onLiveUpdate?.({ patchPostData: { title: val } });
+            }}
+            autoComplete="off"
+            helpText={`${len} / 70 chars`}
+          />
+        </BlockStack>
+        <TitleSuggestionsPanel
+          candidates={titleCandidates}
+          selectedTitle={h1Title}
+          source={titleSource}
+          onSelect={(cand) => {
+            setH1Title(cand.title);
+            let nextSeo = seoTitle;
+            if (ruleKey === "title_h1_consistency") {
+              nextSeo =
+                cand.title.length <= 50
+                  ? cand.title
+                  : cand.title.slice(0, 48).replace(/\s+\S*$/, "").trim();
+              setSeoTitle(nextSeo);
+            }
+            applyLiveH1Patch(cand.title, nextSeo);
+          }}
+          onClear={() => setTitleCandidates([])}
+        />
       </BlockStack>
     );
   }
@@ -2372,10 +3023,201 @@ export function InlineSeoFixForm({
     );
   }
 
+  if (ruleKey === "sxo_cta_product_link") {
+    const productOptions = storeProducts
+      .filter((p) => p?.handle)
+      .map((p) => ({
+        label: `${p.title}${p.price ? ` (${p.price})` : ""}`,
+        value: `product:${p.handle}`,
+      }));
+    const collectionOptions = [
+      ...storeCollections
+        .filter((c) => c?.handle)
+        .map((c) => ({
+          label: `${c.title} (/collections/${c.handle})`,
+          value: `collection:${c.handle}`,
+        })),
+      ...(!storeCollections.some((c) => c.handle === "all")
+        ? [{ label: "All Products (/collections/all)", value: "collection:all" }]
+        : []),
+    ];
+
+    const isProductMode = sxoBlockType === "product-card";
+    const activeOptions = isProductMode ? productOptions : collectionOptions;
+    const activeValue =
+      selectedTargetLink && activeOptions.some((o) => o.value === selectedTargetLink)
+        ? selectedTargetLink
+        : activeOptions[0]?.value || (isProductMode ? "" : "collection:all");
+
+    const selectedProduct = isProductMode
+      ? storeProducts.find((p) => `product:${p.handle}` === activeValue) || null
+      : null;
+    const selectedCollection = !isProductMode
+      ? storeCollections.find((c) => `collection:${c.handle}` === activeValue) || {
+          handle: "all",
+          title: "Featured Collection",
+          description: "",
+          imageUrl: "",
+          productsCount: 0,
+        }
+      : null;
+
+    const canSubmitSxo = isProductMode
+      ? Boolean(selectedProduct?.handle)
+      : Boolean(selectedCollection?.handle);
+
+    const handleInsertSxoBlock = () => {
+      if (!canSubmitSxo) return;
+      const newBlock = isProductMode
+        ? {
+            id: `block-product-${Date.now()}`,
+            type: "product-card",
+            title: selectedProduct.title || "Featured Product",
+            vendor: selectedProduct.vendor || "",
+            subtitle: selectedProduct.description || "",
+            descriptionHtml: selectedProduct.descriptionHtml || "",
+            price: selectedProduct.price || "",
+            compareAtPrice: selectedProduct.compareAtPrice || "",
+            imageUrl: selectedProduct.imageUrl || "",
+            images: Array.isArray(selectedProduct.images)
+              ? selectedProduct.images
+              : selectedProduct.imageUrl
+              ? [selectedProduct.imageUrl]
+              : [],
+            variants: Array.isArray(selectedProduct.variants)
+              ? selectedProduct.variants
+              : [],
+            productHandle: selectedProduct.handle,
+            buttonLabel: sxoCtaLabel.trim() || "View Product",
+            buttonBg: "#111827",
+            buttonTextColor: "#FFFFFF",
+          }
+        : {
+            id: `block-collection-${Date.now()}`,
+            type: "collection-card",
+            title: selectedCollection.title || "Featured Collection",
+            description: selectedCollection.description || "",
+            itemCount: selectedCollection.productsCount ?? 0,
+            imageUrl: selectedCollection.imageUrl || "",
+            ctaText: sxoCtaLabel.trim() || "Shop Collection",
+            collectionHandle: selectedCollection.handle || "all",
+            buttonBg: "#111827",
+            buttonTextColor: "#FFFFFF",
+          };
+
+      const nextBlocks = [...blocks];
+      if (sxoInsertPos === "after-intro" && nextBlocks.length > 0) {
+        const firstParaIdx = nextBlocks.findIndex((b) => b.type === "paragraph");
+        const insertIdx = firstParaIdx !== -1 ? firstParaIdx + 1 : 1;
+        nextBlocks.splice(insertIdx, 0, newBlock);
+      } else {
+        nextBlocks.push(newBlock);
+      }
+
+      submitPatch({
+        nextBlocks,
+        message: isProductMode
+          ? `Added Product Card ("${newBlock.title}") & synced.`
+          : `Added Collection Card ("${newBlock.title}") & synced.`,
+      });
+    };
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+          <Text as="span" variant="bodyXs" fontWeight="medium" tone="subdued">
+            Block type
+          </Text>
+          <ButtonGroup variant="segmented">
+            <Button
+              size="micro"
+              pressed={isProductMode}
+              onClick={() => {
+                setSxoBlockType("product-card");
+                setSxoCtaLabel("View Product");
+                if (productOptions[0]?.value) {
+                  setSelectedTargetLink(productOptions[0].value);
+                }
+              }}
+            >
+              Product card
+            </Button>
+            <Button
+              size="micro"
+              pressed={!isProductMode}
+              onClick={() => {
+                setSxoBlockType("collection-card");
+                setSxoCtaLabel("Shop Collection");
+                if (collectionOptions[0]?.value) {
+                  setSelectedTargetLink(collectionOptions[0].value);
+                }
+              }}
+            >
+              Collection card
+            </Button>
+          </ButtonGroup>
+        </div>
+
+        {isProductMode && productOptions.length === 0 ? (
+          <div
+            style={{
+              padding: "8px 10px",
+              borderRadius: "7px",
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              fontSize: "12px",
+              color: "#475569",
+            }}
+          >
+            No Shopify products found. Switch to <strong>Collection card</strong> above.
+          </div>
+        ) : (
+          <Select
+            label={isProductMode ? "Select Shopify product" : "Select Shopify collection"}
+            options={activeOptions}
+            value={activeValue}
+            onChange={(val) => setSelectedTargetLink(val)}
+          />
+        )}
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+          <TextField
+            label="Button text"
+            value={sxoCtaLabel}
+            onChange={setSxoCtaLabel}
+            placeholder={isProductMode ? "View Product" : "Shop Collection"}
+            autoComplete="off"
+          />
+          <Select
+            label="Position"
+            options={[
+              { label: "End of article", value: "end" },
+              { label: "After intro", value: "after-intro" },
+            ]}
+            value={sxoInsertPos}
+            onChange={setSxoInsertPos}
+          />
+        </div>
+
+        <InlineStack align="end">
+          <Button
+            size="micro"
+            variant="primary"
+            icon={PlusIcon}
+            loading={saving}
+            disabled={!canSubmitSxo}
+            onClick={handleInsertSxoBlock}
+          >
+            {isProductMode ? "Insert Product Card & Sync" : "Insert Collection Card & Sync"}
+          </Button>
+        </InlineStack>
+      </div>
+    );
+  }
+
   if (
     ruleKey === "page_internal_link" ||
     ruleKey === "internal_link_discovery" ||
-    ruleKey === "sxo_cta_product_link" ||
     ruleKey === "page_link_descriptive_text"
   ) {
     const linkOptions = [

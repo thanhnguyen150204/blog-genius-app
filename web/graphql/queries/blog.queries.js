@@ -116,3 +116,29 @@ export const GET_SHOPIFY_ARTICLE_BY_ID_QUERY = `
     }
   }
 `;
+
+export const GET_MAIN_THEME_FILES_QUERY = `
+  query GetMainThemeFiles($filenames: [String!], $after: String) {
+    themes(roles: [MAIN], first: 1) {
+      nodes {
+        id
+        name
+        role
+        files(first: 250, after: $after, filenames: $filenames) {
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+          nodes {
+            filename
+            body {
+              ... on OnlineStoreThemeFileBodyText {
+                content
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;

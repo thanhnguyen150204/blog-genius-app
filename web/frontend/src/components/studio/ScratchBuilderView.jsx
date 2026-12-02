@@ -511,18 +511,24 @@ export function ScratchBuilderView({
 
   const handleAuditPersisted = (auditPatch) => {
     if (!auditPatch) return;
+    const { __markSaved, __savedBlocks, ...cleanPatch } = auditPatch;
     const prevId = postData.id;
-    const updatedPost = { ...postData, ...auditPatch };
+    const updatedPost = { ...postData, ...cleanPatch };
+    const nextBlocks = Array.isArray(__savedBlocks) ? __savedBlocks : blocks;
     setPostData(updatedPost);
-    if (savedStateRef.current) {
+    if (__markSaved && savedStateRef.current) {
+      const cleanSnap = cloneSnapshot({ postData: updatedPost, blocks: nextBlocks });
+      savedStateRef.current = cleanSnap;
+      setIsDirty(false);
+    } else if (savedStateRef.current) {
       savedStateRef.current = {
         ...savedStateRef.current,
-        postData: { ...savedStateRef.current.postData, ...auditPatch },
+        postData: { ...savedStateRef.current.postData, ...cleanPatch },
       };
     }
     if (onAuditSaved) {
       onAuditSaved({
-        ...auditPatch,
+        ...cleanPatch,
         prevId,
         shopifyArticleId: updatedPost.shopifyArticleId,
       });

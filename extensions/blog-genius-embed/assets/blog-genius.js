@@ -2,11 +2,102 @@
   if (window.__blogGeniusReaderInit) return;
   window.__blogGeniusReaderInit = true;
 
+  var ARTICLE_SCHEMA_TYPES = {
+    article: true,
+    blogposting: true,
+    newsarticle: true,
+  };
+
+  function collectSchemaTypes(node, out) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (var i = 0; i < node.length; i++) collectSchemaTypes(node[i], out);
+      return;
+    }
+    var rawType = node["@type"];
+    if (rawType) {
+      var list = Array.isArray(rawType) ? rawType : [rawType];
+      for (var j = 0; j < list.length; j++) {
+        var norm = String(list[j] || "").trim().toLowerCase();
+        if (!norm) continue;
+        out[ARTICLE_SCHEMA_TYPES[norm] ? "article" : norm] = true;
+      }
+    }
+    if (Array.isArray(node["@graph"])) {
+      collectSchemaTypes(node["@graph"], out);
+    }
+  }
+
+  function nodeHasMatchingType(node, blogGeniusTypes) {
+    if (!node || typeof node !== "object") return false;
+    var types = {};
+    collectSchemaTypes(node, types);
+    for (var key in types) {
+      if (Object.prototype.hasOwnProperty.call(types, key) && blogGeniusTypes[key]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function dedupeThemeSchemas() {
+    var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    if (!scripts || scripts.length < 2) return;
+
+    var blogGeniusTypes = {};
+    var hasBlogGenius = false;
+
+    for (var i = 0; i < scripts.length; i++) {
+      var el = scripts[i];
+      if (el.getAttribute("author") !== "blog-genus") continue;
+      try {
+        var parsed = JSON.parse(el.textContent || "");
+        hasBlogGenius = true;
+        collectSchemaTypes(parsed, blogGeniusTypes);
+      } catch (e) {
+        // Ignore
+      }
+    }
+
+    if (!hasBlogGenius) return;
+
+    for (var j = 0; j < scripts.length; j++) {
+      var themeEl = scripts[j];
+      if (themeEl.getAttribute("author") === "blog-genus") continue;
+      try {
+        var themeParsed = JSON.parse(themeEl.textContent || "");
+        if (
+          themeParsed &&
+          !Array.isArray(themeParsed) &&
+          Array.isArray(themeParsed["@graph"])
+        ) {
+          var filteredGraph = themeParsed["@graph"].filter(function (gNode) {
+            return !nodeHasMatchingType(gNode, blogGeniusTypes);
+          });
+          if (filteredGraph.length === 0) {
+            themeEl.parentNode && themeEl.parentNode.removeChild(themeEl);
+          } else if (filteredGraph.length !== themeParsed["@graph"].length) {
+            themeParsed["@graph"] = filteredGraph;
+            themeEl.textContent = JSON.stringify(themeParsed);
+          }
+          continue;
+        }
+
+        if (nodeHasMatchingType(themeParsed, blogGeniusTypes)) {
+          themeEl.parentNode && themeEl.parentNode.removeChild(themeEl);
+        }
+      } catch (e) {
+        // Ignore
+      }
+    }
+  }
+
+  dedupeThemeSchemas();
+
   var root = document.getElementById("blog-genius-embed-root");
   var enableUx = !root || root.getAttribute("data-enable-ux") !== "false";
   var enableProgress = root && root.getAttribute("data-enable-progress") === "true";
 
-  // 1. Safe global FAQ toggle handler (and fallback when inline onclick is stripped)
   if (!window.tptToggleFaq) {
     window.tptToggleFaq = function (id) {
       var item = document.getElementById(id);
@@ -16,7 +107,6 @@
 
   if (enableUx) {
     document.addEventListener("click", function (evt) {
-      // FAQ accordion click delegation (only if element has no active inline onclick)
       var faqQuestion = evt.target && evt.target.closest
         ? evt.target.closest(".tptb-faq-question")
         : null;
@@ -26,7 +116,6 @@
         return;
       }
 
-      // ToC Hide/Show toggle delegation (when inline onclick is stripped)
       var tocBtn = evt.target && evt.target.closest
         ? evt.target.closest("#tpt-toc .tpt-toc-header button")
         : null;
@@ -40,7 +129,6 @@
         return;
       }
 
-      // Smooth anchor navigation inside #tpt-toc
       var tocLink = evt.target && evt.target.closest
         ? evt.target.closest("#tpt-toc a[href^='#']")
         : null;
@@ -57,7 +145,6 @@
         return;
       }
 
-      // Copy link button (both inline compiled and embed fallback bar)
       var copyBtn = evt.target && evt.target.closest
         ? evt.target.closest(".type_social_share button, [data-bg-copy-url]")
         : null;
@@ -76,7 +163,6 @@
     });
   }
 
-  // 2. Social share embed placement (only shows if inline .type_social_share does NOT already exist)
   function mountEmbedSocialShare() {
     var shareBar = document.getElementById("bg-embed-social-share");
     if (!shareBar) return;
@@ -95,7 +181,6 @@
     shareBar.style.display = "flex";
   }
 
-  // 3. Reading progress bar
   function initReadingProgress() {
     if (!enableProgress) return;
     var bar = document.getElementById("bg-reading-progress-bar");
@@ -123,10 +208,12 @@
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
+      dedupeThemeSchemas();
       mountEmbedSocialShare();
       initReadingProgress();
     });
   } else {
+    dedupeThemeSchemas();
     mountEmbedSocialShare();
     initReadingProgress();
   }

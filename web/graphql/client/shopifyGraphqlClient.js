@@ -116,12 +116,18 @@ export const executeShopifyGraphQL = async (shopDomain, query, variables = {}) =
           ? JSON.stringify(json.errors)
           : `HTTP ${response.status}`;
         console.warn(`[Shopify GraphQL] ${cleanShop} error:`, errText);
+        const isThemeQuery = /themeFilesUpsert|\bthemes\s*\(/i.test(query || "");
+        const needsThemeExemption = /exemption\s+from\s+shopify/i.test(errText);
         return {
           ...json,
           _source: "shopify_graphql_error",
           _authWarning:
             response.status === 401 || response.status === 403 || errText.includes("ACCESS_DENIED")
-              ? `Shopify API permission/token error for ${cleanShop}: ensure read_content & write_content scopes are granted and re-open the app in Shopify Admin.`
+              ? needsThemeExemption
+                ? `Shopify blocked automatic theme editing (${cleanShop}): Partner apps require Shopify's write_themes exemption to modify theme files via API.`
+                : isThemeQuery
+                ? `Shopify Theme API access denied for ${cleanShop}: requires read_themes/write_themes scopes (re-auth app) and Shopify Theme File Access approval.`
+                : `Shopify API permission/token error for ${cleanShop}: ensure read_content & write_content scopes are granted and re-open the app in Shopify Admin.`
               : `Shopify GraphQL returned error: ${errText}`,
         };
       }

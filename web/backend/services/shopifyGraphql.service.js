@@ -11,6 +11,7 @@ import {
   GET_STORE_AUTHORS_QUERY,
   GET_ALL_STORE_ARTICLES_QUERY,
   GET_SHOPIFY_ARTICLE_BY_ID_QUERY,
+  GET_MAIN_THEME_FILES_QUERY,
   CREATE_SHOPIFY_ARTICLE_MUTATION,
   UPDATE_SHOPIFY_ARTICLE_MUTATION,
   SET_SHOPIFY_METAFIELDS_MUTATION,
@@ -480,6 +481,162 @@ export const setArticleSeoMetafields = async (
   }
 
   return payload?.metafields || [];
+};
+
+const THEME_LIQUID_PATTERNS = [
+  "sections/*.liquid",
+  "blocks/*.liquid",
+  "snippets/*.liquid",
+  "templates/*.liquid",
+  "layout/*.liquid",
+];
+const THEME_SCHEMA_GUARD_MARKER = "bloggenius-dedupe-article-schema";
+
+const findArticleSchemaScriptMatches = (liquidContent = "") => {
+  if (typeof liquidContent !== "string" || !liquidContent.trim()) return [];
+  const matches = [];
+  const regex =
+    /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi;
+  let m;
+  while ((m = regex.exec(liquidContent)) !== null) {
+    const block = m[0];
+    if (/author\s*=\s*["']blog-genus["']/i.test(block)) continue;
+    const isArticleStructuredData =
+      (!/\bproduct\s*\|\s*structured_data\b/i.test(block) &&
+        (/\b(?:closest\.)?article(?:\.[^|\s}]+)?\s*\|\s*structured_data\b/i.test(
+          block
+        ) ||
+          (/\{\{-?\s*(?:article_)?structured_data\s*-?\}\}/i.test(block) &&
+            /\b(?:closest\.)?article(?:\.[^|\s}]+)?\s*\|\s*structured_data\b/i.test(
+              liquidContent
+            )))) ||
+      (/"@type"\s*:\s*"(Article|BlogPosting|NewsArticle)"/i.test(block) &&
+        !/BreadcrumbList|Organization|WebSite/i.test(block));
+    if (isArticleStructuredData) {
+      matches.push(block);
+    }
+  }
+  return matches;
+};
+
+export const injectBlogGeniusArticleSchemaGuard = (liquidContent = "") => {
+  if (typeof liquidContent !== "string" || !liquidContent.trim()) {
+    return { updated: false, alreadyGuarded: false, content: liquidContent };
+  }
+  if (
+    liquidContent.includes(THEME_SCHEMA_GUARD_MARKER) ||
+    /unless\s+article\.content\s+contains\s+['"]author=["']?blog-genus/i.test(liquidContent)
+  ) {
+    return { updated: false, alreadyGuarded: true, content: liquidContent };
+  }
+
+  const targets = findArticleSchemaScriptMatches(liquidContent);
+  if (targets.length === 0) {
+    return { updated: false, alreadyGuarded: false, content: liquidContent };
+  }
+
+  let nextContent = liquidContent;
+  for (const block of targets) {
+    const wrapped = `{%- comment -%} ${THEME_SCHEMA_GUARD_MARKER} {%- endcomment -%}\n{%- unless article.content contains 'author="blog-genus"' -%}\n${block}\n{%- endunless -%}`;
+    nextContent = nextContent.replace(block, wrapped);
+  }
+
+  return { updated: true, alreadyGuarded: false, content: nextContent };
+};
+
+export const inspectMainThemeArticleSchema = async (shopDomain) => {
+  if (!shopDomain) {
+    return { found: false, alreadyGuarded: false, matches: [], warning: "Missing shopDomain" };
+  }
+  const cleanShop = String(shopDomain)
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .trim();
+  const shopHandle = cleanShop.replace(/\.myshopify\.com$/i, "");
+
+  try {
+    let mainTheme = null;
+    const allFileNodes = [];
+    let after = null;
+
+    for (let page = 0; page < 4; page++) {
+      const readRes = await executeShopifyGraphQL(
+        cleanShop,
+        GET_MAIN_THEME_FILES_QUERY,
+        { filenames: THEME_LIQUID_PATTERNS, after }
+      );
+      assertLiveShopifyResult(readRes, "Shopify theme files read");
+
+      const candidateTheme = readRes?.data?.themes?.nodes?.[0];
+      if (!candidateTheme?.id) {
+        return { found: false, alreadyGuarded: false, matches: [], warning: "No active main theme found." };
+      }
+      mainTheme = candidateTheme;
+
+      const nodes = candidateTheme.files?.nodes || [];
+      allFileNodes.push(...nodes);
+
+      if (!candidateTheme.files?.pageInfo?.hasNextPage || !candidateTheme.files?.pageInfo?.endCursor) {
+        break;
+      }
+      after = candidateTheme.files.pageInfo.endCursor;
+    }
+
+    const matches = [];
+    const guardedFiles = [];
+
+    for (const fNode of allFileNodes) {
+      const content = fNode?.body?.content;
+      if (!fNode?.filename || typeof content !== "string") continue;
+
+      if (
+        content.includes(THEME_SCHEMA_GUARD_MARKER) ||
+        /unless\s+article\.content\s+contains\s+['"]author=["']?blog-genus/i.test(content)
+      ) {
+        guardedFiles.push(fNode.filename);
+        continue;
+      }
+
+      const scriptBlocks = findArticleSchemaScriptMatches(content);
+      for (const block of scriptBlocks) {
+        matches.push({
+          filename: fNode.filename,
+          originalSnippet: block.trim(),
+          guardedSnippet: `{%- unless article.content contains 'author="blog-genus"' -%}\n${block.trim()}\n{%- endunless -%}`,
+        });
+      }
+    }
+
+    const numericThemeId = String(mainTheme.id).split("/").pop() || "current";
+    const firstFile = matches[0]?.filename || guardedFiles[0] || "";
+    const editorUrl = shopHandle
+      ? `https://admin.shopify.com/store/${shopHandle}/themes/${numericThemeId}${
+          firstFile ? `?key=${encodeURIComponent(firstFile)}` : ""
+        }`
+      : `https://${cleanShop}/admin/themes/${numericThemeId}`;
+
+    return {
+      found: matches.length > 0,
+      alreadyGuarded: guardedFiles.length > 0 && matches.length === 0,
+      guardedFiles,
+      themeId: numericThemeId,
+      themeName: mainTheme.name || "Current Theme",
+      editorUrl,
+      matches,
+      warning: null,
+    };
+  } catch (err) {
+    console.warn(`[ThemeSchemaInspect] ${cleanShop}:`, err.message);
+    return {
+      found: false,
+      alreadyGuarded: false,
+      matches: [],
+      editorUrl: shopHandle
+        ? `https://admin.shopify.com/store/${shopHandle}/themes/current`
+        : "",
+      warning: err.message,
+    };
+  }
 };
 
 export const syncArticleWithShopify = async (

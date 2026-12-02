@@ -32,7 +32,6 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
   "duplicate_meta_description",
   "page_h1",
   "title_h1_consistency",
-  "page_heading",
   "page_heading_length",
   "wordCount",
   "paragraph_readability",
@@ -41,7 +40,6 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
   "keyword_optimization",
   "page_image",
   "multimedia_support",
-  "image_technical",
   "page_url",
   "page_internal_link",
   "internal_link_discovery",
@@ -71,6 +69,9 @@ export const isAutoFixableRule = (key) => AUTO_FIXABLE_RULE_KEYS.has(key);
 
 export const INLINE_FIXABLE_RULE_KEYS = new Set([
   ...AUTO_FIXABLE_RULE_KEYS,
+  "page_heading",
+  "image_technical",
+  "duplicate_article_schema",
   "aiCrawlers",
   "robots_txt",
   "ai_meta_directives",
@@ -164,29 +165,22 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
 
     case "page_heading": {
       let currentMax = 1;
-      let hasH1 = nextBlocks.some(
-        (b) => b.type === "heading" && String(b.level || "").toLowerCase() === "h1"
-      );
+      let changedCount = 0;
       const updated = nextBlocks.map((b) => {
         if (b.type !== "heading") return b;
         const lvl = String(b.level || "h2").toLowerCase();
-        const num = Number(lvl.replace("h", "")) || 2;
-        if (num === 1) {
-          currentMax = 1;
-          return b;
-        }
-        if (!hasH1) {
-          hasH1 = true;
-          currentMax = 1;
-          return { ...b, level: "h1" };
-        }
+        const rawNum = Number(lvl.replace("h", "")) || 2;
+        const num = rawNum <= 1 ? 2 : rawNum;
         const safeNum = num > currentMax + 1 ? currentMax + 1 : num;
         currentMax = safeNum;
-        return { ...b, level: `h${Math.min(4, safeNum)}` };
+        const nextLevel = `h${Math.min(4, safeNum)}`;
+        if (nextLevel !== lvl) changedCount += 1;
+        return { ...b, level: nextLevel };
       });
+      if (changedCount === 0) return null;
       return {
         nextBlocks: updated,
-        message: "Normalized heading hierarchy (H1 → H2 → H3).",
+        message: `Normalized ${changedCount} skipped article heading level(s) (H1 title → H2 → H3).`,
       };
     }
 
@@ -697,6 +691,14 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       return {
         patchPostData,
         message: "Enabled Article (BlogPosting) JSON-LD structured data.",
+      };
+
+    case "duplicate_article_schema":
+      patchPostData.enableArticleSchema = false;
+      return {
+        patchPostData,
+        message:
+          "Disabled BlogGenius BlogPosting schema to avoid duplicating theme Article JSON-LD.",
       };
 
     case "breadcrumb":

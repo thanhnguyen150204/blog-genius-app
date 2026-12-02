@@ -240,7 +240,9 @@ export const verifyShopifySession = async (req, res, next) => {
       shop = await shopRepo.upsertShop({
         shopDomain,
         accessToken: devToken,
-        scope: process.env.SCOPES || "read_content,write_content",
+        scope:
+          process.env.SCOPES ||
+          "read_content,write_content,read_products,read_themes,write_themes",
         shopName: "Development Store",
       });
     }

@@ -77,3 +77,16 @@ export const CREATE_URL_REDIRECT_MUTATION = `
   }
 `;
 
+export const UPSERT_THEME_FILES_MUTATION = `
+  mutation ThemeFilesUpsert($themeId: ID!, $files: [OnlineStoreThemeFilesUpsertFileInput!]!) {
+    themeFilesUpsert(themeId: $themeId, files: $files) {
+      upsertedThemeFiles {
+        filename
+      }
+      userErrors {
+        field
+        message
+      }
+    }
+  }
+`;

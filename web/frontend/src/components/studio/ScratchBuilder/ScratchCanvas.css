@@ -334,30 +334,39 @@
   animation: baBlockEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Left-margin drag & add controls (exact blog-builder placement, smooth reveal) */
+/* Left-margin drag & add controls (bridge flush to block edge so hover never drops across gap) */
 .ba-sortitem-wrapper > .drag-and-add {
   position: absolute;
-  top: 4px;
-  left: -108px;
-  width: 98px;
+  top: 2px;
+  left: -116px;
+  width: 116px;
   z-index: 45;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  padding: 3px 4px;
+  padding: 5px 16px 5px 4px;
+  box-sizing: border-box;
   border-radius: 8px;
   opacity: 0;
   pointer-events: none;
   transform: translateX(4px);
   transition:
-    opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ba-sortitem-wrapper > .drag-and-add::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0 -8px -6px;
+  z-index: -1;
 }
 
 .ba-sortitem-wrapper:hover > .drag-and-add,
+.ba-sortitem-wrapper:focus-within > .drag-and-add,
 .ba-sortitem-wrapper.is-menu-open > .drag-and-add,
-.ba-sortitem-wrapper.is-selected:not(.is-text-editing) > .drag-and-add {
+.ba-sortitem-wrapper.is-selected > .drag-and-add {
   opacity: 1;
   pointer-events: auto;
   transform: translateX(0);
@@ -368,18 +377,28 @@
 .device_f_m_ .ba-sortitem-wrapper > .drag-and-add {
   left: auto;
   right: 8px;
-  top: -14px;
+  top: -16px;
   width: auto;
+  padding: 3px 4px;
   background: #ffffff;
   border: 1px solid #e4e4e7;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
   transform: translateY(4px);
 }
 
+.device_f_t_ .ba-sortitem-wrapper > .drag-and-add::before,
+.device_f_m_ .ba-sortitem-wrapper > .drag-and-add::before {
+  inset: -6px -6px -14px -6px;
+}
+
 .device_f_t_ .ba-sortitem-wrapper:hover > .drag-and-add,
+.device_f_t_ .ba-sortitem-wrapper:focus-within > .drag-and-add,
 .device_f_t_ .ba-sortitem-wrapper.is-menu-open > .drag-and-add,
+.device_f_t_ .ba-sortitem-wrapper.is-selected > .drag-and-add,
 .device_f_m_ .ba-sortitem-wrapper:hover > .drag-and-add,
-.device_f_m_ .ba-sortitem-wrapper.is-menu-open > .drag-and-add {
+.device_f_m_ .ba-sortitem-wrapper:focus-within > .drag-and-add,
+.device_f_m_ .ba-sortitem-wrapper.is-menu-open > .drag-and-add,
+.device_f_m_ .ba-sortitem-wrapper.is-selected > .drag-and-add {
   transform: translateY(0);
 }
 

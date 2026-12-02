@@ -645,6 +645,14 @@ export const evaluateSeoCriteria = async ({
   );
 
   const outOfOrderHeadings = signals.headings.filter((h) => !h.isSequence);
+  const flaggedHeadings = signals.headings.filter((h) => !h.isSequence || h.beforeH1);
+  const orderedHeadingEvidence =
+    flaggedHeadings.length > 0
+      ? [
+          ...flaggedHeadings,
+          ...signals.headings.filter((h) => h.isSequence && !h.beforeH1),
+        ]
+      : signals.headings;
   const headingOrderPass =
     signals.headings.length > 0 && outOfOrderHeadings.length === 0;
   criteria.push(
@@ -660,8 +668,8 @@ export const evaluateSeoCriteria = async ({
           ? "No headings found to organize the article"
           : `Heading levels skip order (${outOfOrderHeadings.length} skipped levels)`,
       hint: "Google Search does not enforce strict heading order, but sequential H1 -> H2 -> H3 structure helps screen readers and reader navigation (SEO Starter Guide).",
-      data: signals.headings.length
-        ? { dataType: "array", tagType: "heading", value: signals.headings }
+      data: orderedHeadingEvidence.length
+        ? { dataType: "array", tagType: "heading", value: orderedHeadingEvidence }
         : null,
     })
   );
@@ -773,6 +781,18 @@ export const evaluateSeoCriteria = async ({
   const imagesWithoutDims = signals.images.filter(
     (img) => !img.width || !img.height
   );
+  const articleDimCount = imagesWithoutDims.filter(
+    (img) => img.location === "article"
+  ).length;
+  const themeDimCount = imagesWithoutDims.length - articleDimCount;
+  const dimWhereText =
+    themeDimCount > 0 && articleDimCount > 0
+      ? ` (${articleDimCount} in article, ${themeDimCount} in theme)`
+      : themeDimCount > 0
+      ? " (in Shopify theme)"
+      : articleDimCount > 0
+      ? " (in article)"
+      : "";
   criteria.push(
     makeSeoItem({
       key: "image_technical",
@@ -781,8 +801,15 @@ export const evaluateSeoCriteria = async ({
       bucket: "other",
       lostScore: 3,
       msgPass: "Images specify width and height attributes",
-      msgFail: `${imagesWithoutDims.length} image(s) missing explicit width/height attributes`,
-      hint: "Set width/height attributes and serve compressed WebP/AVIF images to prevent layout shift (CLS).",
+      msgFail: `${imagesWithoutDims.length} image(s) missing explicit width/height attributes${dimWhereText}`,
+      hint: "Set explicit width and height attributes on every <img> tag (in theme Liquid files and article content) to prevent layout shift (CLS).",
+      data: imagesWithoutDims.length
+        ? {
+            dataType: "array",
+            tagType: "imgDim",
+            value: imagesWithoutDims.slice(0, 15),
+          }
+        : null,
     })
   );
 
@@ -928,8 +955,41 @@ export const evaluateSeoCriteria = async ({
           : "Missing Article / Page structured data (JSON-LD)",
       hint: "Add valid JSON-LD structured data matching the page type (BlogPosting/Article or Product).",
       data: signals.jsonLdNodes.length
-        ? { dataType: "array", tagType: "schema", value: signals.jsonLdNodes }
+        ? { dataType: "array", tagType: "schemaJson", value: signals.jsonLdNodes }
         : null,
+    })
+  );
+
+  const articleSchemas = Array.isArray(signals.articleNodes)
+    ? signals.articleNodes
+    : [];
+  const articleSources = Array.isArray(signals.articleSchemaSources)
+    ? signals.articleSchemaSources
+    : [];
+  const hasBlogGeniusArticle = articleSources.some((s) => s.source === "blog-genius");
+  const hasThemeArticle = articleSources.some((s) => s.source !== "blog-genius");
+  const noDuplicateArticle = articleSchemas.length <= 1;
+  criteria.push(
+    makeSeoItem({
+      key: "duplicate_article_schema",
+      label: "Duplicate Article schema",
+      targetType: "both",
+      passed: noDuplicateArticle,
+      bucket: "other",
+      lostScore: 3,
+      msgPass:
+        articleSchemas.length === 1
+          ? "Single Article/BlogPosting JSON-LD schema (no duplicates)"
+          : "No duplicate Article schema detected",
+      msgFail:
+        hasBlogGeniusArticle && hasThemeArticle
+          ? `Duplicate Article schemas found (${articleSchemas.length}: Shopify Theme Article + BlogGenius BlogPosting)`
+          : `Multiple Article/BlogPosting JSON-LD schemas detected (${articleSchemas.length})`,
+      hint: "Keep a single Article/BlogPosting JSON-LD per post: either disable BlogGenius Article Schema when your theme already outputs Article JSON-LD, or remove the duplicate script from sections/main-article.liquid.",
+      data:
+        articleSchemas.length > 1
+          ? { dataType: "array", tagType: "schemaJson", value: articleSchemas }
+          : null,
     })
   );
 
@@ -947,6 +1007,9 @@ export const evaluateSeoCriteria = async ({
       msgPass: "BreadcrumbList JSON-LD schema present",
       msgFail: "Missing Breadcrumb structured data",
       hint: "Add BreadcrumbList JSON-LD structured data to clarify site hierarchy in Google Search.",
+      data: signals.breadcrumbNode
+        ? { dataType: "array", tagType: "schemaJson", value: [signals.breadcrumbNode] }
+        : null,
     })
   );
 
@@ -963,6 +1026,9 @@ export const evaluateSeoCriteria = async ({
       msgPass: "WebSite structured data present",
       msgFail: "Missing Site name structured data",
       hint: "Include a WebSite JSON-LD schema with name and url on your storefront.",
+      data: signals.websiteNode
+        ? { dataType: "array", tagType: "schemaJson", value: [signals.websiteNode] }
+        : null,
     })
   );
 
@@ -978,6 +1044,9 @@ export const evaluateSeoCriteria = async ({
       msgPass: "Organization JSON-LD schema present",
       msgFail: "Missing Organization structured data",
       hint: "Add Organization JSON-LD schema with brand name, url, logo, and sameAs links.",
+      data: signals.orgNode
+        ? { dataType: "array", tagType: "schemaJson", value: [signals.orgNode] }
+        : null,
     })
   );
 

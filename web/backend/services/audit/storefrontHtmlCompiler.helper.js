@@ -250,7 +250,7 @@ const compileProductCardHtml = (b, cleanHost = "example.myshopify.com") => {
         )}" style="flex:0 0 180px;max-width:100%;display:block;overflow:hidden;border-radius:10px;border:1px solid #f1f5f9;">
           <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(
           title
-        )}" style="width:100%;height:auto;display:block;object-fit:cover;" loading="lazy" />
+        )}" width="360" height="360" style="width:100%;height:auto;display:block;object-fit:cover;" loading="lazy" />
         </a>`
       : ""
   }
@@ -472,10 +472,12 @@ export const compileBlocksForStorefront = ({
             : b.align === "right"
             ? "flex-end"
             : "center";
-        const widthAttr = /^\d+$/.test(sizeWidth)
-          ? ` width="${escapeHtml(sizeWidth)}"`
-          : "";
-        const heightAttr = b.height ? ` height="${escapeHtml(String(b.height))}"` : "";
+        const numericWidth = /^\d+$/.test(sizeWidth)
+          ? Number(sizeWidth)
+          : Number(b.width) || 800;
+        const numericHeight = Number(b.height) || 600;
+        const widthAttr = ` width="${escapeHtml(String(numericWidth))}"`;
+        const heightAttr = ` height="${escapeHtml(String(numericHeight))}"`;
         const captionHtml = b.caption
           ? `<figcaption style="font-size:13px;color:#64748b;margin-top:6px;text-align:center;">${escapeHtml(
               b.caption
@@ -496,11 +498,15 @@ export const compileBlocksForStorefront = ({
       }
 
       case "image-text": {
+        const imgTextW = Number(b.width) || 600;
+        const imgTextH = Number(b.height) || 450;
         const imgHtml = b.imageUrl
           ? `<div style="flex:1 1 260px;min-width:220px;"><img src="${escapeHtml(
               b.imageUrl
             )}" alt="${escapeHtml(
               b.imageAlt || b.title || ""
+            )}" width="${escapeHtml(String(imgTextW))}" height="${escapeHtml(
+              String(imgTextH)
             )}" style="width:100%;height:auto;border-radius:8px;display:block;object-fit:cover;" loading="lazy" /></div>`
           : "";
         const textHtml = `<div style="flex:1 1 280px;min-width:240px;">${
@@ -534,7 +540,7 @@ export const compileBlocksForStorefront = ({
               img.url
             )}" alt="${escapeHtml(
               img.alt || `Gallery image ${gi + 1}`
-            )}" style="width:100%;aspect-ratio:${aspect};object-fit:${
+            )}" width="600" height="450" style="width:100%;aspect-ratio:${aspect};object-fit:${
               aspect === "auto" ? "contain" : "cover"
             };border-radius:8px;display:block;" loading="lazy" />${cap}</figure>`;
           })
@@ -768,7 +774,7 @@ export const compileBlocksForStorefront = ({
               b.imageUrl
             )}" alt="${escapeHtml(
               b.title || "Company Profile"
-            )}" style="width:100%;max-height:320px;border-radius:12px;object-fit:cover;display:block;" loading="lazy" /></div>`
+            )}" width="600" height="450" style="width:100%;max-height:320px;border-radius:12px;object-fit:cover;display:block;" loading="lazy" /></div>`
           : "";
         bodyChunks.push(
           `<div class="spb-item type_company_hero company-hero" style="padding:26px 24px;border-radius:14px;border:1px solid ${escapeHtml(
@@ -867,7 +873,7 @@ export const compileBlocksForStorefront = ({
               b.imageUrl
             )}" alt="${escapeHtml(
               b.title || "Collection"
-            )}" style="width:100%;height:auto;border-radius:8px;object-fit:cover;display:block;" loading="lazy" /></div>`
+            )}" width="600" height="450" style="width:100%;height:auto;border-radius:8px;object-fit:cover;display:block;" loading="lazy" /></div>`
           : "";
         bodyChunks.push(
           `<div class="spb-item type_collection_card collection-card" data-collection-handle="${escapeHtml(
@@ -909,7 +915,7 @@ export const compileBlocksForStorefront = ({
                 p?.imageUrl
                   ? `<img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(
                       p?.title || ""
-                    )}" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block;" loading="lazy" />`
+                    )}" width="400" height="400" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block;" loading="lazy" />`
                   : ""
               }
               <div style="padding:12px;text-align:${escapeHtml(

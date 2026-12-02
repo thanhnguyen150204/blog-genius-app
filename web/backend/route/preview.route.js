@@ -155,7 +155,9 @@ router.get("/article/:id", async (req, res) => {
   <title>${escapeHtml(title)}</title>
   ${description ? `<meta name="description" content="${escapeHtml(description)}" />` : ""}
   <meta name="robots" content="noindex, nofollow" />
-  <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
+  <script type="application/ld+json" author="blog-genus">
+${JSON.stringify(jsonLd, null, 2)}
+  </script>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; color: #0f172a; background: #ffffff; line-height: 1.7; }
     .preview-bar { position: sticky; top: 0; z-index: 50; background: #0f172a; color: #f8fafc; padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }

@@ -2,6 +2,7 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import { verifyShopifySession } from "../middleware/shopifyAuth.middleware.js";
 import * as blogService from "../services/blog.service.js";
+import * as blogRepo from "../repo/blog.repo.js";
 import * as authorService from "../services/author.service.js";
 import * as shopifyGraphqlService from "../services/shopifyGraphql.service.js";
 import { compileDraftToHtml } from "../services/audit/htmlAndSchemaParser.helper.js";
@@ -126,9 +127,24 @@ router.post("/sync-seo-fix", async (req, res, next) => {
     }
 
     let savedBlog = null;
-    if (blogId && mongoose.Types.ObjectId.isValid(blogId)) {
+    let targetMongoId =
+      blogId && mongoose.Types.ObjectId.isValid(blogId) ? blogId : null;
+    if (!targetMongoId) {
+      const lookupShopifyId =
+        shopifyArticleId ||
+        (String(blogId || "").startsWith("gid://shopify/Article/") ? blogId : "");
+      if (lookupShopifyId) {
+        const matched = await blogRepo
+          .findBlogByShopifyArticleId(req.shopDomain, lookupShopifyId)
+          .catch(() => null);
+        if (matched?._id) {
+          targetMongoId = String(matched._id);
+        }
+      }
+    }
+    if (targetMongoId) {
       savedBlog = await blogService
-        .updateBlog(req.shopDomain, blogId, dbPatch)
+        .updateBlog(req.shopDomain, targetMongoId, dbPatch)
         .catch(() => null);
     }
     // Sync to Shopify
@@ -226,6 +242,17 @@ router.post("/sync-seo-fix", async (req, res, next) => {
       shopifyArticle,
       shopifyWarning,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/theme-article-schema-info", async (req, res, next) => {
+  try {
+    const info = await shopifyGraphqlService.inspectMainThemeArticleSchema(
+      req.shopDomain
+    );
+    res.status(200).json({ success: true, ...info });
   } catch (error) {
     next(error);
   }

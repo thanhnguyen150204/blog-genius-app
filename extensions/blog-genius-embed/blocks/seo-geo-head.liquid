@@ -6,7 +6,7 @@
 
 {% if block.settings.enable_website_schema %}
   {% capture bg_search_target %}{{ shop.url }}/search?q={search_term_string}{% endcapture %}
-  <script type="application/ld+json" data-bloggenius-schema="website">
+  <script type="application/ld+json" data-bloggenius-schema="website" author="blog-genus">
     {
       "@context": "https://schema.org",
       "@type": "WebSite",
@@ -23,7 +23,7 @@
 
 {% if block.settings.enable_breadcrumb_schema %}
   {% if request.page_type == 'article' and article %}
-    <script type="application/ld+json" data-bloggenius-schema="breadcrumb">
+    <script type="application/ld+json" data-bloggenius-schema="breadcrumb" author="blog-genus">
       {
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",
@@ -50,7 +50,7 @@
       }
     </script>
   {% elsif request.page_type == 'blog' and blog %}
-    <script type="application/ld+json" data-bloggenius-schema="breadcrumb">
+    <script type="application/ld+json" data-bloggenius-schema="breadcrumb" author="blog-genus">
       {
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",
@@ -74,7 +74,7 @@
 {% endif %}
 
 {% if block.settings.enable_organization_schema %}
-  <script type="application/ld+json" data-bloggenius-schema="organization">
+  <script type="application/ld+json" data-bloggenius-schema="organization" author="blog-genus">
     {
       "@context": "https://schema.org",
       "@type": "Organization",

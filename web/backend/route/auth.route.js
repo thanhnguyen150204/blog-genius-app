@@ -49,7 +49,7 @@ async function syncAccountShopifyToken(account, requestedShopDomain) {
         tokenToUse = process.env.DEV_SHOPIFY_ACCESS_TOKEN.trim();
         scopeToUse =
             process.env.SCOPES ||
-            "read_content,write_content,read_products,read_themes";
+            "read_content,write_content,read_products,read_themes,write_themes";
     }
 
     if (tokenToUse) {
@@ -293,7 +293,7 @@ router.get("/shopify", (req, res) => {
     const clientId = process.env.SHOPIFY_API_KEY;
     const scopes =
         process.env.SCOPES ||
-        "read_content,write_content,read_products,read_themes";
+        "read_content,write_content,read_products,read_themes,write_themes";
 
     if (!shopDomain || !shopDomain.endsWith(".myshopify.com")) {
         return res.status(400).json({

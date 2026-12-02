@@ -548,6 +548,16 @@ export default function Studio() {
         return {
           ...p,
           ...(patch.id ? { id: patch.id } : {}),
+          ...(typeof patch.title === "string" && patch.title ? { title: patch.title } : {}),
+          ...(typeof patch.seoTitle === "string" ? { seoTitle: patch.seoTitle } : {}),
+          ...(typeof patch.metaDescription === "string"
+            ? { metaDescription: patch.metaDescription }
+            : {}),
+          ...(typeof patch.handle === "string" && patch.handle ? { handle: patch.handle } : {}),
+          ...(typeof patch.author === "string" && patch.author ? { author: patch.author } : {}),
+          ...(typeof patch.bodyHtml === "string" && patch.bodyHtml
+            ? { bodyHtml: patch.bodyHtml }
+            : {}),
           ...(typeof patch.seoScore === "number" ? { seoScore: patch.seoScore } : {}),
           ...(typeof patch.geoScore === "number" ? { geoScore: patch.geoScore } : {}),
           ...(patch.lastAudit ? { lastAudit: patch.lastAudit } : {}),

@@ -555,7 +555,7 @@ export function ScratchSidebarSeo({
       },
       {
         key: "summaryBlock",
-        label: "Summary / TL;DR Box (AEO Practice)",
+        label: "Summary / TL;DR Box",
         evidenceTier: "aeo_optional",
         bucket: "other",
         weight: 2,
@@ -575,7 +575,7 @@ export function ScratchSidebarSeo({
       },
       {
         key: "question_headings",
-        label: "Question-Style Headings (AEO Practice)",
+        label: "Question-Style Headings",
         evidenceTier: "aeo_optional",
         bucket: "other",
         weight: 1,
@@ -632,8 +632,163 @@ export function ScratchSidebarSeo({
     (seoChecklist?.common?.length || 0) + (seoChecklist?.other?.length || 0);
   const geoIssueCount =
     (geoChecklist?.common?.length || 0) + (geoChecklist?.other?.length || 0);
-  const currentChecklist =
+  const rawChecklist =
     activeTab === "seo" ? seoChecklist : geoChecklist;
+
+  const currentChecklist = useMemo(() => {
+    const fixedSet = new Set(recentlyFixedKeys);
+    let origin = "https://yourstore.myshopify.com";
+    let storeName = "Store";
+    if (postData?.liveUrl) {
+      try {
+        const u = new URL(postData.liveUrl);
+        origin = u.origin;
+        storeName = u.hostname.replace(/\.myshopify\.com$/i, "") || storeName;
+      } catch {
+        // Ignore
+      }
+    }
+    const blogSlug = String(postData?.blogHandle || postData?.blogCategory || "news")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "-");
+    const postHandle = String(postData?.handle || "").trim();
+    const articleUrl =
+      postData?.liveUrl || (postHandle ? `${origin}/blogs/${blogSlug}/${postHandle}` : origin);
+
+    const buildFallbackSchemaData = (itemKey) => {
+      switch (itemKey) {
+        case "breadcrumb":
+          return {
+            dataType: "array",
+            tagType: "schemaJson",
+            value: [
+              {
+                "@context": "https://schema.org",
+                "@type": "BreadcrumbList",
+                itemListElement: [
+                  { "@type": "ListItem", position: 1, name: "Home", item: origin },
+                  {
+                    "@type": "ListItem",
+                    position: 2,
+                    name: postData?.blogCategory || "Blog",
+                    item: `${origin}/blogs/${blogSlug}`,
+                  },
+                  {
+                    "@type": "ListItem",
+                    position: 3,
+                    name: postData?.title || "Article",
+                    item: articleUrl,
+                  },
+                ],
+              },
+            ],
+          };
+        case "site_name":
+          return {
+            dataType: "array",
+            tagType: "schemaJson",
+            value: [
+              {
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                name: storeName,
+                url: origin,
+              },
+            ],
+          };
+        case "org_schema":
+        case "org_entity_schema": {
+          const sameAs = Array.isArray(postData?.sameAs)
+            ? postData.sameAs.map((s) => String(s || "").trim()).filter(Boolean)
+            : [];
+          return {
+            dataType: "array",
+            tagType: "schemaJson",
+            value: [
+              {
+                "@context": "https://schema.org",
+                "@type": "Organization",
+                name: storeName,
+                url: origin,
+                ...(sameAs.length > 0 ? { sameAs } : {}),
+              },
+            ],
+          };
+        }
+        case "articleSchema":
+        case "page_schema":
+          return {
+            dataType: "array",
+            tagType: "schemaJson",
+            value: [
+              {
+                "@context": "https://schema.org",
+                "@type": "BlogPosting",
+                headline: postData?.title || "Article",
+                description: postData?.metaDescription || postData?.excerpt || "",
+                author: {
+                  "@type": "Person",
+                  name: postData?.author || storeName,
+                },
+                mainEntityOfPage: articleUrl,
+              },
+            ],
+          };
+        case "faqSchema": {
+          const faqBlocks = (blocks || []).filter(
+            (b) => b?.type === "faq" || b?.type === "faq-accordion"
+          );
+          const faqPairs = faqBlocks.flatMap((b) =>
+            Array.isArray(b.items) && b.items.length > 0
+              ? b.items
+              : b.question || b.answer
+              ? [{ question: b.question || "", answer: b.answer || "" }]
+              : []
+          );
+          if (faqPairs.length === 0) return null;
+          return {
+            dataType: "array",
+            tagType: "schemaJson",
+            value: [
+              {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                mainEntity: faqPairs.slice(0, 6).map((it) => ({
+                  "@type": "Question",
+                  name: String(it.question || "").replace(/<[^>]+>/g, "").trim(),
+                  acceptedAnswer: {
+                    "@type": "Answer",
+                    text: String(it.answer || "").replace(/<[^>]+>/g, "").trim(),
+                  },
+                })),
+              },
+            ],
+          };
+        }
+        default:
+          return null;
+      }
+    };
+
+    const enrichItem = (item) => {
+      if (!item || item.data) return item;
+      const k = item.key || item.id;
+      if (item.passed || fixedSet.has(k)) {
+        const fallbackData = buildFallbackSchemaData(k);
+        if (fallbackData) {
+          return { ...item, data: fallbackData };
+        }
+      }
+      return item;
+    };
+
+    return {
+      common: (rawChecklist?.common || []).map(enrichItem),
+      other: (rawChecklist?.other || []).map(enrichItem),
+      good: (rawChecklist?.good || []).map(enrichItem),
+    };
+  }, [rawChecklist, recentlyFixedKeys, postData, blocks]);
 
   const handleRunScan = useCallback(
     async ({
@@ -721,6 +876,7 @@ export function ScratchSidebarSeo({
       patchPostData = {},
       mergedBlocks,
       createRedirect = false,
+      dedupeThemeSchema = false,
       oldHandle = "",
       baseMessage = "",
     }) => {
@@ -736,6 +892,7 @@ export function ScratchSidebarSeo({
             patchPostData,
             blocks: mergedBlocks,
             createRedirect,
+            dedupeThemeSchema,
             oldHandle,
             blogHandle:
               mergedPostData.blogHandle ||
@@ -746,15 +903,55 @@ export function ScratchSidebarSeo({
         if (syncData?.shopifySynced) {
           syncMsg = `${syncMsg} (Saved to DB & synced to Shopify)`;
           await new Promise((r) => setTimeout(r, 600));
+        } else if (syncData?.dbSaved && syncData?.shopifyWarning) {
+          syncMsg = `${syncMsg} (Saved to DB; Shopify: ${syncData.shopifyWarning})`;
         } else if (syncData?.dbSaved) {
           syncMsg = `${syncMsg} (Saved to DB)`;
+        } else if (syncData?.shopifyWarning) {
+          syncMsg = `${syncMsg} (${syncData.shopifyWarning})`;
         }
+
+        let themeSchemaFailed = false;
+        let themeWarning = null;
+        if (syncData?.themeSchemaResult?.patched) {
+          syncMsg = `${syncMsg} — Shopify Theme Article schema guarded automatically`;
+        } else if (
+          dedupeThemeSchema &&
+          syncData?.themeSchemaResult?.alreadyGuarded
+        ) {
+          syncMsg = `${syncMsg} — Theme Liquid guard already active`;
+        } else if (dedupeThemeSchema && syncData?.themeSchemaResult?.warning) {
+          themeSchemaFailed = true;
+          themeWarning = syncData.themeSchemaResult.warning;
+          syncMsg = `${syncMsg} (Theme update skipped: ${themeWarning})`;
+        } else if (dedupeThemeSchema && !syncData?.themeSchemaResult) {
+          themeSchemaFailed = true;
+          themeWarning = "Could not verify theme update from server.";
+        }
+
+        if ((syncData?.dbSaved || syncData?.shopifySynced) && onAuditPersisted) {
+          onAuditPersisted({
+            ...(patchPostData || {}),
+            ...(syncData.blog?._id ? { id: String(syncData.blog._id) } : {}),
+            ...(syncData.shopifyArticle?.title
+              ? { title: syncData.shopifyArticle.title }
+              : {}),
+            ...(syncData.shopifyArticle?.handle
+              ? { handle: syncData.shopifyArticle.handle }
+              : {}),
+            ...(syncData.blog?.bodyHtml
+              ? { bodyHtml: syncData.blog.bodyHtml }
+              : {}),
+            __savedBlocks: mergedBlocks,
+            __markSaved: true,
+          });
+        }
+        return { message: syncMsg, themeSchemaFailed, themeWarning };
       } catch {
-        // Ignore network errors cleanly
+        return { message: syncMsg, themeSchemaFailed: false, themeWarning: null };
       }
-      return syncMsg;
     },
-    []
+    [onAuditPersisted]
   );
 
   const handleInlineLiveUpdate = useCallback(
@@ -778,6 +975,7 @@ export function ScratchSidebarSeo({
       patchPostData = {},
       nextBlocks = null,
       createRedirect = false,
+      dedupeThemeSchema = false,
       oldHandle = "",
       message = "",
     }) => {
@@ -791,19 +989,35 @@ export function ScratchSidebarSeo({
 
         handleInlineLiveUpdate({ patchPostData, nextBlocks });
 
-        const syncMsg = await syncFixToBackend({
+        const syncResult = await syncFixToBackend({
           mergedPostData,
           patchPostData,
           mergedBlocks,
           createRedirect,
+          dedupeThemeSchema,
           oldHandle,
           baseMessage: message || `Saved fix for ${ruleKey}.`,
         });
 
-        setRecentlyFixedKeys((prev) =>
-          prev.includes(ruleKey) ? prev : [...prev, ruleKey]
+        const msgText =
+          typeof syncResult === "string" ? syncResult : syncResult?.message || "";
+        const themeSchemaFailed = Boolean(
+          typeof syncResult === "object" && syncResult?.themeSchemaFailed
         );
-        shopify.toast?.show(syncMsg);
+
+        if (!themeSchemaFailed) {
+          setRecentlyFixedKeys((prev) =>
+            prev.includes(ruleKey) ? prev : [...prev, ruleKey]
+          );
+        }
+        shopify.toast?.show(msgText);
+        if (themeSchemaFailed) {
+          return {
+            keepOpen: true,
+            warning: syncResult.themeWarning,
+          };
+        }
+        return { keepOpen: false };
       } finally {
         setFixingKey(null);
       }
@@ -852,13 +1066,15 @@ export function ScratchSidebarSeo({
           nextBlocks: result.nextBlocks,
         });
 
-        const syncMsg = await syncFixToBackend({
+        const syncResult = await syncFixToBackend({
           mergedPostData,
           patchPostData: result.patchPostData || {},
           mergedBlocks,
           baseMessage:
             result.message || `Applied quick fix for ${item.label || ruleKey}.`,
         });
+        const syncMsg =
+          typeof syncResult === "string" ? syncResult : syncResult?.message || "";
 
         setRecentlyFixedKeys((prev) =>
           prev.includes(ruleKey) ? prev : [...prev, ruleKey]
@@ -910,12 +1126,14 @@ export function ScratchSidebarSeo({
           patchPostData: combinedPatch,
           nextBlocks: curBlocks,
         });
-        const syncMsg = await syncFixToBackend({
+        const syncResult = await syncFixToBackend({
           mergedPostData: curPost,
           patchPostData: combinedPatch,
           mergedBlocks: curBlocks,
           baseMessage: `Applied ${fixedCount} quick fix(es) to your article.`,
         });
+        const syncMsg =
+          typeof syncResult === "string" ? syncResult : syncResult?.message || "";
         setRecentlyFixedKeys((prev) =>
           Array.from(new Set([...prev, ...fixedKeysBatch]))
         );

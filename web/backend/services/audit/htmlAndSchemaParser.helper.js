@@ -331,17 +331,20 @@ export const compileDraftToHtml = ({
   };
 
   const scripts = [];
+  const wrapSchemaScript = (payload) =>
+    `<script type="application/ld+json" author="blog-genus">\n${JSON.stringify(
+      payload,
+      null,
+      2
+    )}\n</script>`;
+
   if (postData.enableArticleSchema !== false) {
-    scripts.push(
-      `<script type="application/ld+json">${JSON.stringify(
-        articleJsonLd
-      )}</script>`
-    );
+    scripts.push(wrapSchemaScript(articleJsonLd));
   }
 
   if (postData.enableBreadcrumbSchema) {
     scripts.push(
-      `<script type="application/ld+json">${JSON.stringify({
+      wrapSchemaScript({
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",
         itemListElement: [
@@ -354,18 +357,18 @@ export const compileDraftToHtml = ({
           },
           { "@type": "ListItem", position: 3, name: articleTitle || "Article", item: syntheticUrl },
         ],
-      })}</script>`
+      })
     );
   }
 
   if (postData.enableSiteNameSchema) {
     scripts.push(
-      `<script type="application/ld+json">${JSON.stringify({
+      wrapSchemaScript({
         "@context": "https://schema.org",
         "@type": "WebSite",
         name: cleanHost.replace(/\.myshopify\.com$/i, ""),
         url: `https://${cleanHost}`,
-      })}</script>`
+      })
     );
   }
 
@@ -378,13 +381,13 @@ export const compileDraftToHtml = ({
       ? postData.sameAs.map((s) => String(s || "").trim()).filter(Boolean)
       : [];
     scripts.push(
-      `<script type="application/ld+json">${JSON.stringify({
+      wrapSchemaScript({
         "@context": "https://schema.org",
         "@type": "Organization",
         name: cleanHost.replace(/\.myshopify\.com$/i, ""),
         url: `https://${cleanHost}`,
         ...(customSameAs.length > 0 ? { sameAs: customSameAs } : {}),
-      })}</script>`
+      })
     );
   }
 
@@ -401,9 +404,7 @@ export const compileDraftToHtml = ({
         },
       })),
     };
-    scripts.push(
-      `<script type="application/ld+json">${JSON.stringify(faqJsonLd)}</script>`
-    );
+    scripts.push(wrapSchemaScript(faqJsonLd));
   }
 
   const rawBodyHtml =
@@ -586,20 +587,60 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
   const mainText = contentContainer.text().replace(/\s+/g, " ").trim();
   const wordCount = mainText ? mainText.split(/\s+/).filter(Boolean).length : 0;
 
-  // Headings
   const h1List = $("h1")
     .map((_, el) => $(el).text().replace(/\s+/g, " ").trim())
     .get();
 
+  const resolveParentSelector = (el) => {
+    const ancestors = $(el).parents().get().slice(0, 4);
+    for (const parent of ancestors) {
+      const pTag = (parent.tagName || "").toLowerCase();
+      if (!pTag || pTag === "body" || pTag === "html") break;
+      const pId = ($(parent).attr("id") || "").trim();
+      const pCls = ($(parent).attr("class") || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(".");
+      if (pId) return `${pTag}#${pId}`;
+      if (pCls) return `${pTag}.${pCls}`;
+      if (pTag === "localization-form" || pTag === "header" || pTag === "footer" || pTag === "nav") {
+        return pTag;
+      }
+    }
+    return "";
+  };
+
   const headingElements = $("h1, h2, h3, h4, h5, h6").get();
   const headings = [];
   let prevLevel = 0;
+  let seenH1 = false;
   for (const el of headingElements) {
     const tagName = (el.tagName || "").toUpperCase();
     const level = parseInt(tagName.slice(1), 10);
     const text = $(el).text().replace(/\s+/g, " ").trim();
+    const className = ($(el).attr("class") || "").trim();
+    const id = ($(el).attr("id") || "").trim();
+    const parentSelector = resolveParentSelector(el);
+    const location =
+      $(el).closest("article, .article-template__content, .rte").length > 0
+        ? "article"
+        : "theme";
+    if (level === 1) seenH1 = true;
+    const beforeH1 = !seenH1 && level > 1;
     const isSequence = prevLevel === 0 || level <= prevLevel + 1;
-    headings.push({ tagName, level, text, isSequence });
+    headings.push({
+      tagName,
+      level,
+      text,
+      className,
+      id,
+      parentSelector,
+      location,
+      beforeH1,
+      isSequence,
+    });
     prevLevel = level;
   }
 
@@ -623,14 +664,49 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     const src = ($(el).attr("src") || $(el).attr("data-src") || "").trim();
     if (!src || src.startsWith("data:image/gif;base64")) return;
     const alt = $(el).attr("alt");
-    const width = $(el).attr("width") || "";
-    const height = $(el).attr("height") || "";
+    const hasAltAttr = alt !== undefined;
+    const width = ($(el).attr("width") || "").trim();
+    const height = ($(el).attr("height") || "").trim();
+    const className = ($(el).attr("class") || "").trim();
+    const id = ($(el).attr("id") || "").trim();
+    const loading = ($(el).attr("loading") || "").trim();
+    const parentSelector = resolveParentSelector(el);
+    const location =
+      $(el).closest("article, .article-template__content, .rte, .spb-item").length > 0
+        ? "article"
+        : "theme";
+
+    let resolvedSrc = src;
+    try {
+      resolvedSrc = new URL(src, finalUrl).toString();
+    } catch {
+      // keep raw src
+    }
+
+    const shortSrc = src.length > 90 ? `${src.slice(0, 87)}...` : src;
+    const tagParts = ["<img"];
+    if (id) tagParts.push(`id="${id}"`);
+    if (className) tagParts.push(`class="${className}"`);
+    tagParts.push(`src="${shortSrc}"`);
+    if (hasAltAttr) tagParts.push(`alt="${alt.trim()}"`);
+    if (width) tagParts.push(`width="${width}"`);
+    if (height) tagParts.push(`height="${height}"`);
+    if (loading) tagParts.push(`loading="${loading}"`);
+    const rawTag = `${tagParts.join(" ")}>`;
+
     images.push({
       src,
+      resolvedSrc,
       alt: alt === undefined ? null : alt.trim(),
-      hasAltAttr: alt !== undefined,
+      hasAltAttr,
       width,
       height,
+      className,
+      id,
+      loading,
+      parentSelector,
+      location,
+      rawTag,
     });
   });
 
@@ -681,12 +757,22 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
   // JSON-LD Structured Data
   const jsonLdNodes = [];
   const jsonLdErrors = [];
+  const jsonLdSourceMap = new WeakMap();
   $('script[type="application/ld+json" i]').each((_, el) => {
     const raw = $(el).html();
     if (!raw || !raw.trim()) return;
+    const scriptAuthor = ($(el).attr("author") || "").trim().toLowerCase();
+    const isBlogGenius =
+      scriptAuthor === "blog-genus" || scriptAuthor === "blog-genius";
     try {
       const parsed = JSON.parse(raw);
-      jsonLdNodes.push(...flattenJsonLdNodes(parsed));
+      const flattened = flattenJsonLdNodes(parsed);
+      for (const node of flattened) {
+        if (node && typeof node === "object") {
+          jsonLdSourceMap.set(node, isBlogGenius ? "blog-genius" : "theme");
+        }
+      }
+      jsonLdNodes.push(...flattened);
     } catch (err) {
       jsonLdErrors.push(err.message);
     }
@@ -697,6 +783,11 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
       ["article", "blogposting", "newsarticle", "techarticle"].includes(t)
     )
   );
+  const articleSchemaSources = articleNodes.map((n) => ({
+    type: Array.isArray(n["@type"]) ? n["@type"].join(", ") : n["@type"] || "Article",
+    headline: n.headline || n.name || "",
+    source: jsonLdSourceMap.get(n) || "theme",
+  }));
   const articleNode =
     articleNodes.find(
       (n) =>
@@ -890,6 +981,8 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     jsonLdNodes,
     jsonLdErrors,
     articleNode,
+    articleNodes,
+    articleSchemaSources,
     productNode,
     faqNode,
     breadcrumbNode,
