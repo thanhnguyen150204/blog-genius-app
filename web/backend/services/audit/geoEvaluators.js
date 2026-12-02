@@ -7,7 +7,7 @@ export const CORE6_GEO_WEIGHTS = {
   postRefreshed: 10,
 };
 
-export const FULL13_GEO_WEIGHTS = {
+export const FULL_GEO_WEIGHTS = {
   aiCrawlers: 18,
   ai_meta_directives: 4,
   ssr_html_readability: 7,
@@ -26,6 +26,9 @@ export const FULL13_GEO_WEIGHTS = {
   question_headings: 1,
   comparison_transparency: 5,
 };
+
+// Backwards-compatible alias for existing imports
+export const FULL13_GEO_WEIGHTS = FULL_GEO_WEIGHTS;
 
 const makeGeoItem = ({
   key,

@@ -26,7 +26,7 @@ const PAGE_TYPE_OPTIONS = [
 ];
 
 const SCORING_MODE_OPTIONS = [
-  { label: "Full GEO (13 Criteria - 100%)", value: "full" },
+  { label: "Full GEO (16–17 Criteria - 100%)", value: "full" },
   { label: "Core 6 GEO Criteria", value: "core6" },
 ];
 
@@ -128,7 +128,7 @@ export default function Research() {
   return (
     <Page
       title="SEO & GEO URL Scanner"
-      subtitle="Scan any URL directly using your self-hosted SEO (36 rules) and GEO (13 rules) audit engine."
+      subtitle="Scan any URL directly using your self-hosted SEO (37 rules) and GEO (16–17 rules) audit engine."
     >
       <Layout>
         <Layout.Section>

@@ -1,7 +1,7 @@
 // web/graphql/constants/prompts/titlePrompts.js
 
 export const TITLE_SYSTEM_PROMPT =
-  "Bạn là chuyên gia SEO & GEO viết tiêu đề bài blog thương mại điện tử tối ưu CTR và chuẩn độ dài Google SERP (32-55 ký tự để cộng thêm tên cửa hàng vẫn không bị cắt). Chỉ xuất đúng 1 dòng tiêu đề, không giải thích, không mở đầu.";
+  "Bạn là chuyên gia SEO & GEO viết Google Title Link bài blog thương mại điện tử: mô tả trung thực giá trị hữu ích, tự nhiên, không nhồi nhét hay lặp từ khóa, dài 32-55 ký tự (cộng tên cửa hàng vẫn <= 600px). Chỉ xuất đúng 1 dòng tiêu đề, không giải thích, không mở đầu.";
 
 function isVietnameseLanguage(language = "") {
   const lower = String(language || "").toLowerCase();
@@ -29,10 +29,10 @@ export function GENERATE_SINGLE_TITLE_PROMPT({
   if (mode === "optimize-seo" && currentTitle) {
     if (isVi) {
       return [
-        "Nhiệm vụ: Viết lại tiêu đề SEO ngắn gọn chuẩn Google SERP (32-52 ký tự để cộng thêm ' - StoreName' vẫn dưới 60-65 ký tự, chứa từ khóa chính ngay phần đầu).",
+        "Nhiệm vụ: Viết lại Google Title Link chuẩn SEO (32-52 ký tự để cộng thêm ' - StoreName' vẫn dưới ~600px; nêu đúng giá trị cốt lõi, đặt từ khóa chính tự nhiên ở phần đầu, tránh nhồi nhét, lặp từ hay giật tít sai sự thật).",
         `Tiêu đề gốc: "${currentTitle}"`,
         `Từ khóa chính: "${keyword}"`,
-        secText ? `Từ khóa phụ: ${secText}` : "",
+        secText ? `Từ khóa phụ ngữ nghĩa: ${secText}` : "",
         contentSummary ? `Tóm tắt: ${contentSummary.slice(0, 200)}` : "",
         angleHint ? `Phong cách tiếp cận: ${angleHint}` : "",
         `Giọng văn: ${toneOfVoice}`,
@@ -43,10 +43,10 @@ export function GENERATE_SINGLE_TITLE_PROMPT({
     }
 
     return [
-      "Task: Rewrite the blog SEO title to fit Google SERP cleanly (strictly 32-52 characters so storefront brand suffix still fits <= 600px; include primary keyword early).",
+      "Task: Rewrite the Google Title Link cleanly (strictly 32-52 characters so storefront brand suffix stays <= 600px; reflect real article value accurately, place primary topic early without keyword stuffing, duplicate words, or misleading clickbait).",
       `Original title: "${currentTitle}"`,
       `Primary keyword: "${keyword}"`,
-      secText ? `Secondary keywords: ${secText}` : "",
+      secText ? `Semantic secondary terms: ${secText}` : "",
       contentSummary ? `Summary: ${contentSummary.slice(0, 200)}` : "",
       angleHint ? `Style angle: ${angleHint}` : "",
       `Language: ${language}`,
@@ -59,26 +59,26 @@ export function GENERATE_SINGLE_TITLE_PROMPT({
 
   if (isVi) {
     return [
-      "Nhiệm vụ: Tạo 1 tiêu đề bài blog hấp dẫn, chuẩn SEO & GEO.",
+      "Nhiệm vụ: Tạo 1 Google Title Link bài blog rõ ràng, hữu ích cho người đọc và chuẩn SEO & GEO.",
       `Từ khóa chính: "${keyword}"`,
-      secText ? `Từ khóa phụ: ${secText}` : "",
+      secText ? `Từ khóa phụ ngữ nghĩa: ${secText}` : "",
       "Ngôn ngữ: Vietnamese",
       angleHint ? `Phong cách tiếp cận: ${angleHint}` : "",
       `Giọng văn: ${toneOfVoice}`,
-      "Chỉ xuất 1 dòng tiêu đề duy nhất (32-55 ký tự), chứa từ khóa chính.",
+      "Chỉ xuất 1 dòng tiêu đề duy nhất (32-55 ký tự), nêu đúng trọng tâm bài viết, chứa từ khóa chính tự nhiên (không nhồi nhét hay lặp từ).",
     ]
       .filter(Boolean)
       .join("\n");
   }
 
   return [
-    "Task: Write 1 SEO blog post title containing the primary keyword.",
+    "Task: Write 1 helpful, people-first Google Title Link containing the primary keyword naturally.",
     `Primary keyword: "${keyword}"`,
-    secText ? `Secondary keywords: ${secText}` : "",
+    secText ? `Semantic secondary terms: ${secText}` : "",
     angleHint ? `Style angle: ${angleHint}` : "",
     `Language: ${language}`,
     `Tone: ${toneOfVoice}`,
-    "Output ONLY 1 concise title line (32-55 characters), no explanation.",
+    "Requirements: 32-55 characters (concise for SERP pixel width), accurate without keyword stuffing or clickbait. Output ONLY 1 title line with no explanation.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -94,7 +94,7 @@ export function GENERATE_TITLES_CLOUD_JSON_PROMPT(params = {}) {
 
   return `${GENERATE_SINGLE_TITLE_PROMPT(params)}
 
-Instead of 1 title, return ONLY a valid JSON object with ${requestedCount} diverse SEO-optimized title candidates in "${params.language || "English(US)"}" (each strictly 32-${maxTarget} characters long and containing the primary keyword "${params.keyword}"):
+Instead of 1 title, return ONLY a valid JSON object with ${requestedCount} diverse, distinct-angle Google Title Link candidates in "${params.language || "English(US)"}" (each 32-${maxTarget} characters long, zero keyword stuffing, naturally covering "${params.keyword}"):
 {
   "titles": [
 ${placeholders}

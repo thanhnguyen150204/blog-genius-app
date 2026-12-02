@@ -116,9 +116,14 @@ const fetchCoreWebVitals = async (targetUrl) => {
     if (!lh) return null;
     const perfScore = Math.round((lh.categories?.performance?.score || 0) * 100);
     const audits = lh.audits || {};
+    const fieldInpMs =
+      json?.loadingExperience?.metrics?.INTERACTION_TO_NEXT_PAINT_MS?.percentile ??
+      audits["interaction-to-next-paint"]?.numericValue ??
+      null;
     return {
       performanceScore: perfScore,
       lcpMs: audits["largest-contentful-paint"]?.numericValue ?? null,
+      inpMs: fieldInpMs,
       cls: audits["cumulative-layout-shift"]?.numericValue ?? null,
       tbtMs: audits["total-blocking-time"]?.numericValue ?? null,
       fcpMs: audits["first-contentful-paint"]?.numericValue ?? null,
@@ -854,7 +859,7 @@ export const evaluateSeoCriteria = async ({
       lostScore: 3,
       msgPass: `${externalLinks.length} external link(s) within healthy range`,
       msgFail: `Too many external links (${externalLinks.length} >= 100)`,
-      hint: "Keep outbound links focused and authoritative (< 100 links per page).",
+      hint: "Keep outbound links focused and authoritative (< 100 links per page), and add rel=\"nofollow\" for untrusted or sponsored destinations.",
     })
   );
 
@@ -1004,8 +1009,9 @@ export const evaluateSeoCriteria = async ({
 
   if (cwvResult) {
     const lcpOk = cwvResult.lcpMs == null || cwvResult.lcpMs <= 2500;
+    const inpOk = cwvResult.inpMs == null || cwvResult.inpMs <= 200;
     const clsOk = cwvResult.cls == null || cwvResult.cls <= 0.1;
-    const cwvPass = cwvResult.performanceScore >= 80 && lcpOk && clsOk;
+    const cwvPass = cwvResult.performanceScore >= 80 && lcpOk && inpOk && clsOk;
     criteria.push(
       makeSeoItem({
         key: "core_web_vitals",
@@ -1013,8 +1019,8 @@ export const evaluateSeoCriteria = async ({
         passed: cwvPass,
         bucket: "other",
         lostScore: 5,
-        msgPass: `Performance ${cwvResult.performanceScore}/100 (LCP <= 2.5s, CLS <= 0.1)`,
-        msgFail: `Low CWV / Performance (${cwvResult.performanceScore}/100${!lcpOk ? `, LCP ${(cwvResult.lcpMs / 1000).toFixed(1)}s > 2.5s` : ""}${!clsOk ? `, CLS ${cwvResult.cls} > 0.1` : ""})`,
+        msgPass: `Performance ${cwvResult.performanceScore}/100 (LCP <= 2.5s${cwvResult.inpMs != null ? `, INP ${Math.round(cwvResult.inpMs)}ms` : ""}, CLS <= 0.1)`,
+        msgFail: `Low CWV / Performance (${cwvResult.performanceScore}/100${!lcpOk ? `, LCP ${(cwvResult.lcpMs / 1000).toFixed(1)}s > 2.5s` : ""}${!inpOk ? `, INP ${Math.round(cwvResult.inpMs)}ms > 200ms` : ""}${!clsOk ? `, CLS ${cwvResult.cls} > 0.1` : ""})`,
         hint: "Google evaluates Core Web Vitals at the 75th percentile of real users: LCP <= 2.5s, INP <= 200ms, CLS <= 0.1.",
       })
     );

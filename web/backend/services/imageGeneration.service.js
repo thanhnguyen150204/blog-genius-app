@@ -197,16 +197,18 @@ export async function generateFeaturedImageService({
   const cleanUserPrompt = hasUserCustomPrompt ? userPrompt.trim() : "";
   const excludedSet = new Set(Array.isArray(excludeUrls) ? excludeUrls.filter(Boolean) : []);
 
-  // Stage 1: Ask Gemini AI to generate specific photography search queries for this exact blog topic
+  // Stage 1: Ask Gemini AI to generate specific photography search queries and Google SEO alt text
   let searchQueries = [];
   let visualPrompt = cleanUserPrompt || topic;
+  let descriptiveAltText = "";
 
   if (apiKey) {
-    const queryPrompt = `You are a photo editor finding a real, clean, aesthetic 16:9 featured photograph for a blog post.
-Blog title: "${topic}"
+    const queryPrompt = `You are a photo editor finding a crisp, high-resolution, clean 16:9 featured photograph aligned with Google SEO Starter Guide and AI Overviews visual quality standards.
+Blog title / context: "${topic}"
 ${cleanUserPrompt ? `Additional visual direction: "${cleanUserPrompt}"` : ""}
 
-Write 2 specific English photography search queries (3-6 words each) that will find authentic, attractive real-world photographs matching this exact blog topic without text overlays.
+Write 2 specific English photography search queries (3-6 words each) that will find sharp, authentic real-world photographs matching this exact subject without overlaid text banners or watermarks.
+Also write concise, descriptive altText (<=125 characters, matching the language of "${topic}") describing what a clear photo of this topic depicts without keyword stuffing.
 Examples:
 - For "VietNam gifts for friends": ["traditional Vietnamese souvenirs handicrafts aesthetic", "Vietnam silk lanterns ceramic tea gift"]
 - For "Mother and baby clothes": ["organic cotton baby clothes flatlay", "mother holding baby soft outfit"]
@@ -214,10 +216,11 @@ Examples:
 Return ONLY JSON:
 {
   "queries": ["query 1", "query 2"],
-  "visualDescription": "1-sentence description of the photo"
+  "visualDescription": "1-sentence editorial description of the scene",
+  "altText": "Descriptive, natural accessibility alt text (<=125 chars)"
 }`;
 
-    const parsed = await callGeminiJson(queryPrompt, apiKey, 160);
+    const parsed = await callGeminiJson(queryPrompt, apiKey, 200);
     if (parsed && Array.isArray(parsed.queries) && parsed.queries.length > 0) {
       searchQueries = parsed.queries
         .map((q) => String(q || "").trim())
@@ -226,6 +229,9 @@ Return ONLY JSON:
     }
     if (parsed?.visualDescription) {
       visualPrompt = String(parsed.visualDescription).trim();
+    }
+    if (parsed?.altText) {
+      descriptiveAltText = String(parsed.altText).trim().slice(0, 125);
     }
   }
 
@@ -273,7 +279,7 @@ ${cleanUserPrompt ? `Visual preference: "${cleanUserPrompt}"` : ""}
 Candidate photographs:
 ${listText}
 
-Choose the top 5 indices (0 to ${candidates.length - 1}) that most accurately and attractively depict "${topic}" as a clean editorial/lifestyle photograph (avoid product-only white-background cutouts if a richer scene exists, and avoid images likely to have text banners).
+Choose the top 5 indices (0 to ${candidates.length - 1}) that depict "${topic}" as a sharp, clean editorial/lifestyle photograph suitable for placement near article text (prioritize clear authentic composition without text banners, watermarks, or distracting white cutouts).
 Return ONLY JSON:
 { "bestIndices": [0, 1, 2, 3, 4] }`;
 
@@ -327,10 +333,15 @@ Return ONLY JSON:
   const finalFallbackUrl =
     primaryPhoto?.cdnBackupUrl || secondaryPhoto?.url || finalImageUrl;
 
+  const resolvedAltText = (
+    descriptiveAltText ||
+    (visualPrompt && visualPrompt !== topic ? visualPrompt.slice(0, 125) : topic)
+  ).trim();
+
   return {
     imageUrl: finalImageUrl,
     fallbackUrl: finalFallbackUrl,
     prompt: visualPrompt,
-    altText: topic,
+    altText: resolvedAltText,
   };
 }
