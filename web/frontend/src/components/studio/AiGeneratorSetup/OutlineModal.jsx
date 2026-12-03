@@ -186,12 +186,20 @@ export function OutlineModal({
         body: JSON.stringify({
           brief: {
             keyword: cleanTitle,
-            secondary_keywords: Array.isArray(keywords) ? keywords : [cleanKeywords],
+            primary_keyword: briefContext?.primary_keyword || cleanTitle,
+            secondary_keywords: Array.isArray(keywords)
+              ? keywords
+              : cleanKeywords
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
             search_intent: briefContext?.search_intent || "Informational",
             target_audience: briefContext?.target_audience || "General Readers",
             tone_of_voice: briefContext?.tone_of_voice || "Professional & Informative",
             writing_style: briefContext?.writing_style || "Informative",
+            complexity: briefContext?.complexity || "Default",
             language: briefContext?.language || "English(US)",
+            business_desc: briefContext?.business_desc || "",
             target_word_count: briefContext?.target_word_count || 1800,
             referenceContext: briefContext?.referenceContext || "",
           },

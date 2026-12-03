@@ -66,7 +66,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         setErrors((prev) => ({ ...prev, keywords: false }));
       }
       if (initialBrief.seo_meta?.h1_title) {
-        setTitle((prev) => prev || initialBrief.seo_meta.h1_title);
+        setTitle(initialBrief.seo_meta.h1_title);
         setErrors((prev) => ({ ...prev, title: false }));
       }
       if (initialBrief.business_desc) {
@@ -83,6 +83,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       }
       if (initialBrief.recommended_tone) {
         setVoiceTone(initialBrief.recommended_tone);
+      }
+      if (initialBrief.recommended_complexity) {
+        setComplexity(initialBrief.recommended_complexity);
+      }
+      if (initialBrief.featured_image_prompt) {
+        setFeaturedImagePrompt(initialBrief.featured_image_prompt);
       }
     }
   }, [initialBrief]);
@@ -199,6 +205,15 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
           )
           .join("\n")}`
       );
+    } else if (
+      Array.isArray(initialBrief?.eeat_and_media_plan?.store_products) &&
+      initialBrief.eeat_and_media_plan.store_products.length > 0
+    ) {
+      sections.push(
+        `Matched Shopify Store Products (integrate naturally when relevant):\n${initialBrief.eeat_and_media_plan.store_products
+          .map((p) => `- ${p.title}${p.url ? ` (${p.url})` : ""}`)
+          .join("\n")}`
+      );
     }
 
     if (Array.isArray(initialBrief?.key_talking_points) && initialBrief.key_talking_points.length > 0) {
@@ -277,6 +292,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
     tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
     writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
+    complexity: complexity && complexity !== "Default" ? complexity : initialBrief?.recommended_complexity || "Default",
     language,
     business_desc: businessDesc,
     target_word_count: initialBrief?.target_word_count || 1800,
@@ -359,6 +375,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
             tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
             writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
+            complexity: complexity && complexity !== "Default" ? complexity : initialBrief?.recommended_complexity || "Default",
             language,
             business_desc: businessDesc,
             referenceContext: buildBriefReferenceContext(),
@@ -452,6 +469,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         imageSize: "original",
         seoTitle: resolvedSeoTitle,
         metaDescription: resolvedMetaDesc,
+        excerpt: initialBrief?.excerpt || resolvedMetaDesc,
         handle: resolvedHandle,
         internalLinks: storeLinks,
         tableOfContents: {

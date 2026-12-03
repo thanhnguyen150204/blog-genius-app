@@ -14,7 +14,9 @@ export const GENERATE_SECTION_CACHE_CONTEXT = (brief = {}) => `=== 2. GLOBAL ART
 - Secondary Keywords: ${Array.isArray(brief.secondary_keywords) ? brief.secondary_keywords.join(", ") : ""}
 - Search Intent: ${brief.dominant_intent || brief.search_intent || "Informational"}
 - Target Audience: "${brief.target_audience || "General Readers"}"
-- Writing Style & Tone: ${brief.writing_style || "Informative"} / ${brief.tone_of_voice || "Professional & Informative"}
+- Writing Style & Tone: ${brief.writing_style || "Informative"} / ${brief.tone_of_voice || "Professional & Informative"}${
+  brief.complexity && brief.complexity !== "Default" ? ` (${brief.complexity} reading complexity)` : ""
+}
 - Output Language: ${brief.language || "Match the language of the Section Title"}${
   brief.business_desc ? `\n- Brand / Store Context: ${brief.business_desc}` : ""
 }${

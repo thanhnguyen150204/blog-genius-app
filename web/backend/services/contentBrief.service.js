@@ -38,6 +38,39 @@ const VALID_TONES = [
   "Formal",
   "Conversational",
 ];
+// Strictly aligned with COMPLEXITIES dropdown in Studio (AiStyleToneSettings.jsx)
+const VALID_COMPLEXITIES = ["Default", "Simple", "Complex"];
+
+const BRIEF_SYSTEM_INSTRUCTION = `You are a Principal SEO & GEO Content Strategist creating an actionable, Studio-ready Content Brief for a Shopify e-commerce blog, strictly aligned with Google Search Central (AI Optimization Guide, AI Features, Creating Helpful Content, SEO Starter Guide, Title Link, Snippet, Core Web Vitals, Scaled Content Abuse policy) and Princeton GEO research (arXiv:2311.09735).
+
+Return ONLY valid JSON matching the exact schema.
+
+CRITICAL QUALITY, SEO & GEO RULES:
+1. ZERO FABRICATED STATS: NEVER invent percentages, sample sizes, battery specs, prices, clinical studies, or certifications from memory.
+2. NO COMPETITOR PROMOTION: When extracting price ranges, specs, or benchmarks from third-party retailer/marketplace listings (e.g., Điện máy XANH, CellphoneS, FPT Shop, Shopee, Lazada, Amazon, BestBuy), frame them neutrally as general market reference ranges — NEVER write a talking point that promotes or tells readers to buy from a competitor store.
+3. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source lists multiple product models, strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across models!
+4. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
+5. KEY TALKING POINTS: Provide 4 well-structured "key_talking_points" (prefer 2+ grounded citations when [Sx] contains real facts/specs, plus 1-2 practical E-E-A-T editorial strategy points).
+6. GOOGLE TITLE LINK, SNIPPET, EXCERPT & VISUAL ASSETS ("seo_meta", "excerpt", "featured_image_prompt"):
+   - "seo_title": 32-52 characters (strictly <= 52 chars so Shopify ' - StoreName' stays under 600px), primary keyword naturally placed early, zero keyword stuffing.
+   - "h1_title": 35-65 characters (<= 70 max), aligned in topic/wording with "seo_title" so Google preserves the Title Link.
+   - "meta_description": 120-158 characters, concise human-readable summary snippet (NEVER a comma-separated keyword list).
+   - "url_slug": lowercase ASCII hyphenated slug with meaningful words (e.g. "cach-chon-ao-khoac-chong-nuoc"), no accents or underscores.
+   - "image_alt_text": <= 125 chars, descriptive real-world scene alt text without keyword stuffing.
+   - "excerpt": 90-180 chars, crisp 1-2 sentence editorial blog summary for Shopify article cards.
+   - "featured_image_prompt": <= 180 chars in concise visual English describing a clean 16:9 photorealistic editorial hero image matching the topic, with NO text/watermarks/logos.
+7. PRINCETON GEO AUTHORITY SIGNALS ("princeton_geo_signals" - arXiv:2311.09735):
+   - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose.
+   - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats).
+8. HELPFUL CONTENT, ORIGINALITY, MEDIA & FRESHNESS ("eeat_and_media_plan" - Google AI Optimization Guide, Creating Helpful Content, SEO Starter Guide):
+   - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs, AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler or simply rewrite what others published).
+   - "media_recommendations": where to place crisp high-res photos (with descriptive alt text) or walkthrough videos near relevant paragraphs (supporting Core Web Vitals: lightweight HTML, explicit image dimensions, LCP <= 2.5s, INP < 200ms, CLS < 0.1).
+   - "internal_link_topics": 2-3 specific internal link targets (use real Shopify store blog/product paths from SHOPIFY STORE CONTEXT when provided, otherwise descriptive anchor-text topic targets) plus reminder to use rel="nofollow" on untrusted external links.
+   - "anti_cannibalization_note": confirm consolidating selected queries into one comprehensive pillar page (avoiding Google Scaled Content Abuse); if SHOPIFY STORE CONTEXT flags an overlapping existing post, advise updating/canonicalizing or differentiating clearly.
+   - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (or removed if outdated) and remind to keep spelling & grammar spotless.
+9. ADAPTIVE INPUT HANDLING: Follow the Request Input Mode (single_keyword vs multi_keyword_cluster) and Context Availability directives in the user message.
+10. STRICT ENUM ALIGNMENT: Pick strictly from allowed enums: "dominant_intent", "funnel_stage", "recommended_content_type", "recommended_style", "recommended_tone", "recommended_complexity".
+11. LANGUAGE RULE: Keep prose fields strictly in the requested Target Output Language (except "url_slug" ASCII and "featured_image_prompt" clean visual English).`;
 
 const CONTENT_BRIEF_JSON_SCHEMA = {
   type: "object",
@@ -50,7 +83,10 @@ const CONTENT_BRIEF_JSON_SCHEMA = {
     "recommended_content_type",
     "recommended_style",
     "recommended_tone",
+    "recommended_complexity",
     "target_audience",
+    "excerpt",
+    "featured_image_prompt",
     "seo_meta",
     "key_talking_points",
     "geo_blueprint",
@@ -67,7 +103,10 @@ const CONTENT_BRIEF_JSON_SCHEMA = {
     recommended_content_type: { type: "string", enum: VALID_CONTENT_TYPES },
     recommended_style: { type: "string", enum: VALID_STYLES },
     recommended_tone: { type: "string", enum: VALID_TONES },
+    recommended_complexity: { type: "string", enum: VALID_COMPLEXITIES },
     target_audience: { type: "string" },
+    excerpt: { type: "string" },
+    featured_image_prompt: { type: "string" },
     seo_meta: {
       type: "object",
       additionalProperties: false,
@@ -190,6 +229,7 @@ function intentToDefaults(intent) {
         recommended_content_type: "Buyer's guide",
         recommended_style: "Analytical",
         recommended_tone: "Authoritative",
+        recommended_complexity: "Default",
       };
     case "Transactional":
       return {
@@ -197,6 +237,7 @@ function intentToDefaults(intent) {
         recommended_content_type: "Buyer's guide",
         recommended_style: "Persuasive",
         recommended_tone: "Authoritative",
+        recommended_complexity: "Simple",
       };
     case "Navigational":
       return {
@@ -204,6 +245,7 @@ function intentToDefaults(intent) {
         recommended_content_type: "Informational",
         recommended_style: "Conversational",
         recommended_tone: "Friendly",
+        recommended_complexity: "Simple",
       };
     default:
       return {
@@ -211,6 +253,7 @@ function intentToDefaults(intent) {
         recommended_content_type: "Informational",
         recommended_style: "Informative",
         recommended_tone: "Friendly",
+        recommended_complexity: "Default",
       };
   }
 }
@@ -405,8 +448,11 @@ async function retrieveGroundingEvidence({ primaryKeyword, niche, language, pref
     serperActive ? Promise.resolve([]) : fetchGoogleNewsRss(topicAnchor, language, 4),
   ]);
 
+const LOW_AUTHORITY_HOST_REGEX = /(youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com|pinterest\.|voz\.vn|reddit\.com|quora\.com)/i;
+const MARKETPLACE_HOST_REGEX = /(shopee\.vn|lazada\.vn|tiki\.vn|sendo\.vn|amazon\.com|ebay\.com|aliexpress\.com)/i;
+
   const serperSources = [
-    ...(serperBundle.organic || []).slice(0, 7),
+    ...(serperBundle.organic || []).slice(0, 8),
     ...(serperBundle.peopleAlsoAsk || [])
       .filter((p) => p?.url)
       .map((p) => ({
@@ -417,14 +463,27 @@ async function retrieveGroundingEvidence({ primaryKeyword, niche, language, pref
       })),
   ];
 
-  const rawSources = [
+  const relevantSources = [
     ...serperSources,
     ...newsRes,
     ...openAlexRes,
     ...wikiRes,
-  ].filter((src) => isSourceRelevantToTopic(src, primaryKeyword, niche, academicQuery));
+  ].filter(
+    (src) =>
+      src?.url &&
+      !LOW_AUTHORITY_HOST_REGEX.test(String(src.url)) &&
+      isSourceRelevantToTopic(src, primaryKeyword, niche, academicQuery)
+  );
 
-  // Keep up to 7 cleanest sources so Gemini never confuses source_id blocks
+  // Prefer editorial/news/official/academic sources over raw marketplaces
+  const editorialSources = relevantSources.filter((s) => !MARKETPLACE_HOST_REGEX.test(String(s.url)));
+  const marketplaceSources = relevantSources.filter((s) => MARKETPLACE_HOST_REGEX.test(String(s.url)));
+  const rawSources =
+    editorialSources.length >= 2
+      ? [...editorialSources, ...marketplaceSources.slice(0, 1)]
+      : [...editorialSources, ...marketplaceSources.slice(0, 2)];
+
+  // Keep up to 7 cleanest sources so the LLM never confuses source_id blocks
   const deduped = [];
   const seenUrls = new Set();
   for (const src of rawSources) {
@@ -435,12 +494,11 @@ async function retrieveGroundingEvidence({ primaryKeyword, niche, language, pref
     if (deduped.length >= 7) break;
   }
 
-  const nonArticleHosts = /(youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com)/i;
   let deepBudget = 5;
   const shouldDeepExtract = (src) => {
     if (deepBudget <= 0) return false;
     if (src.origin === "openalex_academic") return false;
-    if (nonArticleHosts.test(String(src.url || ""))) return false;
+    if (LOW_AUTHORITY_HOST_REGEX.test(String(src.url || ""))) return false;
     deepBudget -= 1;
     return true;
   };
@@ -713,6 +771,16 @@ function buildFallbackGroundedBrief({
     target_audience: isEn
       ? `Readers and shoppers researching reliable guidance and comparisons for ${primaryKeyword}.`
       : `Khách hàng và độc giả đang tìm hiểu thông tin đáng tin cậy để lựa chọn hoặc sử dụng ${primaryKeyword}.`,
+    excerpt: clampTextLength(
+      isEn
+        ? `Practical buying criteria, real-world trade-offs, and verified specs to help you choose ${primaryKeyword}.`
+        : `Tổng hợp tiêu chí chọn mua thực tế, thông số kiểm chứng và kinh nghiệm dùng ${primaryKeyword} hiệu quả.`,
+      180
+    ),
+    featured_image_prompt: clampTextLength(
+      `Photorealistic 16:9 editorial studio photograph showcasing ${primaryKeyword} in natural clean lighting, modern home or lifestyle backdrop, crisp detail, zero overlaid text`,
+      180
+    ),
     seo_meta: {
       seo_title: clampTextLength(baseTitle, 52),
       h1_title: clampTextLength(baseTitle, 65),
@@ -887,46 +955,28 @@ export async function generateGroundedContentBrief({
           ? `\n=== SHOPIFY STORE CONTEXT ===\n${storeContextLines.join("\n\n")}\n`
           : "";
 
-      const sysInstruction = `You are a Principal SEO & GEO Content Strategist creating an actionable, Studio-ready Content Brief for a Shopify e-commerce blog, strictly aligned with Google Search Central (AI Optimization Guide, AI Features, Helpful Content, SEO Starter Guide, Title Link, Snippet, Core Web Vitals, Scaled Content Abuse policy) and Princeton GEO research (arXiv:2311.09735).
+      const hasBiz = Boolean(String(business_desc || "").trim());
+      const hasAud = Boolean(String(target_customer || "").trim());
+      const contextMode =
+        hasBiz && hasAud
+          ? "both_provided"
+          : hasBiz
+          ? "business_only"
+          : hasAud
+          ? "audience_only"
+          : "none_provided";
 
-Return ONLY valid JSON matching the exact schema.
-
-CRITICAL QUALITY, SEO & GEO RULES:
-1. ZERO FABRICATED STATS: NEVER invent percentages, sample sizes, battery specs, prices, clinical studies, or certifications from memory.
-2. NO COMPETITOR PROMOTION: When extracting price ranges, specs, or benchmarks from third-party retailer/marketplace listings (e.g., Điện máy XANH, CellphoneS, FPT Shop, Shopee, Lazada, Amazon, BestBuy), frame them neutrally as general market reference ranges — NEVER write a talking point that promotes or tells readers to buy from a competitor store.
-3. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block below ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source lists multiple product models, strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across models!
-4. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
-5. Provide 4 well-structured "key_talking_points" (prefer 2+ grounded citations when sources contain real facts/specs, plus 1-2 practical E-E-A-T editorial strategy points).
-6. GOOGLE TITLE LINK, SNIPPET & CLEAN URL ("seo_meta"):
-   - "seo_title": 32-52 characters (strictly <= 52 chars so Shopify ' - StoreName' stays under 600px), primary keyword naturally placed early, zero keyword stuffing.
-   - "h1_title": 35-65 characters (<= 70 max), aligned in topic/wording with "seo_title" so Google preserves the Title Link.
-   - "meta_description": 120-158 characters, concise human-readable summary snippet (NEVER a comma-separated keyword list).
-   - "url_slug": lowercase ASCII hyphenated slug with meaningful words (e.g. "cach-chon-ao-khoac-chong-nuoc"), no accents or underscores.
-   - "image_alt_text": <= 125 chars, descriptive real-world scene alt text without keyword stuffing.
-7. PRINCETON GEO AUTHORITY SIGNALS ("princeton_geo_signals" - arXiv:2311.09735):
-   - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose.
-   - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats).
-8. HELPFUL CONTENT, ORIGINALITY, MEDIA & FRESHNESS ("eeat_and_media_plan" - Google AI Optimization Guide, Creating Helpful Content, SEO Starter Guide):
-   - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs, AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler or simply rewrite what others published).
-   - "media_recommendations": where to place crisp high-res photos (with descriptive alt text) or walkthrough videos near relevant paragraphs (supporting Core Web Vitals: lightweight HTML, explicit image dimensions, LCP <= 2.5s, INP < 200ms, CLS < 0.1).
-   - "internal_link_topics": 2-3 specific internal link targets (use real Shopify store blog/product paths from SHOPIFY STORE CONTEXT when provided, otherwise descriptive anchor-text topic targets) plus reminder to use rel="nofollow" on untrusted external links.
-   - "anti_cannibalization_note": confirm consolidating selected queries into one comprehensive pillar page (avoiding Google Scaled Content Abuse); if SHOPIFY STORE CONTEXT flags an overlapping existing post, advise updating/canonicalizing or differentiating clearly.
-   - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (or removed if outdated) and remind to keep spelling & grammar spotless.
-9. ${
-        isMulti
-          ? `Choose the broadest core keyword from Selected keywords as "primary_keyword", and keep the rest in "secondary_keywords".`
-          : `Keep "${anchorKw}" as "primary_keyword", and choose 3 "secondary_keywords" representing distinct Query Fan-Out sub-angles for Google AI Overviews/AI Mode (e.g., selection criteria, specs/standards, trade-offs, care/usage). Google understands natural synonyms/word forms well, so NEVER pick near-duplicate grammatical variants of "${anchorKw}"${
-              known_intent ? `, and keep "dominant_intent" as "${resolvedIntent}"` : ""
-            }.`
-      }
-10. STRICT ENUM ALIGNMENT: Pick strictly from the allowed English enum lists for "dominant_intent", "funnel_stage", "recommended_content_type", "recommended_style", and "recommended_tone".
-11. All prose content ("target_audience", "seo_meta" except url_slug, "key_talking_points[].point", "geo_blueprint", "princeton_geo_signals", "eeat_and_media_plan", "suggested_cta", and keywords) MUST be in ${targetLangLabel}.`;
+      const keywordDirective = isMulti
+        ? `Input Mode: MULTI-KEYWORD CLUSTER (${selected.length} keywords selected). Choose the broadest core keyword from Selected Keywords as "primary_keyword", keep all other selected keywords in "secondary_keywords", and unify them into one cohesive pillar brief.`
+        : `Input Mode: SINGLE KEYWORD. Keep "${anchorKw}" as "primary_keyword"${
+            known_intent ? ` and keep "dominant_intent" as "${resolvedIntent}"` : ""
+          }. Generate 3 distinct "secondary_keywords" representing Query Fan-Out sub-angles (criteria, specs, comparison, care) without near-duplicate grammatical variants.`;
 
       const selectionSection = isMulti
-        ? `Selected keywords:\n${selected
+        ? `Selected Keywords:\n${selected
             .map((s) => `- ${s.keyword}${s.intent ? ` (${s.intent})` : ""}`)
             .join("\n")}`
-        : `Primary keyword: ${anchorKw}${known_intent ? `\nKnown intent: ${resolvedIntent}` : ""}`;
+        : `Primary Keyword: ${anchorKw}${known_intent ? `\nKnown Intent: ${resolvedIntent}` : ""}`;
 
       const paaText =
         evidence.paaQuestions?.length > 0
@@ -935,11 +985,18 @@ CRITICAL QUALITY, SEO & GEO RULES:
               .join("\n")}`
           : "";
 
-      const userPrompt = `${selectionSection}
+      const userPrompt = `Target Output Language: ${targetLangLabel}
+${keywordDirective}
+Context Availability: ${contextMode}${
+        !hasBiz && !hasAud
+          ? " (infer the ideal reader persona and store-agnostic expert angle directly from search intent and [Sx] sources)"
+          : ""
+      }
+
+${selectionSection}
 ${niche ? `Niche / Topic Context: ${niche}` : ""}
-Language: ${isEn ? "English (US)" : "Vietnamese"}
-${business_desc ? `Business Description: ${business_desc}` : ""}
-${target_customer ? `Target Customer: ${target_customer}` : ""}
+${hasBiz ? `Business Description: ${String(business_desc).trim()}` : ""}
+${hasAud ? `Target Customer: ${String(target_customer).trim()}` : ""}
 ${storeContextBlock}
 === RETRIEVED GROUNDING SOURCES (STRICT WHITELIST) ===
 ${sourcesText}
@@ -947,7 +1004,7 @@ ${paaText}`;
 
       const { parsed, modelUsed, provider } = await callResearchLlmJson({
         prompt: userPrompt,
-        systemInstruction: sysInstruction,
+        systemInstruction: BRIEF_SYSTEM_INSTRUCTION,
         temperature: 0.2,
         timeoutMs: 28000,
         preferredProvider,
@@ -1070,7 +1127,18 @@ ${paaText}`;
       VALID_TONES,
       defaults.recommended_tone
     ),
+    recommended_complexity: pickEnum(
+      synthesized.recommended_complexity,
+      VALID_COMPLEXITIES,
+      defaults.recommended_complexity
+    ),
     target_audience: String(synthesized.target_audience || "").trim(),
+    excerpt: clampTextLength(synthesized.excerpt || seoMeta.meta_description, 190),
+    featured_image_prompt: clampTextLength(
+      synthesized.featured_image_prompt ||
+        `Photorealistic 16:9 editorial photo representing ${primaryKwFinal}, clean studio lighting, no text overlay`,
+      180
+    ),
     seo_meta: seoMeta,
     key_talking_points: verification.key_talking_points,
     geo_blueprint: {

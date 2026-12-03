@@ -6,9 +6,7 @@ import {
   Text,
   Badge,
   Card,
-  Box,
   Banner,
-  List,
   Button,
   Collapsible,
   Divider,
@@ -20,6 +18,37 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
 } from "@shopify/polaris-icons";
+
+const labelStyle = {
+  fontSize: "11px",
+  fontWeight: 600,
+  letterSpacing: "0.04em",
+  textTransform: "uppercase",
+  color: "#6b7280",
+  marginBottom: "4px",
+  display: "block",
+};
+
+const tagPillStyle = {
+  display: "inline-flex",
+  alignItems: "center",
+  padding: "3px 10px",
+  borderRadius: "6px",
+  backgroundColor: "#f4f4f5",
+  border: "1px solid #e4e4e7",
+  color: "#27272a",
+  fontSize: "12.5px",
+  fontWeight: 500,
+  lineHeight: "18px",
+};
+
+const subTileStyle = {
+  padding: "10px 12px",
+  borderRadius: "8px",
+  backgroundColor: "#fafafa",
+  border: "1px solid #e4e4e7",
+  height: "100%",
+};
 
 export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading = false }) {
   const [copied, setCopied] = useState(false);
@@ -38,11 +67,11 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
       case "transactional":
         return "success";
       case "commercial":
-        return "magic";
-      case "informational":
         return "info";
+      case "informational":
+        return "new";
       case "navigational":
-        return "warning";
+        return "attention";
       default:
         return "subdued";
     }
@@ -51,28 +80,41 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
   const getFunnelTone = (funnel) => {
     switch (funnel?.toUpperCase()) {
       case "BOFU":
-        return "critical";
-      case "MOFU":
         return "attention";
-      case "TOFU":
+      case "MOFU":
         return "info";
+      case "TOFU":
+        return "new";
       default:
         return "subdued";
     }
   };
 
-  const getEvidenceBadge = (item) => {
-    if (!item || typeof item === "string") return null;
+  const getPointMeta = (item) => {
+    if (!item || typeof item === "string") {
+      return { tone: "info", label: "Guideline", accent: "#94a3b8" };
+    }
     if (item.verification_status === "verified") {
-      return { tone: "success", label: "Verified Source" };
+      return { tone: "success", label: "Verified Source", accent: "#16a34a" };
     }
     if (item.verification_status === "unverified") {
-      return { tone: "warning", label: "Needs Review" };
+      return { tone: "warning", label: "Needs Review", accent: "#d97706" };
     }
-    return { tone: "info", label: "Guideline" };
+    return { tone: "info", label: "Guideline", accent: "#94a3b8" };
   };
 
   const verificationSummary = brief.verification_summary;
+  const eeat = brief.eeat_and_media_plan || {};
+  const hasWriterNotes = Boolean(
+    brief.princeton_geo_signals?.expert_quote_or_verdict ||
+      eeat.experience_angle ||
+      eeat.media_recommendations ||
+      eeat.anti_cannibalization_note ||
+      eeat.freshness_update_note ||
+      (Array.isArray(eeat.internal_link_topics) && eeat.internal_link_topics.length > 0) ||
+      (Array.isArray(eeat.store_products) && eeat.store_products.length > 0) ||
+      (Array.isArray(eeat.store_internal_links) && eeat.store_internal_links.length > 0)
+  );
 
   return (
     <Modal
@@ -82,7 +124,7 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
       primaryAction={{
         content: "Use in Content Studio",
         icon: ExternalIcon,
-        loading: loading,
+        loading,
         onAction: () => onUseInStudio && onUseInStudio(brief),
       }}
       secondaryActions={[
@@ -100,21 +142,19 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
     >
       <Modal.Section>
         <BlockStack gap="400">
-          {/* Header Overview Card */}
+          {/* Card 1: Topic Overview & Secondary Keywords */}
           <Card>
             <BlockStack gap="300">
-              <InlineStack align="space-between" blockAlign="center" wrap={false}>
+              <InlineStack align="space-between" blockAlign="start" gap="300" wrap>
                 <BlockStack gap="100">
-                  <Text variant="bodySm" tone="subdued">
-                    PRIMARY TARGET KEYWORD
-                  </Text>
+                  <span style={{ ...labelStyle, marginBottom: 0 }}>Primary Target Keyword</span>
                   <Text variant="headingLg" as="h3" fontWeight="bold">
                     {brief.primary_keyword}
                   </Text>
                 </BlockStack>
-                <InlineStack gap="200" blockAlign="center">
+                <InlineStack gap="150" blockAlign="center">
                   <Badge tone={getIntentTone(brief.dominant_intent)}>
-                    {brief.dominant_intent || "Informational"} Intent
+                    {`${brief.dominant_intent || "Informational"} Intent`}
                   </Badge>
                   <Badge tone={getFunnelTone(brief.funnel_stage)}>
                     {brief.funnel_stage || "TOFU"}
@@ -123,24 +163,23 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
               </InlineStack>
 
               {Array.isArray(brief.secondary_keywords) && brief.secondary_keywords.length > 0 && (
-                <BlockStack gap="150">
-                  <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                    Secondary Keywords:
-                  </Text>
-                  <InlineStack gap="150" wrap>
+                <div>
+                  <span style={labelStyle}>Secondary Keywords (Cluster &amp; Fan-Out)</span>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                     {brief.secondary_keywords.map((sec, idx) => (
-                      <Badge key={idx} tone="info">
+                      <span key={idx} style={tagPillStyle}>
                         {typeof sec === "string" ? sec : sec?.keyword || String(sec)}
-                      </Badge>
+                      </span>
                     ))}
-                  </InlineStack>
-                </BlockStack>
+                  </div>
+                </div>
               )}
-              {Array.isArray(brief.eeat_and_media_plan?.cannibalization_matches) &&
-                brief.eeat_and_media_plan.cannibalization_matches.length > 0 && (
+
+              {Array.isArray(eeat.cannibalization_matches) &&
+                eeat.cannibalization_matches.length > 0 && (
                   <Banner tone="warning">
                     <Text variant="bodySm">
-                      {`Overlapping store post(s) detected (${brief.eeat_and_media_plan.cannibalization_matches
+                      {`Overlapping store post(s) detected (${eeat.cannibalization_matches
                         .map((m) => `"${m.title}"`)
                         .join(", ")}). Differentiate this article's angle or update the existing post to avoid cannibalization.`}
                     </Text>
@@ -149,134 +188,231 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
             </BlockStack>
           </Card>
 
-          {/* Strategy, Audience & Google SERP Metadata */}
+          {/* Card 2: Strategy, Audience, CTA & Search Preview */}
           <Card>
             <BlockStack gap="300">
               <InlineStack align="space-between" blockAlign="center" wrap>
                 <Text variant="headingSm" as="h4">
-                  Strategy &amp; SEO Search Preview
+                  Strategy &amp; Studio Setup
                 </Text>
-                {brief.eeat_and_media_plan?.recommended_author?.name && (
-                  <Badge tone="success">
-                    {`Author: ${brief.eeat_and_media_plan.recommended_author.name}`}
-                  </Badge>
+                {eeat.recommended_author?.name && (
+                  <Badge tone="success">{`Author: ${eeat.recommended_author.name}`}</Badge>
                 )}
               </InlineStack>
+
+              {/* 4 Uniform Metric Tiles */}
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: "12px",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                  gap: "10px",
                 }}
               >
-                <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                  <Text variant="bodyXs" tone="subdued">RECOMMENDED CONTENT TYPE</Text>
-                  <Text variant="bodyMd" fontWeight="semibold">{brief.recommended_content_type || "Informational"}</Text>
-                </Box>
-                <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                  <Text variant="bodyXs" tone="subdued">WRITING TONE & STYLE</Text>
+                <div style={subTileStyle}>
+                  <span style={labelStyle}>Content Type</span>
                   <Text variant="bodyMd" fontWeight="semibold">
-                    {brief.recommended_tone || "Authoritative"} ({brief.recommended_style || "Informative"})
+                    {brief.recommended_content_type || "Informational"}
                   </Text>
-                </Box>
-                <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                  <Text variant="bodyXs" tone="subdued">TARGET WORD COUNT</Text>
-                  <Text variant="bodyMd" fontWeight="semibold">{brief.target_word_count || 1800} words</Text>
-                </Box>
+                </div>
+                <div style={subTileStyle}>
+                  <span style={labelStyle}>Tone &amp; Style</span>
+                  <Text variant="bodyMd" fontWeight="semibold">
+                    {`${brief.recommended_tone || "Authoritative"} · ${
+                      brief.recommended_style || "Informative"
+                    }`}
+                  </Text>
+                </div>
+                <div style={subTileStyle}>
+                  <span style={labelStyle}>Reading Depth</span>
+                  <Text variant="bodyMd" fontWeight="semibold">
+                    {brief.recommended_complexity || "Default"}
+                  </Text>
+                </div>
+                <div style={subTileStyle}>
+                  <span style={labelStyle}>Target Length</span>
+                  <Text variant="bodyMd" fontWeight="semibold">
+                    {`~${brief.target_word_count || 1800} words`}
+                  </Text>
+                </div>
               </div>
 
-              {brief.target_audience && (
-                <BlockStack gap="100">
-                  <Text variant="bodySm" fontWeight="semibold" tone="subdued">Target Audience Persona:</Text>
-                  <Text variant="bodyMd">{brief.target_audience}</Text>
-                </BlockStack>
+              {/* Audience & CTA balanced 2-column row */}
+              {(brief.target_audience || brief.suggested_cta) && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                    gap: "10px",
+                  }}
+                >
+                  {brief.target_audience && (
+                    <div style={subTileStyle}>
+                      <span style={labelStyle}>Target Audience Persona</span>
+                      <Text variant="bodySm">{brief.target_audience}</Text>
+                    </div>
+                  )}
+                  {brief.suggested_cta && (
+                    <div style={subTileStyle}>
+                      <span style={labelStyle}>Recommended Call to Action (CTA)</span>
+                      <Text variant="bodySm" fontWeight="medium">
+                        {`"${brief.suggested_cta}"`}
+                      </Text>
+                    </div>
+                  )}
+                </div>
               )}
 
               {brief.seo_meta && (
                 <>
                   <Divider />
-                  <BlockStack gap="200">
-                    <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                      Pre-filled SEO Metadata (Syncs to Content Studio)
-                    </Text>
+
+                  {/* Clean Google Search Preview */}
+                  <BlockStack gap="150">
+                    <span style={{ ...labelStyle, marginBottom: 0 }}>
+                      Google Search Preview (Syncs to SEO Metafields)
+                    </span>
                     <div
                       style={{
                         border: "1px solid #e4e4e7",
                         borderRadius: "8px",
                         padding: "12px 14px",
-                        backgroundColor: "#fafafa",
+                        backgroundColor: "#ffffff",
                       }}
                     >
-                      <BlockStack gap="150">
-                        <InlineStack align="space-between" blockAlign="center" wrap>
-                          <Text variant="bodyMd" fontWeight="bold" tone="magic">
+                      <BlockStack gap="100">
+                        <InlineStack align="space-between" blockAlign="center" gap="200" wrap>
+                          <span
+                            style={{
+                              fontSize: "16px",
+                              fontWeight: 600,
+                              color: "#1a0dab",
+                              lineHeight: "22px",
+                            }}
+                          >
                             {brief.seo_meta.seo_title || brief.primary_keyword}
-                          </Text>
+                          </span>
                           {brief.seo_meta.seo_title && (
-                            <Badge tone={brief.seo_meta.seo_title.length <= 55 ? "success" : "attention"}>
-                              {`Title ${brief.seo_meta.seo_title.length}/52 chars`}
+                            <Badge
+                              tone={
+                                brief.seo_meta.seo_title.length <= 55 ? "success" : "attention"
+                              }
+                            >
+                              {`${brief.seo_meta.seo_title.length}/52 chars`}
                             </Badge>
                           )}
                         </InlineStack>
+
                         {brief.seo_meta.url_slug && (
-                          <Text variant="bodyXs" tone="success">
+                          <span style={{ fontSize: "12.5px", color: "#006621", fontWeight: 500 }}>
                             {`/blogs/news/${brief.seo_meta.url_slug}`}
-                          </Text>
+                          </span>
                         )}
+
                         {brief.seo_meta.meta_description && (
-                          <InlineStack align="space-between" blockAlign="start" gap="200" wrap={false}>
-                            <Text variant="bodySm" tone="subdued">
+                          <InlineStack
+                            align="space-between"
+                            blockAlign="start"
+                            gap="200"
+                            wrap={false}
+                          >
+                            <span
+                              style={{
+                                fontSize: "13px",
+                                color: "#4d5156",
+                                lineHeight: "19px",
+                              }}
+                            >
                               {brief.seo_meta.meta_description}
-                            </Text>
-                            <Badge tone={brief.seo_meta.meta_description.length <= 160 ? "success" : "attention"}>
+                            </span>
+                            <Badge
+                              tone={
+                                brief.seo_meta.meta_description.length <= 160
+                                  ? "success"
+                                  : "attention"
+                              }
+                            >
                               {`${brief.seo_meta.meta_description.length}/158`}
                             </Badge>
                           </InlineStack>
                         )}
-                        <InlineStack gap="300" wrap>
-                          {brief.seo_meta.h1_title && (
-                            <Text variant="bodyXs" tone="subdued">
-                              <strong>H1:</strong> {brief.seo_meta.h1_title} ({brief.seo_meta.h1_title.length}/70)
-                            </Text>
-                          )}
-                          {brief.seo_meta.image_alt_text && (
-                            <Text variant="bodyXs" tone="subdued">
-                              <strong>Image Alt:</strong> {brief.seo_meta.image_alt_text}
-                            </Text>
-                          )}
-                        </InlineStack>
                       </BlockStack>
                     </div>
                   </BlockStack>
+
+                  {/* 2x2 Pre-filled Article & Media Assets Grid */}
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                      gap: "10px",
+                    }}
+                  >
+                    {brief.seo_meta.h1_title && (
+                      <div style={subTileStyle}>
+                        <span style={labelStyle}>
+                          {`Post Title · H1 (${brief.seo_meta.h1_title.length}/70)`}
+                        </span>
+                        <Text variant="bodySm" fontWeight="medium">
+                          {brief.seo_meta.h1_title}
+                        </Text>
+                      </div>
+                    )}
+                    {brief.excerpt && (
+                      <div style={subTileStyle}>
+                        <span style={labelStyle}>Article Excerpt</span>
+                        <Text variant="bodySm">{brief.excerpt}</Text>
+                      </div>
+                    )}
+                    {brief.seo_meta.image_alt_text && (
+                      <div style={subTileStyle}>
+                        <span style={labelStyle}>Featured Image Alt Text</span>
+                        <Text variant="bodySm">{brief.seo_meta.image_alt_text}</Text>
+                      </div>
+                    )}
+                    {brief.featured_image_prompt && (
+                      <div style={subTileStyle}>
+                        <span style={labelStyle}>AI Hero Visual Prompt</span>
+                        <Text variant="bodySm" tone="subdued">
+                          {brief.featured_image_prompt}
+                        </Text>
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </BlockStack>
           </Card>
 
-          {/* Key Talking Points (E-E-A-T Backed) */}
+          {/* Card 3: Evidence & Talking Points */}
           {Array.isArray(brief.key_talking_points) && brief.key_talking_points.length > 0 && (
             <Card>
-              <BlockStack gap="250">
+              <BlockStack gap="300">
                 <InlineStack align="space-between" blockAlign="center" wrap>
-                  <Text variant="headingSm" as="h4">
-                    Key Talking Points (E-E-A-T Backed)
-                  </Text>
+                  <BlockStack gap="050">
+                    <Text variant="headingSm" as="h4">
+                      Key Talking Points &amp; Verified Sources
+                    </Text>
+                    <Text variant="bodyXs" tone="subdued">
+                      Verified web sources fact-check claims for E-E-A-T and supply real citation
+                      links to AI Writer.
+                    </Text>
+                  </BlockStack>
                   <InlineStack gap="150" blockAlign="center">
                     {verificationSummary ? (
                       <>
                         {verificationSummary.verified_count > 0 && (
                           <Badge tone="success">
-                            {verificationSummary.verified_count} Verified Source(s)
+                            {`${verificationSummary.verified_count} Verified`}
                           </Badge>
                         )}
                         {verificationSummary.unverified_count > 0 && (
                           <Badge tone="warning">
-                            {verificationSummary.unverified_count} Needs Review
+                            {`${verificationSummary.unverified_count} Needs Review`}
                           </Badge>
                         )}
                       </>
                     ) : (
-                      <Badge tone="magic">Citations & Data</Badge>
+                      <Badge tone="info">Citations &amp; Data</Badge>
                     )}
                   </InlineStack>
                 </InlineStack>
@@ -284,26 +420,39 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                 {verificationSummary?.unverified_count > 0 && (
                   <Banner tone="warning">
                     <Text variant="bodySm">
-                      {`Có ${verificationSummary.unverified_count} ý chứa số liệu/dẫn chứng chưa khớp nguồn xác thực — vui lòng kiểm tra lại trước khi xuất bản.`}
+                      {`${verificationSummary.unverified_count} point(s) include metrics or claims that did not match the linked source — verify before publishing.`}
                     </Text>
                   </Banner>
                 )}
 
-                <List type="bullet">
+                <BlockStack gap="200">
                   {brief.key_talking_points.map((pointItem, idx) => {
                     const isString = typeof pointItem === "string";
                     const pointText = isString ? pointItem : pointItem?.point || "";
-                    const badgeInfo = getEvidenceBadge(pointItem);
+                    const meta = getPointMeta(pointItem);
                     const sourceUrl = !isString ? pointItem?.source_url : null;
-                    const sourceTitle = !isString ? pointItem?.source_title : null;
-                    const sourceDomain = !isString ? pointItem?.source_domain : null;
-                    const isUnverified = !isString && pointItem?.verification_status === "unverified";
+                    const sourceLabel = !isString
+                      ? pointItem?.source_title || pointItem?.source_domain || sourceUrl
+                      : null;
+                    const isUnverified =
+                      !isString && pointItem?.verification_status === "unverified";
 
                     return (
-                      <List.Item key={idx}>
-                        <BlockStack gap="100">
-                          <InlineStack gap="150" blockAlign="center" wrap>
-                            {badgeInfo && <Badge tone={badgeInfo.tone}>{badgeInfo.label}</Badge>}
+                      <div
+                        key={idx}
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #e4e4e7",
+                          borderLeft: `3px solid ${meta.accent}`,
+                          backgroundColor: "#ffffff",
+                        }}
+                      >
+                        <BlockStack gap="150">
+                          <Text variant="bodyMd">{pointText}</Text>
+
+                          <InlineStack gap="200" blockAlign="center" wrap>
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
                             {sourceUrl && (
                               <a
                                 href={sourceUrl}
@@ -313,102 +462,102 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                                   fontSize: "12.5px",
                                   color: "#005bd3",
                                   fontWeight: 500,
-                                  textDecoration: "underline",
+                                  textDecoration: "none",
                                 }}
                               >
-                                {sourceTitle || sourceDomain || sourceUrl}
+                                {`${sourceLabel} ↗`}
                               </a>
                             )}
                           </InlineStack>
-                          <Text variant="bodyMd">{pointText}</Text>
+
                           {isUnverified && pointItem?.verification_note && (
                             <Text variant="bodyXs" tone="caution">
                               {pointItem.verification_note}
                             </Text>
                           )}
                         </BlockStack>
-                      </List.Item>
+                      </div>
                     );
                   })}
-                </List>
+                </BlockStack>
               </BlockStack>
             </Card>
           )}
 
-          {/* GEO Blueprint Card */}
+          {/* Card 4: GEO Blueprint & Writer Guidelines */}
           {brief.geo_blueprint && (
             <Card>
               <BlockStack gap="300">
-                <InlineStack align="space-between" blockAlign="center">
-                  <InlineStack gap="150" blockAlign="center">
-                    <span style={{ fontSize: "18px" }}>🤖</span>
-                    <Text variant="headingSm" as="h4">
-                      GEO Blueprint (Generative Engine Optimization)
-                    </Text>
-                  </InlineStack>
-                  <Badge tone="magic">AI Overviews Ready</Badge>
+                <InlineStack align="space-between" blockAlign="center" wrap>
+                  <Text variant="headingSm" as="h4">
+                    GEO Blueprint (AI Search &amp; Schema Plan)
+                  </Text>
+                  <span style={tagPillStyle}>Answer Block · Table · FAQ</span>
                 </InlineStack>
 
-                <Banner tone="info">
-                  <BlockStack gap="150">
-                    <Text variant="bodySm" fontWeight="bold">
-                      Answer Block Focus (Recommended for Direct Snippet Extraction):
-                    </Text>
-                    <Text variant="bodySm">
-                      {brief.geo_blueprint.answer_block_focus}
-                    </Text>
-                  </BlockStack>
-                </Banner>
-
-                {brief.geo_blueprint.comparison_table_idea && (
-                  <Box padding="300" background="bg-surface-secondary" borderRadius="200">
-                    <BlockStack gap="100">
-                      <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                        Structured Comparison Table Idea:
-                      </Text>
-                      <Text variant="bodyMd">
-                        {brief.geo_blueprint.comparison_table_idea}
-                      </Text>
-                    </BlockStack>
-                  </Box>
+                {brief.geo_blueprint.answer_block_focus && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      backgroundColor: "#f0f7ff",
+                      border: "1px solid #dbeafe",
+                      borderLeft: "3px solid #2563eb",
+                    }}
+                  >
+                    <span style={{ ...labelStyle, color: "#1d4ed8" }}>
+                      Direct Answer Block Focus (40–60 words)
+                    </span>
+                    <Text variant="bodySm">{brief.geo_blueprint.answer_block_focus}</Text>
+                  </div>
                 )}
 
-                {Array.isArray(brief.geo_blueprint.faq_questions) && brief.geo_blueprint.faq_questions.length > 0 && (
-                  <BlockStack gap="150">
-                    <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                      FAQ Questions for Schema Markup:
-                    </Text>
-                    <List type="number">
-                      {brief.geo_blueprint.faq_questions.map((faq, idx) => (
-                        <List.Item key={idx}>
-                          <Text variant="bodyMd">{typeof faq === "string" ? faq : JSON.stringify(faq)}</Text>
-                        </List.Item>
-                      ))}
-                    </List>
-                  </BlockStack>
-                )}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                    gap: "10px",
+                  }}
+                >
+                  {brief.geo_blueprint.comparison_table_idea && (
+                    <div style={subTileStyle}>
+                      <span style={labelStyle}>Comparison Table Idea</span>
+                      <Text variant="bodySm">{brief.geo_blueprint.comparison_table_idea}</Text>
+                    </div>
+                  )}
+
+                  {Array.isArray(brief.geo_blueprint.faq_questions) &&
+                    brief.geo_blueprint.faq_questions.length > 0 && (
+                      <div style={subTileStyle}>
+                        <span style={labelStyle}>Target FAQ Questions</span>
+                        <BlockStack gap="100">
+                          {brief.geo_blueprint.faq_questions.map((faq, idx) => (
+                            <Text key={idx} variant="bodySm">
+                              {`${idx + 1}. ${
+                                typeof faq === "string" ? faq : JSON.stringify(faq)
+                              }`}
+                            </Text>
+                          ))}
+                        </BlockStack>
+                      </div>
+                    )}
+                </div>
 
                 {Array.isArray(brief.princeton_geo_signals?.domain_technical_terms) &&
                   brief.princeton_geo_signals.domain_technical_terms.length > 0 && (
-                    <BlockStack gap="100">
-                      <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                        Key Domain Terms:
-                      </Text>
-                      <InlineStack gap="150" wrap>
+                    <div>
+                      <span style={labelStyle}>Domain Technical Terms</span>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                         {brief.princeton_geo_signals.domain_technical_terms.map((term, idx) => (
-                          <Badge key={idx} tone="info">
+                          <span key={idx} style={tagPillStyle}>
                             {term}
-                          </Badge>
+                          </span>
                         ))}
-                      </InlineStack>
-                    </BlockStack>
+                      </div>
+                    </div>
                   )}
 
-                {(brief.princeton_geo_signals?.expert_quote_or_verdict ||
-                  brief.eeat_and_media_plan?.experience_angle ||
-                  brief.eeat_and_media_plan?.media_recommendations ||
-                  (Array.isArray(brief.eeat_and_media_plan?.internal_link_topics) &&
-                    brief.eeat_and_media_plan.internal_link_topics.length > 0)) && (
+                {hasWriterNotes && (
                   <BlockStack gap="200">
                     <InlineStack align="start">
                       <Button
@@ -418,78 +567,99 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                       >
                         {showWriterNotes
                           ? "Hide AI Writer & E-E-A-T Guidelines"
-                          : "View AI Writer & E-E-A-T Guidelines (sent to Studio)"}
+                          : "Show AI Writer & E-E-A-T Guidelines"}
                       </Button>
                     </InlineStack>
 
                     <Collapsible open={showWriterNotes} id="brief-writer-notes">
-                      <Box padding="300" background="bg-surface-secondary" borderRadius="200">
-                        <BlockStack gap="200">
-                          {brief.princeton_geo_signals?.expert_quote_or_verdict && (
-                            <BlockStack gap="050">
-                              <Text variant="bodyXs" tone="subdued">AUTHORITATIVE INSIGHT</Text>
-                              <Text variant="bodySm">
-                                {brief.princeton_geo_signals.expert_quote_or_verdict}
-                              </Text>
-                            </BlockStack>
-                          )}
-                          {brief.eeat_and_media_plan?.experience_angle && (
-                            <BlockStack gap="050">
-                              <Text variant="bodyXs" tone="subdued">FIRST-HAND EXPERIENCE ANGLE</Text>
-                              <Text variant="bodySm">{brief.eeat_and_media_plan.experience_angle}</Text>
-                            </BlockStack>
-                          )}
-                          {brief.eeat_and_media_plan?.media_recommendations && (
-                            <BlockStack gap="050">
-                              <Text variant="bodyXs" tone="subdued">MEDIA &amp; CORE WEB VITALS GUIDANCE</Text>
-                              <Text variant="bodySm">{brief.eeat_and_media_plan.media_recommendations}</Text>
-                            </BlockStack>
-                          )}
-                          {Array.isArray(brief.eeat_and_media_plan?.internal_link_topics) &&
-                            brief.eeat_and_media_plan.internal_link_topics.length > 0 && (
-                              <BlockStack gap="050">
-                                <Text variant="bodyXs" tone="subdued">INTERNAL LINK TARGETS</Text>
-                                <List type="bullet">
-                                  {brief.eeat_and_media_plan.internal_link_topics.map((lnk, idx) => (
-                                    <List.Item key={idx}>
-                                      <Text variant="bodySm">{lnk}</Text>
-                                    </List.Item>
-                                  ))}
-                                </List>
-                              </BlockStack>
-                            )}
-                          {brief.eeat_and_media_plan?.anti_cannibalization_note && (
-                            <Text variant="bodyXs" tone="subdued">
-                              {brief.eeat_and_media_plan.anti_cannibalization_note}
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                          gap: "10px",
+                        }}
+                      >
+                        {brief.princeton_geo_signals?.expert_quote_or_verdict && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>Authoritative Insight</span>
+                            <Text variant="bodySm">
+                              {brief.princeton_geo_signals.expert_quote_or_verdict}
                             </Text>
+                          </div>
+                        )}
+
+                        {eeat.experience_angle && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>First-Hand Experience &amp; Gap</span>
+                            <Text variant="bodySm">{eeat.experience_angle}</Text>
+                          </div>
+                        )}
+
+                        {eeat.media_recommendations && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>Media &amp; Core Web Vitals</span>
+                            <Text variant="bodySm">{eeat.media_recommendations}</Text>
+                          </div>
+                        )}
+
+                        {eeat.freshness_update_note && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>Content Freshness &amp; Quality</span>
+                            <Text variant="bodySm">{eeat.freshness_update_note}</Text>
+                          </div>
+                        )}
+
+                        {eeat.anti_cannibalization_note && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>Anti-Cannibalization Strategy</span>
+                            <Text variant="bodySm">{eeat.anti_cannibalization_note}</Text>
+                          </div>
+                        )}
+
+                        {Array.isArray(eeat.internal_link_topics) &&
+                          eeat.internal_link_topics.length > 0 && (
+                            <div style={subTileStyle}>
+                              <span style={labelStyle}>Internal Link Targets</span>
+                              <BlockStack gap="050">
+                                {eeat.internal_link_topics.map((lnk, idx) => (
+                                  <Text key={idx} variant="bodySm">
+                                    {`• ${lnk}`}
+                                  </Text>
+                                ))}
+                              </BlockStack>
+                            </div>
                           )}
-                          {brief.eeat_and_media_plan?.freshness_update_note && (
-                            <BlockStack gap="050">
-                              <Text variant="bodyXs" tone="subdued">CONTENT FRESHNESS &amp; QUALITY</Text>
-                              <Text variant="bodySm">{brief.eeat_and_media_plan.freshness_update_note}</Text>
-                            </BlockStack>
+
+                        {Array.isArray(eeat.store_products) && eeat.store_products.length > 0 && (
+                          <div style={subTileStyle}>
+                            <span style={labelStyle}>Matched Shopify Products</span>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                              {eeat.store_products.map((prod, idx) => (
+                                <Badge key={idx} tone="success">
+                                  {prod.title}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {Array.isArray(eeat.store_internal_links) &&
+                          eeat.store_internal_links.length > 0 && (
+                            <div style={subTileStyle}>
+                              <span style={labelStyle}>Existing Store Blog Links</span>
+                              <BlockStack gap="050">
+                                {eeat.store_internal_links.map((blog, idx) => (
+                                  <Text key={idx} variant="bodySm">
+                                    {`• ${blog.title} (${blog.url})`}
+                                  </Text>
+                                ))}
+                              </BlockStack>
+                            </div>
                           )}
-                        </BlockStack>
-                      </Box>
+                      </div>
                     </Collapsible>
                   </BlockStack>
                 )}
-              </BlockStack>
-            </Card>
-          )}
-
-          {/* Suggested Call-to-Action */}
-          {brief.suggested_cta && (
-            <Card>
-              <BlockStack gap="150">
-                <Text variant="bodySm" fontWeight="semibold" tone="subdued">
-                  RECOMMENDED CALL TO ACTION (CTA)
-                </Text>
-                <Box padding="200" background="bg-surface-brand-subdued" borderRadius="150">
-                  <Text variant="bodyMd" fontWeight="semibold" tone="brand">
-                    "{brief.suggested_cta}"
-                  </Text>
-                </Box>
               </BlockStack>
             </Card>
           )}
@@ -498,4 +668,5 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
     </Modal>
   );
 }
+
 export default ContentBriefModal;
