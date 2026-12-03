@@ -7,6 +7,10 @@ import {
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+const DEFAULT_OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o"];
+const OPENAI_COOLDOWN_MS = 60_000;
+const openAiModelCooldownUntil = new Map();
+
 // Shared numeric + technical/measurement unit pattern used for both extraction and verification
 export const NUMERIC_SPEC_REGEX_SOURCE =
   "\\b(\\d+(?:[.,]\\d+)?)\\s*(?:x|lần|times|giờ|h\\b|ngày|tháng|năm|tuần|phút|giây|mah|dpi|hz|gram|g\\b|kg|mm|cm|inch(?:es)?|nits?|watts?|w\\b|atm|mg|ml|spf|nút|buttons?|hours?|days?|months?|years?|triệu|nghìn|đồng|vnđ|k\\b)";
@@ -22,8 +26,50 @@ export function isGeminiConfigured() {
   return Boolean(getGeminiApiKey());
 }
 
+export function getOpenAiApiKey() {
+  return (process.env.OPENAI_API_KEY || "").trim();
+}
+
+export function isOpenAiConfigured() {
+  return Boolean(getOpenAiApiKey());
+}
+
+export function isResearchLlmConfigured() {
+  return isOpenAiConfigured() || isGeminiConfigured();
+}
+
 export function isSerperConfigured() {
   return Boolean((process.env.SERPER_API_KEY || "").trim());
+}
+
+export function resolveOpenAiModels(preferredModel = null) {
+  const configured =
+    preferredModel?.trim() ||
+    process.env.OPENAI_RESEARCH_MODEL?.trim() ||
+    process.env.OPENAI_MODEL?.trim();
+  if (!configured) return [...DEFAULT_OPENAI_MODELS];
+  return [configured, ...DEFAULT_OPENAI_MODELS.filter((m) => m !== configured)];
+}
+
+export function resolveResearchProviderOrder(preferredProvider = null) {
+  const mode = (
+    preferredProvider ||
+    process.env.AI_RESEARCH_PROVIDER ||
+    "auto"
+  )
+    .trim()
+    .toLowerCase();
+
+  const order = [];
+  if (mode === "gemini") {
+    if (isGeminiConfigured()) order.push("gemini");
+    if (isOpenAiConfigured()) order.push("openai");
+  } else {
+    // Default ("auto" or "openai"): prioritize OpenAI GPT when paid key is configured, then Gemini fallback
+    if (isOpenAiConfigured()) order.push("openai");
+    if (isGeminiConfigured()) order.push("gemini");
+  }
+  return order;
 }
 
 export function getLocaleParams(language = "vi") {
@@ -39,6 +85,14 @@ function extractDomain(url = "") {
   } catch {
     return "";
   }
+}
+
+function parseJsonSafely(rawText = "{}") {
+  const cleaned = String(rawText || "{}")
+    .replace(/```(?:json)?|```/gi, "")
+    .trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  return JSON.parse(match ? match[0] : cleaned);
 }
 
 /**
@@ -68,27 +122,192 @@ export async function callGeminiJson({
     timeoutMs,
   });
 
-  const cleaned = String(rawText || "{}")
-    .replace(/```(?:json)?|```/gi, "")
-    .trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  const parsed = JSON.parse(match ? match[0] : cleaned);
-  return { parsed, modelUsed: model };
+  const parsed = parseJsonSafely(rawText);
+  return { parsed, modelUsed: model, provider: "gemini" };
+}
+
+/**
+ * Execute OpenAI GPT JSON generation with optional strict Structured Outputs (json_schema).
+ * Falls back cleanly to json_object if a model rejects strict json_schema.
+ */
+export async function callOpenAiJson({
+  prompt,
+  systemInstruction = "",
+  temperature = 0.25,
+  timeoutMs = 22000,
+  preferredModel = null,
+  jsonSchema = null,
+  schemaName = "research_response",
+}) {
+  const apiKey = getOpenAiApiKey();
+  if (!apiKey) {
+    throw new Error("OPENAI_API_KEY is not configured.");
+  }
+
+  const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1")
+    .trim()
+    .replace(/\/+$/, "");
+  const candidates = resolveOpenAiModels(preferredModel);
+  const now = Date.now();
+  const ready = candidates.filter((m) => (openAiModelCooldownUntil.get(m) || 0) <= now);
+  const activeModels = ready.length > 0 ? ready : candidates;
+
+  let lastError = null;
+
+  for (const model of activeModels) {
+    const isReasoningModel = /^o[134](?:-|$)/i.test(model);
+    const messages = [];
+    if (systemInstruction) {
+      messages.push({
+        role: isReasoningModel ? "developer" : "system",
+        content: systemInstruction,
+      });
+    }
+    messages.push({ role: "user", content: prompt });
+
+    const responseFormats = jsonSchema
+      ? [
+          {
+            type: "json_schema",
+            json_schema: {
+              name: schemaName,
+              strict: true,
+              schema: jsonSchema,
+            },
+          },
+          { type: "json_object" },
+        ]
+      : [{ type: "json_object" }];
+
+    for (let fmtIdx = 0; fmtIdx < responseFormats.length; fmtIdx++) {
+      const responseFormat = responseFormats[fmtIdx];
+      try {
+        const body = {
+          model,
+          messages,
+          response_format: responseFormat,
+        };
+        if (!isReasoningModel && temperature !== undefined) {
+          body.temperature = temperature;
+        }
+
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const errMsg = data?.error?.message || `OpenAI HTTP ${res.status}`;
+          if (
+            res.status === 400 &&
+            responseFormat.type === "json_schema" &&
+            fmtIdx + 1 < responseFormats.length
+          ) {
+            continue;
+          }
+          const err = new Error(errMsg);
+          err.status = res.status;
+          throw err;
+        }
+
+        const rawContent = data?.choices?.[0]?.message?.content || "{}";
+        const parsed = parseJsonSafely(rawContent);
+        return {
+          parsed,
+          modelUsed: data?.model || model,
+          provider: "openai",
+          usage: data?.usage || null,
+        };
+      } catch (err) {
+        lastError = err;
+        const status = err?.status;
+        if (status === 429 || status === 503 || status === 500 || err?.name === "TimeoutError") {
+          openAiModelCooldownUntil.set(model, Date.now() + OPENAI_COOLDOWN_MS);
+        }
+        if (status === 401 || status === 403) {
+          throw err;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error("All candidate OpenAI models failed.");
+}
+
+/**
+ * Unified Dual-Provider Research LLM router (OpenAI GPT + Gemini SDK fallback).
+ */
+export async function callResearchLlmJson({
+  prompt,
+  systemInstruction = "",
+  temperature = 0.25,
+  timeoutMs = 22000,
+  preferredProvider = null,
+  preferredOpenAiModel = null,
+  preferredGeminiModel = null,
+  jsonSchema = null,
+  schemaName = "research_response",
+}) {
+  const order = resolveResearchProviderOrder(preferredProvider);
+  if (order.length === 0) {
+    throw new Error("Neither OPENAI_API_KEY nor GEMINI_API_KEY is configured.");
+  }
+
+  let lastError = null;
+  for (const provider of order) {
+    try {
+      if (provider === "openai") {
+        return await callOpenAiJson({
+          prompt,
+          systemInstruction,
+          temperature,
+          timeoutMs,
+          preferredModel: preferredOpenAiModel,
+          jsonSchema,
+          schemaName,
+        });
+      }
+      return await callGeminiJson({
+        prompt,
+        systemInstruction,
+        temperature,
+        timeoutMs,
+        preferredModel: preferredGeminiModel,
+      });
+    } catch (err) {
+      lastError = err;
+      console.warn(`[ResearchLlm] Provider "${provider}" failed (${err.message}), trying fallback if available.`);
+    }
+  }
+
+  throw lastError || new Error("All configured research LLM providers failed.");
 }
 
 /**
  * Fetch real search queries from Google Autocomplete (free unlimited Suggest API).
- * Returns merged [{ keyword, rank, seedIndex, seedUsed }].
+ * Supports single-pass downstream deduplication (dedupe: false default) so multi_seed signals stay intact.
  */
-export async function fetchGoogleAutocomplete(seeds = [], language = "vi") {
+export async function fetchGoogleAutocomplete(
+  seeds = [],
+  language = "vi",
+  { maxSeeds = 14, dedupe = false } = {}
+) {
   const { hl, gl } = getLocaleParams(language);
+  const limit = Math.min(Math.max(Number(maxSeeds) || 14, 1), 16);
   const seedList = Array.from(
     new Set(
       (Array.isArray(seeds) ? seeds : [seeds])
         .map((s) => String(s || "").trim())
         .filter(Boolean)
     )
-  ).slice(0, 8);
+  ).slice(0, limit);
 
   if (seedList.length === 0) return [];
 
@@ -113,20 +332,24 @@ export async function fetchGoogleAutocomplete(seeds = [], language = "vi") {
     })
   );
 
+  const flatItems = results.flatMap((r) =>
+    r.status === "fulfilled" ? r.value.filter((item) => item.keyword) : []
+  );
+
+  if (!dedupe) {
+    return flatItems;
+  }
+
   const merged = new Map();
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const item of r.value) {
-      if (!item.keyword) continue;
-      const key = item.keyword.toLowerCase();
-      const existing = merged.get(key);
-      const isBetter =
-        !existing ||
-        (item.seedIndex === 0 && existing.seedIndex !== 0) ||
-        (item.seedIndex === existing.seedIndex && item.rank < existing.rank);
-      if (isBetter) {
-        merged.set(key, item);
-      }
+  for (const item of flatItems) {
+    const key = item.keyword.toLowerCase();
+    const existing = merged.get(key);
+    const isBetter =
+      !existing ||
+      item.rank < existing.rank ||
+      (item.rank === existing.rank && item.seedIndex < existing.seedIndex);
+    if (isBetter) {
+      merged.set(key, item);
     }
   }
 

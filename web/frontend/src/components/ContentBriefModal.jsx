@@ -9,11 +9,21 @@ import {
   Box,
   Banner,
   List,
+  Button,
+  Collapsible,
+  Divider,
 } from "@shopify/polaris";
-import { ClipboardIcon, ExternalIcon, CheckIcon } from "@shopify/polaris-icons";
+import {
+  ClipboardIcon,
+  ExternalIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+} from "@shopify/polaris-icons";
 
 export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading = false }) {
   const [copied, setCopied] = useState(false);
+  const [showWriterNotes, setShowWriterNotes] = useState(false);
 
   if (!brief) return null;
 
@@ -126,15 +136,32 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                   </InlineStack>
                 </BlockStack>
               )}
+              {Array.isArray(brief.eeat_and_media_plan?.cannibalization_matches) &&
+                brief.eeat_and_media_plan.cannibalization_matches.length > 0 && (
+                  <Banner tone="warning">
+                    <Text variant="bodySm">
+                      {`Overlapping store post(s) detected (${brief.eeat_and_media_plan.cannibalization_matches
+                        .map((m) => `"${m.title}"`)
+                        .join(", ")}). Differentiate this article's angle or update the existing post to avoid cannibalization.`}
+                    </Text>
+                  </Banner>
+                )}
             </BlockStack>
           </Card>
 
-          {/* Strategy & Audience Grid */}
+          {/* Strategy, Audience & Google SERP Metadata */}
           <Card>
             <BlockStack gap="300">
-              <Text variant="headingSm" as="h4">
-                Strategic Parameters
-              </Text>
+              <InlineStack align="space-between" blockAlign="center" wrap>
+                <Text variant="headingSm" as="h4">
+                  Strategy &amp; SEO Search Preview
+                </Text>
+                {brief.eeat_and_media_plan?.recommended_author?.name && (
+                  <Badge tone="success">
+                    {`Author: ${brief.eeat_and_media_plan.recommended_author.name}`}
+                  </Badge>
+                )}
+              </InlineStack>
               <div
                 style={{
                   display: "grid",
@@ -163,6 +190,65 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                   <Text variant="bodySm" fontWeight="semibold" tone="subdued">Target Audience Persona:</Text>
                   <Text variant="bodyMd">{brief.target_audience}</Text>
                 </BlockStack>
+              )}
+
+              {brief.seo_meta && (
+                <>
+                  <Divider />
+                  <BlockStack gap="200">
+                    <Text variant="bodySm" fontWeight="semibold" tone="subdued">
+                      Pre-filled SEO Metadata (Syncs to Content Studio)
+                    </Text>
+                    <div
+                      style={{
+                        border: "1px solid #e4e4e7",
+                        borderRadius: "8px",
+                        padding: "12px 14px",
+                        backgroundColor: "#fafafa",
+                      }}
+                    >
+                      <BlockStack gap="150">
+                        <InlineStack align="space-between" blockAlign="center" wrap>
+                          <Text variant="bodyMd" fontWeight="bold" tone="magic">
+                            {brief.seo_meta.seo_title || brief.primary_keyword}
+                          </Text>
+                          {brief.seo_meta.seo_title && (
+                            <Badge tone={brief.seo_meta.seo_title.length <= 55 ? "success" : "attention"}>
+                              {`Title ${brief.seo_meta.seo_title.length}/52 chars`}
+                            </Badge>
+                          )}
+                        </InlineStack>
+                        {brief.seo_meta.url_slug && (
+                          <Text variant="bodyXs" tone="success">
+                            {`/blogs/news/${brief.seo_meta.url_slug}`}
+                          </Text>
+                        )}
+                        {brief.seo_meta.meta_description && (
+                          <InlineStack align="space-between" blockAlign="start" gap="200" wrap={false}>
+                            <Text variant="bodySm" tone="subdued">
+                              {brief.seo_meta.meta_description}
+                            </Text>
+                            <Badge tone={brief.seo_meta.meta_description.length <= 160 ? "success" : "attention"}>
+                              {`${brief.seo_meta.meta_description.length}/158`}
+                            </Badge>
+                          </InlineStack>
+                        )}
+                        <InlineStack gap="300" wrap>
+                          {brief.seo_meta.h1_title && (
+                            <Text variant="bodyXs" tone="subdued">
+                              <strong>H1:</strong> {brief.seo_meta.h1_title} ({brief.seo_meta.h1_title.length}/70)
+                            </Text>
+                          )}
+                          {brief.seo_meta.image_alt_text && (
+                            <Text variant="bodyXs" tone="subdued">
+                              <strong>Image Alt:</strong> {brief.seo_meta.image_alt_text}
+                            </Text>
+                          )}
+                        </InlineStack>
+                      </BlockStack>
+                    </div>
+                  </BlockStack>
+                </>
               )}
             </BlockStack>
           </Card>
@@ -299,6 +385,93 @@ export function ContentBriefModal({ open, onClose, brief, onUseInStudio, loading
                         </List.Item>
                       ))}
                     </List>
+                  </BlockStack>
+                )}
+
+                {Array.isArray(brief.princeton_geo_signals?.domain_technical_terms) &&
+                  brief.princeton_geo_signals.domain_technical_terms.length > 0 && (
+                    <BlockStack gap="100">
+                      <Text variant="bodySm" fontWeight="semibold" tone="subdued">
+                        Key Domain Terms:
+                      </Text>
+                      <InlineStack gap="150" wrap>
+                        {brief.princeton_geo_signals.domain_technical_terms.map((term, idx) => (
+                          <Badge key={idx} tone="info">
+                            {term}
+                          </Badge>
+                        ))}
+                      </InlineStack>
+                    </BlockStack>
+                  )}
+
+                {(brief.princeton_geo_signals?.expert_quote_or_verdict ||
+                  brief.eeat_and_media_plan?.experience_angle ||
+                  brief.eeat_and_media_plan?.media_recommendations ||
+                  (Array.isArray(brief.eeat_and_media_plan?.internal_link_topics) &&
+                    brief.eeat_and_media_plan.internal_link_topics.length > 0)) && (
+                  <BlockStack gap="200">
+                    <InlineStack align="start">
+                      <Button
+                        variant="plain"
+                        icon={showWriterNotes ? ChevronUpIcon : ChevronDownIcon}
+                        onClick={() => setShowWriterNotes((prev) => !prev)}
+                      >
+                        {showWriterNotes
+                          ? "Hide AI Writer & E-E-A-T Guidelines"
+                          : "View AI Writer & E-E-A-T Guidelines (sent to Studio)"}
+                      </Button>
+                    </InlineStack>
+
+                    <Collapsible open={showWriterNotes} id="brief-writer-notes">
+                      <Box padding="300" background="bg-surface-secondary" borderRadius="200">
+                        <BlockStack gap="200">
+                          {brief.princeton_geo_signals?.expert_quote_or_verdict && (
+                            <BlockStack gap="050">
+                              <Text variant="bodyXs" tone="subdued">AUTHORITATIVE INSIGHT</Text>
+                              <Text variant="bodySm">
+                                {brief.princeton_geo_signals.expert_quote_or_verdict}
+                              </Text>
+                            </BlockStack>
+                          )}
+                          {brief.eeat_and_media_plan?.experience_angle && (
+                            <BlockStack gap="050">
+                              <Text variant="bodyXs" tone="subdued">FIRST-HAND EXPERIENCE ANGLE</Text>
+                              <Text variant="bodySm">{brief.eeat_and_media_plan.experience_angle}</Text>
+                            </BlockStack>
+                          )}
+                          {brief.eeat_and_media_plan?.media_recommendations && (
+                            <BlockStack gap="050">
+                              <Text variant="bodyXs" tone="subdued">MEDIA &amp; CORE WEB VITALS GUIDANCE</Text>
+                              <Text variant="bodySm">{brief.eeat_and_media_plan.media_recommendations}</Text>
+                            </BlockStack>
+                          )}
+                          {Array.isArray(brief.eeat_and_media_plan?.internal_link_topics) &&
+                            brief.eeat_and_media_plan.internal_link_topics.length > 0 && (
+                              <BlockStack gap="050">
+                                <Text variant="bodyXs" tone="subdued">INTERNAL LINK TARGETS</Text>
+                                <List type="bullet">
+                                  {brief.eeat_and_media_plan.internal_link_topics.map((lnk, idx) => (
+                                    <List.Item key={idx}>
+                                      <Text variant="bodySm">{lnk}</Text>
+                                    </List.Item>
+                                  ))}
+                                </List>
+                              </BlockStack>
+                            )}
+                          {brief.eeat_and_media_plan?.anti_cannibalization_note && (
+                            <Text variant="bodyXs" tone="subdued">
+                              {brief.eeat_and_media_plan.anti_cannibalization_note}
+                            </Text>
+                          )}
+                          {brief.eeat_and_media_plan?.freshness_update_note && (
+                            <BlockStack gap="050">
+                              <Text variant="bodyXs" tone="subdued">CONTENT FRESHNESS &amp; QUALITY</Text>
+                              <Text variant="bodySm">{brief.eeat_and_media_plan.freshness_update_note}</Text>
+                            </BlockStack>
+                          )}
+                        </BlockStack>
+                      </Box>
+                    </Collapsible>
                   </BlockStack>
                 )}
               </BlockStack>

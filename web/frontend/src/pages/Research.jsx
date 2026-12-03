@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import {
   Page,
   Layout,
@@ -17,6 +17,9 @@ import {
 import { RefreshIcon } from "@shopify/polaris-icons";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { AuditChecklistView } from "../components/audit/AuditChecklistView";
+import { loadSessionDraft, saveSessionDraft } from "../utils/sessionDraftStorage";
+
+const RESEARCH_AUDIT_SESSION_KEY = "bg_research_audit_workspace_v1";
 
 const PAGE_TYPE_OPTIONS = [
   { label: "Blog / Article", value: "blog" },
@@ -44,17 +47,47 @@ const getScoreColor = (score) => {
 
 export default function Research() {
   const shopify = useAppBridge();
-  const [targetUrl, setTargetUrl] = useState("");
-  const [focusKeyword, setFocusKeyword] = useState("");
-  const [pageType, setPageType] = useState("blog");
-  const [scoringMode, setScoringMode] = useState("full");
-  const [includeBrokenLinks, setIncludeBrokenLinks] = useState(true);
-  const [includeCwv, setIncludeCwv] = useState(false);
+  const initialDraft = useMemo(() => loadSessionDraft(RESEARCH_AUDIT_SESSION_KEY, {}), []);
+
+  const [targetUrl, setTargetUrl] = useState(() => initialDraft?.targetUrl || "");
+  const [focusKeyword, setFocusKeyword] = useState(() => initialDraft?.focusKeyword || "");
+  const [pageType, setPageType] = useState(() => initialDraft?.pageType || "blog");
+  const [scoringMode, setScoringMode] = useState(() => initialDraft?.scoringMode || "full");
+  const [includeBrokenLinks, setIncludeBrokenLinks] = useState(() =>
+    typeof initialDraft?.includeBrokenLinks === "boolean" ? initialDraft.includeBrokenLinks : true
+  );
+  const [includeCwv, setIncludeCwv] = useState(() => Boolean(initialDraft?.includeCwv));
 
   const [isScanning, setIsScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
-  const [auditResult, setAuditResult] = useState(null);
-  const [activeTab, setActiveTab] = useState("seo");
+  const [auditResult, setAuditResult] = useState(() => initialDraft?.auditResult || null);
+  const [activeTab, setActiveTab] = useState(() => initialDraft?.activeTab || "seo");
+
+  useEffect(() => {
+    const formState = {
+      targetUrl,
+      focusKeyword,
+      pageType,
+      scoringMode,
+      includeBrokenLinks,
+      includeCwv,
+      activeTab,
+    };
+    saveSessionDraft(
+      RESEARCH_AUDIT_SESSION_KEY,
+      { ...formState, auditResult },
+      formState
+    );
+  }, [
+    targetUrl,
+    focusKeyword,
+    pageType,
+    scoringMode,
+    includeBrokenLinks,
+    includeCwv,
+    activeTab,
+    auditResult,
+  ]);
 
   const handleScan = useCallback(async () => {
     const cleanUrl = targetUrl.trim();

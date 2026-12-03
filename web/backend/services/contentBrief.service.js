@@ -1,5 +1,9 @@
+import mongoose from "mongoose";
+import Blog from "../model/blog.model.js";
+import Product from "../model/product.model.js";
+import Author from "../model/author.model.js";
 import {
-  callGeminiJson,
+  callResearchLlmJson,
   fetchSerperBundle,
   fetchOpenAlexStudies,
   fetchWikipediaSources,
@@ -7,7 +11,7 @@ import {
   resolveAndVerifyUrl,
   fetchAndExtractArticleEvidence,
   NUMERIC_SPEC_REGEX_SOURCE,
-  isGeminiConfigured,
+  isResearchLlmConfigured,
   isSerperConfigured,
 } from "./researchGrounding.service.js";
 import { refineSearchIntent } from "./keywordResearch.service.js";
@@ -34,6 +38,142 @@ const VALID_TONES = [
   "Formal",
   "Conversational",
 ];
+
+const CONTENT_BRIEF_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "primary_keyword",
+    "secondary_keywords",
+    "dominant_intent",
+    "funnel_stage",
+    "recommended_content_type",
+    "recommended_style",
+    "recommended_tone",
+    "target_audience",
+    "seo_meta",
+    "key_talking_points",
+    "geo_blueprint",
+    "princeton_geo_signals",
+    "eeat_and_media_plan",
+    "suggested_cta",
+    "target_word_count",
+  ],
+  properties: {
+    primary_keyword: { type: "string" },
+    secondary_keywords: { type: "array", items: { type: "string" } },
+    dominant_intent: { type: "string", enum: VALID_INTENTS },
+    funnel_stage: { type: "string", enum: VALID_FUNNELS },
+    recommended_content_type: { type: "string", enum: VALID_CONTENT_TYPES },
+    recommended_style: { type: "string", enum: VALID_STYLES },
+    recommended_tone: { type: "string", enum: VALID_TONES },
+    target_audience: { type: "string" },
+    seo_meta: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "seo_title",
+        "h1_title",
+        "meta_description",
+        "url_slug",
+        "image_alt_text",
+      ],
+      properties: {
+        seo_title: { type: "string" },
+        h1_title: { type: "string" },
+        meta_description: { type: "string" },
+        url_slug: { type: "string" },
+        image_alt_text: { type: "string" },
+      },
+    },
+    key_talking_points: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["point", "evidence_type", "source_id"],
+        properties: {
+          point: { type: "string" },
+          evidence_type: {
+            type: "string",
+            enum: ["grounded_citation", "expert_guideline"],
+          },
+          source_id: { type: ["string", "null"] },
+        },
+      },
+    },
+    geo_blueprint: {
+      type: "object",
+      additionalProperties: false,
+      required: ["answer_block_focus", "comparison_table_idea", "faq_questions"],
+      properties: {
+        answer_block_focus: { type: "string" },
+        comparison_table_idea: { type: "string" },
+        faq_questions: { type: "array", items: { type: "string" } },
+      },
+    },
+    princeton_geo_signals: {
+      type: "object",
+      additionalProperties: false,
+      required: ["domain_technical_terms", "expert_quote_or_verdict"],
+      properties: {
+        domain_technical_terms: { type: "array", items: { type: "string" } },
+        expert_quote_or_verdict: { type: "string" },
+      },
+    },
+    eeat_and_media_plan: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "experience_angle",
+        "media_recommendations",
+        "internal_link_topics",
+        "anti_cannibalization_note",
+        "freshness_update_note",
+      ],
+      properties: {
+        experience_angle: { type: "string" },
+        media_recommendations: { type: "string" },
+        internal_link_topics: { type: "array", items: { type: "string" } },
+        anti_cannibalization_note: { type: "string" },
+        freshness_update_note: { type: "string" },
+      },
+    },
+    suggested_cta: { type: "string" },
+    target_word_count: { type: "integer" },
+  },
+};
+
+const QUERY_TRANSLATION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["query"],
+  properties: {
+    query: { type: "string" },
+  },
+};
+
+export function toCleanUrlSlug(text = "", maxLen = 64) {
+  const ascii = String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (ascii.length <= maxLen) return ascii;
+  const trimmed = ascii.slice(0, maxLen).replace(/-[^-]*$/, "");
+  return trimmed || ascii.slice(0, maxLen);
+}
+
+function clampTextLength(text = "", maxLen = 60) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace >= Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced).trim();
+}
 
 function pickEnum(val, allowed, fallback) {
   const match = allowed.find(
@@ -152,15 +292,18 @@ function isSourceRelevantToTopic(src, primaryKeyword, niche, academicQuery = "")
   return hits >= requiredHits;
 }
 
-async function deriveEnglishResearchQuery(topicAnchor, isEn) {
+async function deriveEnglishResearchQuery(topicAnchor, isEn, preferredProvider = null) {
   const clean = String(topicAnchor || "").trim();
-  if (!clean || isEn || !isGeminiConfigured()) return clean;
+  if (!clean || isEn || !isResearchLlmConfigured()) return clean;
   try {
-    const { parsed } = await callGeminiJson({
+    const { parsed } = await callResearchLlmJson({
       prompt: `Translate this topic into a concise 2-4 word English academic search query: "${clean}".
 Return JSON ONLY: { "query": "..." }`,
       temperature: 0.1,
       timeoutMs: 5000,
+      preferredProvider,
+      jsonSchema: QUERY_TRANSLATION_SCHEMA,
+      schemaName: "academic_query_translation",
     });
     const q = String(parsed?.query || "").trim();
     return q || clean;
@@ -170,14 +313,90 @@ Return JSON ONLY: { "query": "..." }`,
 }
 
 /**
+ * Optionally load store-level context (existing blogs, products, authors) from MongoDB
+ * so Content Brief can suggest real internal links, detect keyword cannibalization,
+ * and match E-E-A-T Author profiles without extra API calls.
+ */
+async function loadStoreContext(shopDomain, anchorKeyword = "") {
+  const empty = {
+    existingBlogs: [],
+    cannibalizationMatches: [],
+    storeProducts: [],
+    authors: [],
+  };
+  if (!shopDomain || mongoose.connection.readyState !== 1) {
+    return empty;
+  }
+
+  try {
+    const kwTokens = String(anchorKeyword || "")
+      .toLowerCase()
+      .split(/\s+/)
+      .map((w) => w.replace(/[^\p{L}\p{N}-]/gu, ""))
+      .filter((w) => w.length >= 2 && !TOPIC_STOP_WORDS.has(w));
+
+    const [blogs, products, authors] = await Promise.all([
+      Blog.find({ shopId: shopDomain })
+        .select("title handle blogHandle status keywords liveUrl")
+        .sort({ updatedAt: -1 })
+        .limit(15)
+        .lean(),
+      Product.find({ shopDomain: shopDomain.toLowerCase() })
+        .select("title handle price vendor")
+        .sort({ syncedAt: -1 })
+        .limit(12)
+        .lean(),
+      Author.find({ shopId: shopDomain, status: "active" })
+        .select("name slug jobTitle knowsAbout")
+        .sort({ isDefault: -1, updatedAt: -1 })
+        .limit(6)
+        .lean(),
+    ]);
+
+    const blogItems = (blogs || []).map((b) => ({
+      title: b.title,
+      url: b.liveUrl || `/blogs/${b.blogHandle || "news"}/${b.handle || ""}`,
+      status: b.status || "draft",
+      keywords: Array.isArray(b.keywords) ? b.keywords : [],
+    }));
+
+    const cannibalizationMatches = blogItems
+      .filter((b) => {
+        const hay = `${b.title} ${b.keywords.join(" ")}`.toLowerCase();
+        const hits = kwTokens.filter((t) => hay.includes(t)).length;
+        return kwTokens.length >= 2 ? hits >= 2 : hits >= 1;
+      })
+      .slice(0, 3);
+
+    const storeProducts = (products || []).map((p) => ({
+      title: p.title,
+      handle: p.handle,
+      url: `/products/${p.handle}`,
+      price: p.price || "",
+      vendor: p.vendor || "",
+    }));
+
+    return {
+      existingBlogs: blogItems.slice(0, 6),
+      cannibalizationMatches,
+      storeProducts: storeProducts.slice(0, 6),
+      authors: authors || [],
+    };
+  } catch (err) {
+    console.warn("[ContentBrief] Store context load skipped:", err.message);
+    return empty;
+  }
+}
+
+/**
  * Step 1: Retrieve authoritative external sources (Serper Page-1 Google + Cheerio full article extraction
  * + relevant OpenAlex studies + Wikipedia) to ground the Content Brief strictly in real facts.
  */
-async function retrieveGroundingEvidence({ primaryKeyword, niche, language }) {
+async function retrieveGroundingEvidence({ primaryKeyword, niche, language, preferredProvider = null }) {
   const isEn = String(language || "vi").toLowerCase().startsWith("en");
   const topicAnchor = primaryKeyword || niche || "";
   const serperActive = isSerperConfigured();
-  const academicQuery = await deriveEnglishResearchQuery(topicAnchor, isEn);
+  const academicQuery = await deriveEnglishResearchQuery(topicAnchor, isEn, preferredProvider);
 
   const [serperBundle, openAlexRes, wikiRes, newsRes] = await Promise.all([
     fetchSerperBundle(topicAnchor, language, 10),
@@ -482,6 +701,10 @@ function buildFallbackGroundedBrief({
     source_id: null,
   });
 
+  const baseTitle = isEn
+    ? `${primaryKeyword}: Complete Buyer & Setup Guide`
+    : `${primaryKeyword}: Kinh nghiệm chọn mua & sử dụng`;
+
   return {
     primary_keyword: primaryKeyword,
     secondary_keywords: secondaryKeywords,
@@ -490,6 +713,23 @@ function buildFallbackGroundedBrief({
     target_audience: isEn
       ? `Readers and shoppers researching reliable guidance and comparisons for ${primaryKeyword}.`
       : `Khách hàng và độc giả đang tìm hiểu thông tin đáng tin cậy để lựa chọn hoặc sử dụng ${primaryKeyword}.`,
+    seo_meta: {
+      seo_title: clampTextLength(baseTitle, 52),
+      h1_title: clampTextLength(baseTitle, 65),
+      meta_description: clampTextLength(
+        isEn
+          ? `Learn key criteria, real-world trade-offs, and practical recommendations for ${primaryKeyword} before you decide.`
+          : `Tìm hiểu tiêu chí cốt lõi, ưu nhược điểm thực tế và kinh nghiệm chọn ${primaryKeyword} phù hợp nhất.`,
+        158
+      ),
+      url_slug: toCleanUrlSlug(primaryKeyword, 60),
+      image_alt_text: clampTextLength(
+        isEn
+          ? `Close-up comparison and practical setup of ${primaryKeyword}`
+          : `Hình ảnh minh họa chi tiết và cách chọn ${primaryKeyword}`,
+        125
+      ),
+    },
     key_talking_points: talkingPoints,
     geo_blueprint: {
       answer_block_focus: isEn
@@ -510,6 +750,29 @@ function buildFallbackGroundedBrief({
             `Cần lưu ý gì về thông số và độ bền khi chọn mua ${primaryKeyword}?`,
           ],
     },
+    princeton_geo_signals: {
+      domain_technical_terms: [],
+      expert_quote_or_verdict: isEn
+        ? `Evaluate real-world durability and verified specs side-by-side rather than relying on headline marketing claims.`
+        : `Đánh giá độ bền thực tế và thông số kiểm chứng thay vì chỉ dựa vào mô tả quảng cáo chung chung.`,
+    },
+    eeat_and_media_plan: {
+      experience_angle: isEn
+        ? `Highlight hands-on testing observations, maintenance trade-offs, and who should skip certain options.`
+        : `Chia sẻ góc nhìn sử dụng thực tế, ưu nhược điểm theo từng nhu cầu và trường hợp không nên chọn.`,
+      media_recommendations: isEn
+        ? `Include a crisp 16:9 product comparison photo near the criteria section with descriptive alt text, plus a short setup/usage clip if helpful.`
+        : `Chèn ảnh sắc nét (có alt text mô tả) ngay cạnh phần tiêu chí đánh giá và cân nhắc video hướng dẫn ngắn nếu cần.`,
+      internal_link_topics: isEn
+        ? [`Related ${primaryKeyword} collection`, `Care & maintenance guide`]
+        : [`Bộ sưu tập ${primaryKeyword} liên quan`, `Hướng dẫn bảo quản & sử dụng`],
+      anti_cannibalization_note: isEn
+        ? `Consolidate primary and secondary queries into this single authoritative pillar guide rather than creating thin separate pages.`
+        : `Gộp toàn bộ nhóm từ khóa vào một bài trụ cột chuyên sâu thay vì tách thành nhiều trang mỏng lặp nội dung.`,
+      freshness_update_note: isEn
+        ? `Verify current-year specs, availability, and pricing before publishing, and refresh or remove outdated claims periodically.`
+        : `Kiểm tra lại thông số, mẫu mã và mặt bằng giá hiện hành trước khi đăng; định kỳ cập nhật hoặc bỏ thông tin lỗi thời.`,
+    },
     suggested_cta: isEn
       ? `Explore our curated ${primaryKeyword} collection to compare specs and find the best match.`
       : `Khám phá bộ sưu tập ${primaryKeyword} tại cửa hàng để xem chi tiết sản phẩm và nhận tư vấn phù hợp.`,
@@ -518,8 +781,9 @@ function buildFallbackGroundedBrief({
 }
 
 /**
- * Generate a Web-Grounded SEO & GEO Content Brief using @google/genai (Hydrogen first)
- * backed by Serper Page-1 SERP + Cheerio article extraction + deterministic citation verification.
+ * Generate a Web-Grounded SEO & GEO Content Brief using OpenAI GPT (Structured Outputs)
+ * or @google/genai SDK fallback, backed by Serper Page-1 SERP + Cheerio article extraction
+ * + OpenAlex/Wikipedia + optional store context + deterministic citation verification.
  */
 export async function generateGroundedContentBrief({
   primary_keyword = null,
@@ -529,6 +793,8 @@ export async function generateGroundedContentBrief({
   language = "vi",
   business_desc = null,
   target_customer = null,
+  shopDomain = null,
+  provider: preferredProvider = null,
 }) {
   const isEn = String(language || "vi").toLowerCase().startsWith("en");
   const selected = Array.isArray(selected_keywords)
@@ -553,12 +819,16 @@ export async function generateGroundedContentBrief({
     known_intent || (isMulti ? selected[0]?.intent : null) || "Commercial"
   );
 
-  // Step 1: Gather Serper + Cheerio extracted article body + OpenAlex/Wikipedia
-  const evidence = await retrieveGroundingEvidence({
-    primaryKeyword: anchorKw,
-    niche,
-    language,
-  });
+  // Step 1: Gather Serper + Cheerio extracted article body + OpenAlex/Wikipedia + optional store context
+  const [evidence, storeContext] = await Promise.all([
+    retrieveGroundingEvidence({
+      primaryKeyword: anchorKw,
+      niche,
+      language,
+      preferredProvider,
+    }),
+    loadStoreContext(shopDomain, anchorKw),
+  ]);
 
   const sourcesText =
     evidence.sources.length > 0
@@ -581,55 +851,76 @@ export async function generateGroundedContentBrief({
 
   let synthesized = null;
   let briefProvider = "grounded_fallback";
+  let llmProviderTag = "fallback";
 
   // Step 2: Synthesize strategic brief strictly grounded in extracted article evidence
-  if (isGeminiConfigured()) {
+  if (isResearchLlmConfigured()) {
     try {
       const targetLangLabel = isEn
         ? "English (US)"
         : "Vietnamese (natural, accurate full diacritics)";
 
-      const sysInstruction = `You are a Principal SEO & GEO Content Strategist creating an actionable, Studio-ready Content Brief for an e-commerce blog.
-Return ONLY valid JSON matching this exact schema:
-{
-  "primary_keyword": "<string>",
-  "secondary_keywords": ["<string>"],
-  "dominant_intent": "Informational | Commercial | Transactional | Navigational",
-  "funnel_stage": "TOFU | MOFU | BOFU",
-  "recommended_content_type": "Informational | Buyer's guide | How-to | FAQ",
-  "recommended_style": "Analytical | Informative | Instructive | Persuasive | Conversational | Technical | Expository",
-  "recommended_tone": "Authoritative | Caring | Friendly | Informative | Formal | Conversational",
-  "target_audience": "<concise persona description>",
-  "key_talking_points": [
-    {
-      "point": "<concise actionable brief point in ${targetLangLabel}>",
-      "evidence_type": "grounded_citation | expert_guideline",
-      "source_id": "<exact S1..S7 block ID if backed by Retrieved Grounding Sources, otherwise null>"
-    }
-  ],
-  "geo_blueprint": {
-    "answer_block_focus": "<40-60 word guidance for direct AI snippet summary>",
-    "comparison_table_idea": "<structured table column & criteria plan>",
-    "faq_questions": ["<question 1>", "<question 2>", "<question 3>"]
-  },
-  "suggested_cta": "<natural store CTA>",
-  "target_word_count": 1800
-}
+      const storeContextLines = [];
+      if (storeContext.storeProducts.length > 0) {
+        storeContextLines.push(
+          `Available Store Products (for natural SXO internal links/CTA):\n${storeContext.storeProducts
+            .map((p) => `- ${p.title} (${p.url})`)
+            .join("\n")}`
+        );
+      }
+      if (storeContext.existingBlogs.length > 0) {
+        storeContextLines.push(
+          `Existing Store Blog Posts (for internal linking & avoiding duplicate topics):\n${storeContext.existingBlogs
+            .map((b) => `- ${b.title} (${b.url})`)
+            .join("\n")}`
+        );
+      }
+      if (storeContext.cannibalizationMatches.length > 0) {
+        storeContextLines.push(
+          `POTENTIAL KEYWORD CANNIBALIZATION DETECTED:\n${storeContext.cannibalizationMatches
+            .map((m) => `- Existing ${m.status} post: "${m.title}" (${m.url})`)
+            .join("\n")}`
+        );
+      }
+      const storeContextBlock =
+        storeContextLines.length > 0
+          ? `\n=== SHOPIFY STORE CONTEXT ===\n${storeContextLines.join("\n\n")}\n`
+          : "";
 
-STRICT ANTI-HALLUCINATION & E-E-A-T RULES:
+      const sysInstruction = `You are a Principal SEO & GEO Content Strategist creating an actionable, Studio-ready Content Brief for a Shopify e-commerce blog, strictly aligned with Google Search Central (AI Optimization Guide, AI Features, Helpful Content, SEO Starter Guide, Title Link, Snippet, Core Web Vitals, Scaled Content Abuse policy) and Princeton GEO research (arXiv:2311.09735).
+
+Return ONLY valid JSON matching the exact schema.
+
+CRITICAL QUALITY, SEO & GEO RULES:
 1. ZERO FABRICATED STATS: NEVER invent percentages, sample sizes, battery specs, prices, clinical studies, or certifications from memory.
-2. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block below ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source is a category/listicle page covering multiple models (e.g., Watch D2 vs Watch Fit vs Band 11), strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across different models!
-3. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a needed sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
-4. Provide 3-4 well-structured "key_talking_points" (prefer at least 2 grounded citations when sources contain real facts/specs, plus 1-2 practical editorial strategy points). Keep each point concise so it acts as a clear roadmap for the article writer.
-5. ${
+2. NO COMPETITOR PROMOTION: When extracting price ranges, specs, or benchmarks from third-party retailer/marketplace listings (e.g., Điện máy XANH, CellphoneS, FPT Shop, Shopee, Lazada, Amazon, BestBuy), frame them neutrally as general market reference ranges — NEVER write a talking point that promotes or tells readers to buy from a competitor store.
+3. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block below ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source lists multiple product models, strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across models!
+4. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
+5. Provide 4 well-structured "key_talking_points" (prefer 2+ grounded citations when sources contain real facts/specs, plus 1-2 practical E-E-A-T editorial strategy points).
+6. GOOGLE TITLE LINK, SNIPPET & CLEAN URL ("seo_meta"):
+   - "seo_title": 32-52 characters (strictly <= 52 chars so Shopify ' - StoreName' stays under 600px), primary keyword naturally placed early, zero keyword stuffing.
+   - "h1_title": 35-65 characters (<= 70 max), aligned in topic/wording with "seo_title" so Google preserves the Title Link.
+   - "meta_description": 120-158 characters, concise human-readable summary snippet (NEVER a comma-separated keyword list).
+   - "url_slug": lowercase ASCII hyphenated slug with meaningful words (e.g. "cach-chon-ao-khoac-chong-nuoc"), no accents or underscores.
+   - "image_alt_text": <= 125 chars, descriptive real-world scene alt text without keyword stuffing.
+7. PRINCETON GEO AUTHORITY SIGNALS ("princeton_geo_signals" - arXiv:2311.09735):
+   - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose.
+   - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats).
+8. HELPFUL CONTENT, ORIGINALITY, MEDIA & FRESHNESS ("eeat_and_media_plan" - Google AI Optimization Guide, Creating Helpful Content, SEO Starter Guide):
+   - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs, AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler or simply rewrite what others published).
+   - "media_recommendations": where to place crisp high-res photos (with descriptive alt text) or walkthrough videos near relevant paragraphs (supporting Core Web Vitals: lightweight HTML, explicit image dimensions, LCP <= 2.5s, INP < 200ms, CLS < 0.1).
+   - "internal_link_topics": 2-3 specific internal link targets (use real Shopify store blog/product paths from SHOPIFY STORE CONTEXT when provided, otherwise descriptive anchor-text topic targets) plus reminder to use rel="nofollow" on untrusted external links.
+   - "anti_cannibalization_note": confirm consolidating selected queries into one comprehensive pillar page (avoiding Google Scaled Content Abuse); if SHOPIFY STORE CONTEXT flags an overlapping existing post, advise updating/canonicalizing or differentiating clearly.
+   - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (or removed if outdated) and remind to keep spelling & grammar spotless.
+9. ${
         isMulti
           ? `Choose the broadest core keyword from Selected keywords as "primary_keyword", and keep the rest in "secondary_keywords".`
-          : `Keep "${anchorKw}" as "primary_keyword", suggest 3 semantically complementary "secondary_keywords"${
+          : `Keep "${anchorKw}" as "primary_keyword", and choose 3 "secondary_keywords" representing distinct Query Fan-Out sub-angles for Google AI Overviews/AI Mode (e.g., selection criteria, specs/standards, trade-offs, care/usage). Google understands natural synonyms/word forms well, so NEVER pick near-duplicate grammatical variants of "${anchorKw}"${
               known_intent ? `, and keep "dominant_intent" as "${resolvedIntent}"` : ""
             }.`
       }
-6. STRICT ENUM ALIGNMENT: "recommended_style" and "recommended_tone" MUST strictly pick one of the listed English enum words (do NOT output unlisted words like "Educational").
-7. All prose content ("target_audience", "key_talking_points[].point", "geo_blueprint", "suggested_cta", and keywords) MUST be in ${targetLangLabel}.`;
+10. STRICT ENUM ALIGNMENT: Pick strictly from the allowed English enum lists for "dominant_intent", "funnel_stage", "recommended_content_type", "recommended_style", and "recommended_tone".
+11. All prose content ("target_audience", "seo_meta" except url_slug, "key_talking_points[].point", "geo_blueprint", "princeton_geo_signals", "eeat_and_media_plan", "suggested_cta", and keywords) MUST be in ${targetLangLabel}.`;
 
       const selectionSection = isMulti
         ? `Selected keywords:\n${selected
@@ -649,26 +940,30 @@ ${niche ? `Niche / Topic Context: ${niche}` : ""}
 Language: ${isEn ? "English (US)" : "Vietnamese"}
 ${business_desc ? `Business Description: ${business_desc}` : ""}
 ${target_customer ? `Target Customer: ${target_customer}` : ""}
-
+${storeContextBlock}
 === RETRIEVED GROUNDING SOURCES (STRICT WHITELIST) ===
 ${sourcesText}
 ${paaText}`;
 
-      const { parsed, modelUsed } = await callGeminiJson({
+      const { parsed, modelUsed, provider } = await callResearchLlmJson({
         prompt: userPrompt,
         systemInstruction: sysInstruction,
         temperature: 0.2,
-        timeoutMs: 25000,
+        timeoutMs: 28000,
+        preferredProvider,
+        jsonSchema: CONTENT_BRIEF_JSON_SCHEMA,
+        schemaName: "seo_geo_content_brief",
       });
 
       if (parsed && parsed.primary_keyword && parsed.geo_blueprint) {
         synthesized = parsed;
+        llmProviderTag = provider || "llm";
         briefProvider = evidence.serperUsed
           ? `${modelUsed}+serper_cheerio_grounding`
           : `${modelUsed}+open_grounding`;
       }
     } catch (err) {
-      console.warn("[ContentBrief] Gemini synthesis failed, using grounded fallback:", err.message);
+      console.warn("[ContentBrief] LLM synthesis failed, using grounded fallback:", err.message);
     }
   }
 
@@ -703,10 +998,58 @@ ${paaText}`;
     language
   );
 
+  const primaryKwFinal = String(synthesized.primary_keyword || anchorKw).trim();
   const geoBp = synthesized.geo_blueprint || {};
+  const rawSeoMeta = synthesized.seo_meta || {};
+  const rawPrinceton = synthesized.princeton_geo_signals || {};
+  const rawEeatPlan = synthesized.eeat_and_media_plan || {};
+
+  const fallbackSeoTitle = clampTextLength(primaryKwFinal, 52);
+  const fallbackH1 = clampTextLength(rawSeoMeta.h1_title || rawSeoMeta.seo_title || primaryKwFinal, 65);
+  const seoMeta = {
+    seo_title: clampTextLength(rawSeoMeta.seo_title || fallbackSeoTitle, 52),
+    h1_title: clampTextLength(rawSeoMeta.h1_title || fallbackH1, 68),
+    meta_description: clampTextLength(
+      rawSeoMeta.meta_description ||
+        (isEn
+          ? `Discover practical criteria, verified specs, and honest comparisons for ${primaryKwFinal}.`
+          : `Tìm hiểu tiêu chí đánh giá, thông số thực tế và kinh nghiệm chọn ${primaryKwFinal} hiệu quả.`),
+      158
+    ),
+    url_slug: toCleanUrlSlug(rawSeoMeta.url_slug || primaryKwFinal, 64),
+    image_alt_text: clampTextLength(
+      rawSeoMeta.image_alt_text ||
+        (isEn
+          ? `Practical guide and key features of ${primaryKwFinal}`
+          : `Hình ảnh minh họa chi tiết về ${primaryKwFinal}`),
+      125
+    ),
+  };
+
+  // Match best-fit Author from Store Authors (E-E-A-T)
+  const bestAuthor =
+    storeContext.authors.find((a) => {
+      const expertise = Array.isArray(a.knowsAbout) ? a.knowsAbout.join(" ").toLowerCase() : "";
+      return anchorKw
+        .toLowerCase()
+        .split(/\s+/)
+        .some((tok) => tok.length >= 3 && expertise.includes(tok));
+    }) ||
+    storeContext.authors[0] ||
+    null;
+
+  const storeInternalLinks = [
+    ...storeContext.existingBlogs.slice(0, 2).map((b) => `${b.title} (${b.url})`),
+    ...storeContext.storeProducts.slice(0, 2).map((p) => `${p.title} (${p.url})`),
+  ];
+
+  const internalLinkTopics =
+    Array.isArray(rawEeatPlan.internal_link_topics) && rawEeatPlan.internal_link_topics.length > 0
+      ? rawEeatPlan.internal_link_topics.map((t) => String(t || "").trim()).filter(Boolean)
+      : storeInternalLinks;
 
   return {
-    primary_keyword: String(synthesized.primary_keyword || anchorKw).trim(),
+    primary_keyword: primaryKwFinal,
     secondary_keywords: Array.isArray(synthesized.secondary_keywords)
       ? synthesized.secondary_keywords.map((s) => String(s || "").trim()).filter(Boolean)
       : [],
@@ -728,6 +1071,7 @@ ${paaText}`;
       defaults.recommended_tone
     ),
     target_audience: String(synthesized.target_audience || "").trim(),
+    seo_meta: seoMeta,
     key_talking_points: verification.key_talking_points,
     geo_blueprint: {
       answer_block_focus: String(geoBp.answer_block_focus || "").trim(),
@@ -736,9 +1080,35 @@ ${paaText}`;
         ? geoBp.faq_questions.map((q) => String(q || "").trim()).filter(Boolean)
         : [],
     },
+    princeton_geo_signals: {
+      domain_technical_terms: Array.isArray(rawPrinceton.domain_technical_terms)
+        ? rawPrinceton.domain_technical_terms.map((t) => String(t || "").trim()).filter(Boolean)
+        : [],
+      expert_quote_or_verdict: String(rawPrinceton.expert_quote_or_verdict || "").trim(),
+    },
+    eeat_and_media_plan: {
+      experience_angle: String(rawEeatPlan.experience_angle || "").trim(),
+      media_recommendations: String(rawEeatPlan.media_recommendations || "").trim(),
+      internal_link_topics: internalLinkTopics,
+      anti_cannibalization_note: String(rawEeatPlan.anti_cannibalization_note || "").trim(),
+      freshness_update_note: String(rawEeatPlan.freshness_update_note || "").trim(),
+      cannibalization_matches: storeContext.cannibalizationMatches,
+      recommended_author: bestAuthor
+        ? {
+            id: String(bestAuthor._id || bestAuthor.id || ""),
+            name: bestAuthor.name,
+            jobTitle: bestAuthor.jobTitle || "",
+          }
+        : null,
+      store_internal_links: storeContext.existingBlogs.slice(0, 3),
+      store_products: storeContext.storeProducts.slice(0, 3),
+    },
     suggested_cta: String(synthesized.suggested_cta || "").trim(),
     target_word_count: Number(synthesized.target_word_count) || 1800,
-    source: "grounded_gemini_pipeline",
+    source:
+      llmProviderTag === "openai"
+        ? "grounded_openai_pipeline"
+        : "grounded_gemini_pipeline",
     grounding_provider: briefProvider,
     verification_summary: {
       ...verification.verification_summary,

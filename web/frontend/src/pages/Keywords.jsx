@@ -25,6 +25,13 @@ import {
   addSavedKeywords,
   isKeywordSaved,
 } from "../utils/savedKeywordsStorage";
+import {
+  loadSessionDraft,
+  saveSessionDraft,
+  loadLocalSetting,
+} from "../utils/sessionDraftStorage";
+
+const KEYWORDS_SESSION_KEY = "bg_keywords_workspace_v1";
 
 const LANGUAGE_OPTIONS = [
   { label: "English(US)", value: "en-US" },
@@ -123,31 +130,62 @@ function generateKeywordsForTopics(topics) {
 export default function Keywords() {
   const shopify = useAppBridge();
   const navigate = useNavigate();
+  const initialDraft = useMemo(() => loadSessionDraft(KEYWORDS_SESSION_KEY, {}), []);
 
   // Banner State (unused - reserved for future use)
   // const [showPasswordBanner, setShowPasswordBanner] = useState(true);
 
-  // Form State
-  const [language, setLanguage] = useState("en-US");
-  const [businessDesc, setBusinessDesc] = useState("");
-  const [targetCustomer, setTargetCustomer] = useState("");
+  // Form State (restored across F5/navigation; falls back to Settings store context if unset)
+  const [language, setLanguage] = useState(() => initialDraft?.language || "en-US");
+  const [businessDesc, setBusinessDesc] = useState(() =>
+    Object.prototype.hasOwnProperty.call(initialDraft || {}, "businessDesc")
+      ? initialDraft.businessDesc
+      : loadLocalSetting("business_desc", "")
+  );
+  const [targetCustomer, setTargetCustomer] = useState(() =>
+    Object.prototype.hasOwnProperty.call(initialDraft || {}, "targetCustomer")
+      ? initialDraft.targetCustomer
+      : loadLocalSetting("target_customer", "")
+  );
   const [isEditingBusinessDesc, setIsEditingBusinessDesc] = useState(false);
   const [isEditingTargetCustomer, setIsEditingTargetCustomer] = useState(false);
 
-  // Topic tags state - starts empty so warning banner shows initially
-  const [topics, setTopics] = useState([]);
+  // Topic tags state - starts empty so warning banner shows initially unless restored from session
+  const [topics, setTopics] = useState(() =>
+    Array.isArray(initialDraft?.topics) ? initialDraft.topics : []
+  );
   const [topicInput, setTopicInput] = useState("");
   const [isTopicInputFocused, setIsTopicInputFocused] = useState(false);
   const [topicError, setTopicError] = useState(false);
 
   // Keywords generation & results state
   const [isGenerating, setIsGenerating] = useState(false);
-  const [hasGenerated, setHasGenerated] = useState(false);
-  const [suggestedList, setSuggestedList] = useState([]);
+  const [hasGenerated, setHasGenerated] = useState(() =>
+    Boolean(
+      initialDraft?.hasGenerated &&
+        Array.isArray(initialDraft?.suggestedList) &&
+        initialDraft.suggestedList.length > 0
+    )
+  );
+  const [suggestedList, setSuggestedList] = useState(() =>
+    Array.isArray(initialDraft?.suggestedList) ? initialDraft.suggestedList : []
+  );
   const [selectedKws, setSelectedKws] = useState(new Set());
 
   // Saved keywords tracker
   const [savedKws, setSavedKws] = useState(getSavedKeywords);
+
+  // Persist workspace form + generated keywords across refreshes and route switches
+  useEffect(() => {
+    saveSessionDraft(KEYWORDS_SESSION_KEY, {
+      language,
+      businessDesc,
+      targetCustomer,
+      topics,
+      hasGenerated,
+      suggestedList,
+    });
+  }, [language, businessDesc, targetCustomer, topics, hasGenerated, suggestedList]);
 
   // Content Brief Modal State
   const [activeBrief, setActiveBrief] = useState(null);
@@ -871,7 +909,7 @@ export default function Keywords() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 130px 180px 220px",
+                gridTemplateColumns: "1fr 140px 220px",
                 alignItems: "center",
                 padding: "12px 20px",
                 borderBottom: "1px solid #e1e3e5",
@@ -891,7 +929,6 @@ export default function Keywords() {
                 <span>Keyword</span>
               </div>
               <div style={{ textAlign: "center" }}>Search Intent</div>
-              <div style={{ textAlign: "left", paddingLeft: "8px" }}>Search Signal</div>
               <div style={{ textAlign: "right", paddingRight: "8px" }}>Actions</div>
             </div>
 
@@ -900,7 +937,6 @@ export default function Keywords() {
               {suggestedList.map((item, idx) => {
                 const kw = getKwString(item);
                 const intent = getKwIntent(item);
-                const signalSource = typeof item === "object" ? item.signal_source : null;
                 const rationale = typeof item === "object" ? item.rationale : null;
                 const isAdded =
                   isKeywordSaved(kw) ||
@@ -908,22 +944,12 @@ export default function Keywords() {
                 const isChecked = selectedKws.has(kw);
                 const isThisAnalyzing = isAnalyzingBrief && analyzingKw === kw;
 
-                const sourceLabel =
-                  signalSource === "google_autocomplete"
-                    ? "Google Suggest"
-                    : signalSource === "gemini_curated" || signalSource === "gemini_grounded"
-                    ? "GEO Query"
-                    : "Template";
-
-                const sourceTone =
-                  signalSource === "google_autocomplete" ? "info" : "subdued";
-
                 return (
                   <div
                     key={`${kw}-${idx}`}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 130px 180px 220px",
+                      gridTemplateColumns: "1fr 140px 220px",
                       alignItems: "center",
                       padding: "12px 20px",
                       borderBottom: "1px solid #f1f2f3",
@@ -960,10 +986,6 @@ export default function Keywords() {
                       <Badge tone={getIntentTone(intent)}>
                         {intent}
                       </Badge>
-                    </div>
-
-                    <div style={{ display: "flex", alignItems: "center", paddingLeft: "8px" }}>
-                      <Badge tone={sourceTone}>{sourceLabel}</Badge>
                     </div>
 
                     <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px" }}>
