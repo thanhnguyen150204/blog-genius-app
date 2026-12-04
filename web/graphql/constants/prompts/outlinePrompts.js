@@ -7,7 +7,9 @@ Based on the Content Brief and verified Reference Knowledge below, design a stru
 - Secondary Keywords: ${(brief.secondary_keywords || []).join(", ")}
 - Search Intent: ${brief.search_intent || "Informational"}
 - Target Audience: ${brief.target_audience || "General Readers"}
-- Writing Style & Tone: ${brief.writing_style || "Informative"} / ${brief.tone_of_voice || "Professional & Informative"}
+- Writing Style & Tone: ${brief.writing_style || "Informative"} / ${brief.tone_of_voice || "Professional & Informative"}${
+  brief.complexity && brief.complexity !== "Default" ? ` (${brief.complexity} reading complexity)` : ""
+}
 - Output Language: ${brief.language || "Match the language of the Primary Keyword"}
 - Target Word Count: ${brief.target_word_count || 1800} words${
   brief.business_desc ? `\n- Brand / Store Context: ${brief.business_desc}` : ""

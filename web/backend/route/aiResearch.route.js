@@ -1,10 +1,19 @@
 import crypto from "node:crypto";
 import { Router } from "express";
-import { generateGroundedKeywords } from "../services/keywordResearch.service.js";
+import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
+import {
+  generateGroundedKeywords,
+  isFineTunedKeywordConfigured,
+  resolveFineTunedKeywordModel,
+} from "../services/keywordResearch.service.js";
 import { generateGroundedContentBrief } from "../services/contentBrief.service.js";
 import {
+  isOpenAiConfigured,
   isGeminiConfigured,
+  isResearchLlmConfigured,
   isSerperConfigured,
+  resolveOpenAiModels,
+  resolveResearchProviderOrder,
 } from "../services/researchGrounding.service.js";
 import { resolveGeminiModels } from "../services/geminiClient.service.js";
 
@@ -15,7 +24,7 @@ const briefJobs = new Map();
 const briefCache = new Map();
 
 // Periodic cleanup of jobs older than 15 minutes
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [id, job] of briefJobs.entries()) {
     if (now - job.createdAt > 15 * 60 * 1000) {
@@ -23,6 +32,7 @@ setInterval(() => {
     }
   }
 }, 60000);
+cleanupTimer.unref?.();
 
 async function executeBriefGeneration(jobId, cacheKey, payload) {
   try {
@@ -44,24 +54,38 @@ async function executeBriefGeneration(jobId, cacheKey, payload) {
 
 /**
  * GET /api/ai/research/health
- * Health check for the Gemini SDK + Grounded Research Pipeline
+ * Health check for the Dual-Provider (OpenAI GPT + Gemini SDK) Grounded Research Pipeline
  */
 router.get("/health", async (req, res) => {
   return res.status(200).json({
     success: true,
     service: "ai_research",
     status: "ok",
-    pipeline: "gemini_sdk_autocomplete_and_serper_brief",
+    pipeline: "dual_llm_autocomplete_and_serper_brief",
+    openai_configured: isOpenAiConfigured(),
     gemini_configured: isGeminiConfigured(),
+    llm_configured: isResearchLlmConfigured(),
+    finetuned_keyword_configured: isFineTunedKeywordConfigured(),
     serper_configured: isSerperConfigured(),
-    models: resolveGeminiModels(),
+    provider_order: resolveResearchProviderOrder(),
+    models: {
+      openai: resolveOpenAiModels(),
+      gemini: resolveGeminiModels(),
+      finetuned_keyword: resolveFineTunedKeywordModel() || null,
+    },
     sources: {
-      keywords: ["google_autocomplete", "gemini_curation"],
+      keywords: [
+        "google_autocomplete",
+        "openai_gpt_curation",
+        "gemini_curation",
+        "finetuned_qwen_qlora_fallback",
+      ],
       brief_eeat: [
         "serper_google_search",
         "web_article_content_extraction",
         "openalex_academic",
         "wikipedia",
+        "shopify_store_context",
       ],
     },
   });
@@ -69,7 +93,7 @@ router.get("/health", async (req, res) => {
 
 /**
  * POST /api/ai/research/keywords
- * Generate real-data-grounded keywords from Google Autocomplete & Gemini curation
+ * Generate real-data-grounded keywords from Google Autocomplete & OpenAI/Gemini curation
  */
 router.post("/keywords", async (req, res, next) => {
   try {
@@ -80,6 +104,7 @@ router.post("/keywords", async (req, res, next) => {
       count = 12,
       business_desc,
       target_customer,
+      provider,
     } = req.body;
 
     if (!niche || !String(niche).trim()) {
@@ -96,6 +121,7 @@ router.post("/keywords", async (req, res, next) => {
       count: Number(count) || 12,
       business_desc: business_desc ? String(business_desc).trim() : null,
       target_customer: target_customer ? String(target_customer).trim() : null,
+      provider: provider ? String(provider).trim().toLowerCase() : null,
     });
 
     return res.status(200).json({
@@ -112,7 +138,7 @@ router.post("/keywords", async (req, res, next) => {
  * Generate Web-Grounded SEO & GEO Content Brief with verified E-E-A-T citations
  * Returns an asynchronous Job ID immediately (<50ms) to prevent Cloudflare/Shopify timeouts
  */
-router.post("/brief", async (req, res, next) => {
+router.post("/brief", optionalShopifySession, async (req, res, next) => {
   try {
     const {
       primary_keyword,
@@ -122,6 +148,7 @@ router.post("/brief", async (req, res, next) => {
       language = "vi",
       business_desc,
       target_customer,
+      provider,
     } = req.body;
 
     const cleanSelected = Array.isArray(selected_keywords)
@@ -151,6 +178,8 @@ router.post("/brief", async (req, res, next) => {
       language: normalizedLang,
       business_desc: business_desc ? String(business_desc).trim() : null,
       target_customer: target_customer ? String(target_customer).trim() : null,
+      shopDomain: req.shopDomain || null,
+      provider: provider ? String(provider).trim().toLowerCase() : null,
     };
 
     const cacheKey = crypto
