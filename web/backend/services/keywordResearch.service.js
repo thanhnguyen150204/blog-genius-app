@@ -7,6 +7,128 @@ import {
 const VALID_INTENTS = ["Informational", "Commercial", "Transactional", "Navigational"];
 const VALID_TOPIC_MODES = ["single_focus", "intersection", "comparison", "multi_pillar"];
 
+// Matches the exact SYSTEM_KW prompt used during QLoRA fine-tuning (ai_services/research_qlora/serve/serve.py)
+const FINETUNED_KEYWORD_SYSTEM_PROMPT = `You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs.
+Given a niche or topic, language, and optional business context, return ONLY a JSON object (no markdown, no explanation) in this exact schema:
+{
+  "keywords": [
+    { "keyword": "<string>", "intent": "Informational | Commercial | Transactional | Navigational" }
+  ]
+}
+Rules:
+- Return 6-9 distinct keyword objects covering diverse search intents; avoid near-duplicate query permutations (prevent Scaled Content Abuse) and keyword stuffing.
+- keyword: 2-7 words, natural helpful search query style with accurate spelling and full diacritics.
+- intent must strictly follow these rules:
+  * Transactional: explicit buying, ordering, pricing, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá).
+  * Commercial: comparing, reviewing, or researching products before buying (best, top, review, vs, compare, đánh giá, so sánh, tốt nhất, nên mua, loại nào tốt, product + audience/budget).
+  * Informational: learning, how-to guides, tips, definitions, troubleshooting (how to, what is, why, tips, guide, cách, hướng dẫn, là gì, tại sao, kinh nghiệm, bảo quản).
+  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý chính hãng, trang chủ + brand name).
+- No volume, KD, or CPC fields — only keyword + intent.
+- Language of keywords must strictly match the Language parameter.`;
+
+export function resolveFineTunedKeywordEndpoint() {
+  const dedicatedUrl = process.env.AI_KEYWORD_API_URL?.trim();
+  if (dedicatedUrl) return dedicatedUrl;
+  // Share the team Colab/Ollama endpoint URL only when a keyword model repo is explicitly configured
+  if (process.env.AI_KEYWORD_MODEL?.trim() && process.env.AI_TITLE_API_URL?.trim()) {
+    return process.env.AI_TITLE_API_URL.trim();
+  }
+  return "";
+}
+
+export function resolveFineTunedKeywordModel() {
+  return process.env.AI_KEYWORD_MODEL?.trim() || "";
+}
+
+export function isFineTunedKeywordConfigured() {
+  return Boolean(resolveFineTunedKeywordEndpoint() && resolveFineTunedKeywordModel());
+}
+
+function buildFineTunedRationale(intent, isEn) {
+  const map = isEn
+    ? {
+        Informational: "Educational search intent suited for helpful how-to guides and AI Answer Blocks.",
+        Commercial: "Pre-purchase research intent ideal for product comparisons and buyer criteria.",
+        Transactional: "High purchase intent aligned with pricing, deals, and direct product conversion.",
+        Navigational: "Brand or official store lookup intent connecting shoppers directly to your catalog.",
+      }
+    : {
+        Informational: "Ý định tìm kiếm thông tin, phù hợp triển khai bài hướng dẫn chi tiết và Answer Block.",
+        Commercial: "Ý định tìm hiểu, đánh giá và so sánh sản phẩm trước khi đưa ra quyết định mua.",
+        Transactional: "Ý định mua hàng hoặc tham khảo giá trực tiếp, có tỷ lệ chuyển đổi đơn cao.",
+        Navigational: "Ý định tìm kiếm thương hiệu, cửa hàng chính hãng hoặc trang sản phẩm cụ thể.",
+      };
+  return map[intent] || map.Informational;
+}
+
+async function callFineTunedKeywordEndpoint({
+  cleanNiche,
+  isEn,
+  business_desc,
+  target_customer,
+}) {
+  const endpoint = resolveFineTunedKeywordEndpoint();
+  const modelName = resolveFineTunedKeywordModel();
+  if (!endpoint || !modelName) {
+    throw new Error("AI_KEYWORD_API_URL or AI_KEYWORD_MODEL is not configured.");
+  }
+
+  const timeoutMs = Number(process.env.FINE_TUNED_TIMEOUT_MS) || 45000;
+  const parts = [
+    `Niche: ${cleanNiche}`,
+    `Language: ${isEn ? "English (US)" : "Vietnamese"}`,
+  ];
+  if (business_desc?.trim()) {
+    parts.push(`Business description: ${business_desc.trim()}`);
+  }
+  if (target_customer?.trim()) {
+    parts.push(`Target customer: ${target_customer.trim()}`);
+  }
+  parts.push("Generate a keyword list for this niche.");
+
+  const headers = {
+    "Content-Type": "application/json",
+    "ngrok-skip-browser-warning": "1",
+  };
+  if (process.env.AI_KEYWORD_API_KEY?.trim()) {
+    headers.Authorization = `Bearer ${process.env.AI_KEYWORD_API_KEY.trim()}`;
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: modelName,
+      messages: [
+        { role: "system", content: FINETUNED_KEYWORD_SYSTEM_PROMPT },
+        { role: "user", content: parts.join("\n") },
+      ],
+      temperature: 0.2,
+      max_tokens: 420,
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Fine-tuned keyword endpoint returned HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+  const rawContent = String(
+    data.choices?.[0]?.message?.content || data.response || ""
+  )
+    .replace(/```(?:json)?|```/gi, "")
+    .trim();
+  const match = rawContent.match(/\{[\s\S]*\}/);
+  const parsed = JSON.parse(match ? match[0] : rawContent);
+
+  if (!Array.isArray(parsed?.keywords) || parsed.keywords.length === 0) {
+    throw new Error("Fine-tuned keyword endpoint returned no valid keywords array.");
+  }
+
+  return parsed.keywords;
+}
+
 const SEED_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -498,10 +620,64 @@ Requested Stems Count: ${requestedStemCount}`;
 
 function resolveSignalSource(poolInfo, item, llmProvider = "openai") {
   if (item?.offline_fallback) return "offline_template";
-  const curatedTag = llmProvider === "openai" ? "openai_curated" : "gemini_curated";
+  const curatedTag =
+    llmProvider === "openai"
+      ? "openai_curated"
+      : llmProvider === "finetuned-qwen-qlora"
+      ? "finetuned_qlora"
+      : "gemini_curated";
   if (!poolInfo) return item?.from_real_pool ? "google_autocomplete" : curatedTag;
   if (poolInfo.in_autocomplete) return "google_autocomplete";
   return curatedTag;
+}
+
+/**
+ * Deterministically score and rank Google Autocomplete candidates by topic overlap and rank.
+ */
+function rankDeterministicPool({
+  rawPool = [],
+  cleanNiche,
+  seedResult,
+  targetCount,
+  isEn,
+}) {
+  if (!Array.isArray(rawPool) || rawPool.length === 0) return [];
+
+  const anchorSource =
+    seedResult.topic_mode === "intersection" && seedResult.anchor_topics?.length
+      ? seedResult.anchor_topics.join(" ")
+      : cleanNiche;
+  const topicTokens = Array.from(
+    new Set(
+      anchorSource
+        .toLowerCase()
+        .split(/[\s,;]+/)
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  const rankedPool = [...rawPool].sort((a, b) => {
+    const scoreItem = (c) => {
+      const kwL = c.keyword.toLowerCase();
+      const tokenHits = topicTokens.filter((t) => kwL.includes(t)).length;
+      const acBonus = c.best_rank ? Math.max(0, 12 - c.best_rank) : 0;
+      const multiBonus = (c.seed_hits || 1) > 1 ? 8 * (c.seed_hits - 1) : 0;
+      return tokenHits * 25 + acBonus + multiBonus;
+    };
+    return scoreItem(b) - scoreItem(a);
+  });
+
+  return rankedPool.slice(0, targetCount).map((c) => {
+    const inferredIntent = refineSearchIntent(c.keyword, "Informational");
+    return {
+      keyword: c.keyword,
+      intent: inferredIntent,
+      from_real_pool: true,
+      rationale: isEn
+        ? "Real user search query retrieved from Google Autocomplete."
+        : "Truy vấn tìm kiếm thực tế của người dùng từ Google Autocomplete.",
+    };
+  });
 }
 
 function computeOpportunityTier({ signal_source, autocomplete_rank }) {
@@ -555,16 +731,19 @@ export async function generateGroundedKeywords({
   const isMultiTopic = topics.length >= 2;
   const contextAvailability = classifyContextAvailability(business_desc, target_customer);
 
+  const normalizedProvider = String(preferredProvider || "").trim().toLowerCase();
+  const isExplicitFineTuned = ["finetuned", "qlora", "ollama"].includes(normalizedProvider);
   const llmEnabled = isResearchLlmConfigured();
 
   // Step 1A: Adaptive industry seeds tailored to topic relationship + business & audience context
+  // When explicitly testing Tier 3 fine-tuned mode, bypass Cloud Tier 1/2 and start cleanly from deterministic diverse seeds.
   const seedResult = await buildAdaptiveAutocompleteSeeds({
     topics,
     cleanNiche,
     isEn,
     business_desc,
     target_customer,
-    llmEnabled,
+    llmEnabled: llmEnabled && !isExplicitFineTuned,
     preferredProvider,
   });
 
@@ -653,8 +832,8 @@ export async function generateGroundedKeywords({
   let curationModel = "deterministic_signals";
   let curationProvider = "deterministic";
 
-  // Step 3: LLM Curation & Intent Classification (OpenAI GPT Structured Outputs / Gemini fallback)
-  if (llmEnabled) {
+  // Step 3 (Tier 1 OpenAI GPT -> Tier 2 Gemini SDK): LLM Curation & Intent Classification
+  if (llmEnabled && !isExplicitFineTuned) {
     try {
       const poolText =
         rawPool.length > 0
@@ -736,39 +915,77 @@ ${poolText}`;
     }
   }
 
-  // Fallback curation if LLM is unavailable
-  if (curatedKeywords.length === 0 && rawPool.length > 0) {
-    const anchorSource =
-      seedResult.topic_mode === "intersection" && seedResult.anchor_topics?.length
-        ? seedResult.anchor_topics.join(" ")
-        : cleanNiche;
-    const topicTokens = Array.from(
-      new Set(
-        anchorSource
-          .toLowerCase()
-          .split(/[\s,;]+/)
-          .filter((t) => t.length >= 2)
-      )
-    );
-    const rankedPool = [...rawPool].sort((a, b) => {
-      const scoreItem = (c) => {
-        const kwL = c.keyword.toLowerCase();
-        const tokenHits = topicTokens.filter((t) => kwL.includes(t)).length;
-        const acBonus = c.best_rank ? Math.max(0, 12 - c.best_rank) : 0;
-        const multiBonus = (c.seed_hits || 1) > 1 ? 8 * (c.seed_hits - 1) : 0;
-        return tokenHits * 25 + acBonus + multiBonus;
-      };
-      return scoreItem(b) - scoreItem(a);
-    });
+  // Tier 3 Fallback: Fine-tuned Qwen2.5-1.5B-QLoRA endpoint (Hugging Face + Ollama via ngrok)
+  // Runs when Tier 1 (OpenAI) & Tier 2 (Gemini) both fail/unconfigured, OR when provider="finetuned"
+  if (curatedKeywords.length === 0 && isFineTunedKeywordConfigured()) {
+    try {
+      const fineTunedRaw = await callFineTunedKeywordEndpoint({
+        cleanNiche,
+        isEn,
+        business_desc,
+        target_customer,
+      });
 
-    curatedKeywords = rankedPool.slice(0, targetCount).map((c) => ({
-      keyword: c.keyword,
-      intent: refineSearchIntent(c.keyword, "Informational"),
-      from_real_pool: true,
-      rationale: isEn
-        ? "Real user search query retrieved from Google Autocomplete."
-        : "Truy vấn tìm kiếm thực tế của người dùng từ Google Autocomplete.",
-    }));
+      const ftSeen = new Set();
+      const ftCleaned = [];
+      for (const item of fineTunedRaw) {
+        const kw = String(item?.keyword || item || "").trim();
+        if (!kw || kw.length < 3 || kw.length > 100) continue;
+        if (isDanglingIncompleteStem(kw)) continue;
+        if (isNoisyThirdPartyPlatformQuery(kw, userContextForNoiseCheck)) continue;
+        const lower = kw.toLowerCase();
+        if (ftSeen.has(lower)) continue;
+        ftSeen.add(lower);
+
+        const resolvedIntent = refineSearchIntent(kw, item?.intent || "Informational");
+        ftCleaned.push({
+          keyword: kw,
+          intent: resolvedIntent,
+          from_real_pool: candidateMap.has(lower),
+          rationale: buildFineTunedRationale(resolvedIntent, isEn),
+        });
+      }
+
+      if (ftCleaned.length > 0) {
+        curatedKeywords = ftCleaned;
+        curationProvider = "finetuned-qwen-qlora";
+        curationModel = resolveFineTunedKeywordModel();
+
+        // Top up cleanly from verified Google Autocomplete pool if QLoRA returned fewer than targetCount
+        if (curatedKeywords.length < targetCount && rawPool.length > 0) {
+          const poolTopUp = rankDeterministicPool({
+            rawPool,
+            cleanNiche,
+            seedResult,
+            targetCount: targetCount * 2,
+            isEn,
+          });
+          for (const extra of poolTopUp) {
+            const lower = extra.keyword.toLowerCase();
+            if (ftSeen.has(lower)) continue;
+            if (enforceAnchorMatch && !matchesAnchorTopics(extra.keyword, seedResult.anchor_topics)) {
+              continue;
+            }
+            ftSeen.add(lower);
+            curatedKeywords.push(extra);
+            if (curatedKeywords.length >= targetCount) break;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[KeywordResearch] Tier 3 QLoRA fallback failed:", err.message);
+    }
+  }
+
+  // Tier 4 Fallback: Deterministic pool ranking if Cloud LLMs and Tier 3 QLoRA are unavailable
+  if (curatedKeywords.length === 0 && rawPool.length > 0) {
+    curatedKeywords = rankDeterministicPool({
+      rawPool,
+      cleanNiche,
+      seedResult,
+      targetCount,
+      isEn,
+    });
   }
 
   // Last-resort offline fallback (rotates cleanly across anchor topics)

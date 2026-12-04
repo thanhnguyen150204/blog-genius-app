@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
-import { generateGroundedKeywords } from "../services/keywordResearch.service.js";
+import {
+  generateGroundedKeywords,
+  isFineTunedKeywordConfigured,
+  resolveFineTunedKeywordModel,
+} from "../services/keywordResearch.service.js";
 import { generateGroundedContentBrief } from "../services/contentBrief.service.js";
 import {
   isOpenAiConfigured,
@@ -61,14 +65,21 @@ router.get("/health", async (req, res) => {
     openai_configured: isOpenAiConfigured(),
     gemini_configured: isGeminiConfigured(),
     llm_configured: isResearchLlmConfigured(),
+    finetuned_keyword_configured: isFineTunedKeywordConfigured(),
     serper_configured: isSerperConfigured(),
     provider_order: resolveResearchProviderOrder(),
     models: {
       openai: resolveOpenAiModels(),
       gemini: resolveGeminiModels(),
+      finetuned_keyword: resolveFineTunedKeywordModel() || null,
     },
     sources: {
-      keywords: ["google_autocomplete", "openai_gpt_curation", "gemini_curation"],
+      keywords: [
+        "google_autocomplete",
+        "openai_gpt_curation",
+        "gemini_curation",
+        "finetuned_qwen_qlora_fallback",
+      ],
       brief_eeat: [
         "serper_google_search",
         "web_article_content_extraction",
