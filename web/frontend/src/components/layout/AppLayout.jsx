@@ -55,6 +55,12 @@ export default function AppLayout({ children }) {
     return () => window.removeEventListener("popstate", handleCheck);
   }, []);
 
+  // Exchange App Bridge session token for a real offline Shopify token once embedded loads
+  useEffect(() => {
+    if (!isEmbedded) return;
+    fetch("/api/shop/current").catch(() => {});
+  }, [isEmbedded]);
+
   const handleToggleCollapse = () => {
     setIsCollapsed((prev) => {
       const next = !prev;

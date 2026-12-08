@@ -6,9 +6,12 @@ import {
 } from "../../graphql/constants/prompts/sectionPrompts.js";
 import {
     resolveGeminiModels,
+    resolvePrimaryProviderOrder,
+    generateAiContent,
     generateGeminiContent,
     tryCreateGeminiContextCache,
     deleteGeminiContextCache,
+    logAiModelUsed,
 } from "./geminiClient.service.js";
 import { generateFeaturedImageService } from "./imageGeneration.service.js";
 
@@ -24,41 +27,45 @@ function sanitizeSectionHtml(rawText = "") {
 }
 
 /**
- * Service to execute sequential Section Chaining with rolling context via @google/genai SDK
+ * Service to execute sequential Section Chaining (OpenAI GPT-6.2 Sol first, Gemini + Context Cache fallback)
  */
 export async function generateArticleService({ brief = {}, outline = [], onProgress = null }) {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is not configured in backend environment variables.");
+    const startedAt = Date.now();
+    const providerOrder = resolvePrimaryProviderOrder();
+    if (providerOrder.length === 0) {
+        throw new Error("Neither OPENAI_API_KEY nor GEMINI_API_KEY is configured in backend environment variables.");
     }
 
     if (!outline || outline.length === 0) {
         throw new Error("Article outline is required to generate content.");
     }
 
+    const useGeminiPrimary = providerOrder[0] === "gemini";
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
     const candidateModels = resolveGeminiModels();
     const cacheTargetModel = process.env.GEMINI_CACHE_MODEL?.trim() || candidateModels[0];
     const tokenTotals = { prompt: 0, output: 0, cached: 0 };
+    const usedProviders = new Set();
+    const usedModels = new Set();
     const generatedBlocks = [];
     let previousSummary = "";
     let blockCounter = 1;
     let activeCacheName = null;
 
-    // Attempt explicit context caching once before loop; falls back smoothly if unsupported or below token floor
-    const cacheAttempt = await tryCreateGeminiContextCache({
-        apiKey,
-        model: cacheTargetModel,
-        displayName: `article-${Date.now()}`,
-        systemInstruction: SECTION_SYSTEM_INSTRUCTION,
-        contents: [{ role: "user", parts: [{ text: GENERATE_SECTION_CACHE_CONTEXT(brief) }] }],
-        ttl: "600s",
-    });
+    // Use Gemini explicit context caching only when Gemini is primary
+    if (useGeminiPrimary && geminiApiKey) {
+        const cacheAttempt = await tryCreateGeminiContextCache({
+            apiKey: geminiApiKey,
+            model: cacheTargetModel,
+            displayName: `article-${Date.now()}`,
+            systemInstruction: SECTION_SYSTEM_INSTRUCTION,
+            contents: [{ role: "user", parts: [{ text: GENERATE_SECTION_CACHE_CONTEXT(brief) }] }],
+            ttl: "600s",
+        });
 
-    if (cacheAttempt.cacheName) {
-        activeCacheName = cacheAttempt.cacheName;
-        console.info(`[ArticleGen] Explicit cache created (${cacheAttempt.model}): ${activeCacheName}`);
-    } else {
-        console.info(`[ArticleGen] Explicit cache skipped (${cacheAttempt.reason}); running full prompt on ${candidateModels[0]}.`);
+        if (cacheAttempt.cacheName) {
+            activeCacheName = cacheAttempt.cacheName;
+        }
     }
 
     try {
@@ -76,45 +83,53 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
                 text: section.title,
             });
 
-            // 2. Call Gemini via official @google/genai service (gemini-4-hydrogen first + fallback)
+            // 2. Generate section HTML via OpenAI GPT-6.2 Sol first (or Gemini cache if Gemini is primary)
             let sectionHtml = "";
             try {
-                const { text, usage } = await generateGeminiContent({
-                    apiKey,
-                    models: activeCacheName ? [cacheAttempt.model] : candidateModels,
-                    contents: prompt,
-                    cachedContent: activeCacheName || undefined,
-                    temperature: 0.7,
-                    timeoutMs: 15000,
-                });
+                const res = activeCacheName
+                    ? await generateGeminiContent({
+                          apiKey: geminiApiKey,
+                          models: [cacheTargetModel],
+                          contents: prompt,
+                          cachedContent: activeCacheName,
+                          temperature: 0.7,
+                          timeoutMs: 15000,
+                      })
+                    : await generateAiContent({
+                          contents: prompt,
+                          systemInstruction: SECTION_SYSTEM_INSTRUCTION,
+                          temperature: 0.7,
+                          timeoutMs: 30000,
+                      });
 
-                tokenTotals.prompt += usage.promptTokenCount || 0;
-                tokenTotals.output += usage.candidatesTokenCount || 0;
-                tokenTotals.cached += usage.cachedContentTokenCount || 0;
-                sectionHtml = sanitizeSectionHtml(text);
+                usedProviders.add(res.provider || "gemini");
+                if (res.model) usedModels.add(res.model);
+                tokenTotals.prompt += res.usage?.promptTokenCount || 0;
+                tokenTotals.output += res.usage?.candidatesTokenCount || 0;
+                tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
+                sectionHtml = sanitizeSectionHtml(res.text);
             } catch (err) {
-                // If an active explicit cache call failed mid-run, retry uncached across full candidate chain
+                // Retry uncached through full dual-provider chain when explicit cache fails
                 if (activeCacheName) {
                     try {
                         const fallbackPrompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
                             usingCache: false,
                         });
-                        const { text, usage } = await generateGeminiContent({
-                            apiKey,
-                            models: candidateModels,
+                        const res = await generateAiContent({
                             contents: fallbackPrompt,
+                            systemInstruction: SECTION_SYSTEM_INSTRUCTION,
                             temperature: 0.7,
                             timeoutMs: 30000,
                         });
-                        tokenTotals.prompt += usage.promptTokenCount || 0;
-                        tokenTotals.output += usage.candidatesTokenCount || 0;
-                        tokenTotals.cached += usage.cachedContentTokenCount || 0;
-                        sectionHtml = sanitizeSectionHtml(text);
-                    } catch (fallbackErr) {
-                        console.warn(`[ArticleGen] Section ${i + 1} failed after fallback:`, fallbackErr.message);
+                        usedProviders.add(res.provider || "openai");
+                        if (res.model) usedModels.add(res.model);
+                        tokenTotals.prompt += res.usage?.promptTokenCount || 0;
+                        tokenTotals.output += res.usage?.candidatesTokenCount || 0;
+                        tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
+                        sectionHtml = sanitizeSectionHtml(res.text);
+                    } catch {
+                        // Fall through to deterministic section placeholder
                     }
-                } else {
-                    console.warn(`[ArticleGen] Section ${i + 1} failed:`, err.message);
                 }
             }
 
@@ -145,12 +160,15 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
             }
         }
     } finally {
-        await deleteGeminiContextCache({ apiKey, cacheName: activeCacheName });
+        await deleteGeminiContextCache({ apiKey: geminiApiKey, cacheName: activeCacheName });
     }
 
-    console.info(
-        `[ArticleGen] ${outline.length} sections | tokens in=${tokenTotals.prompt} (cached=${tokenTotals.cached}), out=${tokenTotals.output}`
-    );
+    logAiModelUsed("Article", {
+        provider: [...usedProviders].join(",") || "fallback",
+        model: [...usedModels].join(",") || "deterministic",
+        elapsedMs: Date.now() - startedAt,
+        extra: `sections=${outline.length} | tokens=${tokenTotals.prompt}/${tokenTotals.output}`,
+    });
 
     // Auto-generate featured image matching the blog topic if user did not upload one
     let featuredImage = brief.productImage || null;

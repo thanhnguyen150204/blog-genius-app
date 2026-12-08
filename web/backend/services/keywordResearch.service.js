@@ -3,6 +3,7 @@ import {
   callResearchLlmJson,
   isResearchLlmConfigured,
 } from "./researchGrounding.service.js";
+import { logAiModelUsed } from "./geminiClient.service.js";
 
 const VALID_INTENTS = ["Informational", "Commercial", "Transactional", "Navigational"];
 const VALID_TOPIC_MODES = ["single_focus", "intersection", "comparison", "multi_pillar"];
@@ -714,6 +715,7 @@ export async function generateGroundedKeywords({
   target_customer = null,
   provider: preferredProvider = null,
 }) {
+  const startedAt = Date.now();
   const isEn = String(language || "vi").toLowerCase().startsWith("en");
   const cleanNiche = String(niche || "").trim();
   const seenTopics = new Set();
@@ -1052,6 +1054,13 @@ ${poolText}`;
 
     if (finalKeywords.length >= targetCount) break;
   }
+
+  logAiModelUsed("Keywords", {
+    provider: curationProvider,
+    model: curationModel || "deterministic",
+    elapsedMs: Date.now() - startedAt,
+    extra: `count=${finalKeywords.length}`,
+  });
 
   return {
     keywords: finalKeywords,

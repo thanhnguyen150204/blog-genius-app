@@ -47,11 +47,14 @@ export async function validateProviderApiKey(provider, apiKey) {
 
         chatModels.sort((a, b) => {
           const priority = (name) => {
-            if (name.startsWith("gpt-4o")) return 1;
-            if (name.startsWith("o3")) return 2;
-            if (name.startsWith("o1")) return 3;
-            if (name.startsWith("gpt-4")) return 4;
-            return 5;
+            if (name === "gpt-6.2-sol") return 0;
+            if (name.startsWith("gpt-6")) return 1;
+            if (name.startsWith("gpt-5")) return 2;
+            if (name.startsWith("gpt-4o")) return 3;
+            if (name.startsWith("o3")) return 4;
+            if (name.startsWith("o1")) return 5;
+            if (name.startsWith("gpt-4")) return 6;
+            return 7;
           };
           return priority(a.value) - priority(b.value);
         });

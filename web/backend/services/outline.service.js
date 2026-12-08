@@ -1,33 +1,40 @@
 import { GENERATE_OUTLINE_PROMPT } from "../../graphql/constants/prompts/outlinePrompts.js";
-import { generateGeminiContent } from "./geminiClient.service.js";
+import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
 
 /**
- * Generate structured blog outline using @google/genai SDK (gemini-4-hydrogen first + fallbacks)
+ * Generate structured blog outline (OpenAI GPT-6.2 Sol first, Gemini fallback)
  */
 export async function generateOutlineService(brief = {}) {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not configured in backend environment variables.");
-  }
-
+  const startedAt = Date.now();
   const prompt = GENERATE_OUTLINE_PROMPT(brief);
-  const { text: rawContent } = await generateGeminiContent({
-    apiKey,
+  const { text: rawContent, provider, model } = await generateAiContent({
     contents: prompt,
+    systemInstruction:
+      'Return ONLY valid JSON. If returning a JSON object, wrap the array of sections under the "outline" key.',
     responseMimeType: "application/json",
     temperature: 0.7,
-    timeoutMs: 25000,
+    timeoutMs: 30000,
   });
 
   let outlineArray = [];
   try {
-    const parsed = JSON.parse(rawContent || "[]");
+    const cleaned = String(rawContent || "[]")
+      .replace(/```(?:json)?|```/gi, "")
+      .trim();
+    const parsed = JSON.parse(cleaned || "[]");
     outlineArray = Array.isArray(parsed)
       ? parsed
       : (parsed.outline || parsed.sections || Object.values(parsed)[0] || []);
   } catch (parseErr) {
     throw new Error("Failed to parse outline JSON: " + parseErr.message);
   }
+
+  logAiModelUsed("Outline", {
+    provider,
+    model,
+    elapsedMs: Date.now() - startedAt,
+    extra: `sections=${outlineArray.length}`,
+  });
 
   return outlineArray.map((item, idx) => ({
     id: item.id || `sec-${idx + 1}-${Date.now()}`,

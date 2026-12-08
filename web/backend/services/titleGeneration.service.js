@@ -5,7 +5,7 @@ import {
   GENERATE_SINGLE_TITLE_PROMPT,
   GENERATE_TITLES_CLOUD_JSON_PROMPT,
 } from "../../graphql/constants/prompts/titlePrompts.js";
-import { generateGeminiContent } from "./geminiClient.service.js";
+import { generateGeminiContent, logAiModelUsed } from "./geminiClient.service.js";
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -151,20 +151,31 @@ async function callFineTunedTitleEndpoint(prompt, temperature = 0.5) {
   return sanitizeCandidateTitle(rawContent);
 }
 
+function isReasoningOpenAiModel(model = "") {
+  return /^(?:o[134]|gpt-5|gpt-6)(?:[.-]|$)/i.test(String(model || "").trim());
+}
+
 async function callOpenAiCompatibleFallback({ providerName, url, apiKey, model, prompt }) {
+  const reasoningModel = providerName === "openai" && isReasoningOpenAiModel(model);
+  const body = {
+    model,
+    messages: [{ role: "user", content: prompt }],
+    response_format: { type: "json_object" },
+  };
+  if (reasoningModel) {
+    body.reasoning_effort = "low";
+  } else {
+    body.temperature = 0.7;
+  }
+
   const res = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey.trim()}`,
     },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" },
-      temperature: 0.7,
-    }),
-    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(reasoningModel ? 25000 : 15000),
   });
 
   if (!res.ok) {
@@ -181,6 +192,12 @@ async function callCloudTitleFallback(params) {
 
   const openAiCompatibleProviders = [
     {
+      providerName: "openai",
+      url: "https://api.openai.com/v1/chat/completions",
+      apiKey: process.env.OPENAI_API_KEY,
+      model: process.env.OPENAI_MODEL || "gpt-6.2-sol",
+    },
+    {
       providerName: "deepseek",
       url: "https://api.deepseek.com/chat/completions",
       apiKey: process.env.DEEPSEEK_API_KEY,
@@ -192,12 +209,6 @@ async function callCloudTitleFallback(params) {
       apiKey: process.env.QWEN_API_KEY,
       model: process.env.QWEN_MODEL || "qwen-turbo",
     },
-    {
-      providerName: "openai",
-      url: "https://api.openai.com/v1/chat/completions",
-      apiKey: process.env.OPENAI_API_KEY,
-      model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-    },
   ];
 
   for (const cfg of openAiCompatibleProviders) {
@@ -205,10 +216,10 @@ async function callCloudTitleFallback(params) {
     try {
       const titles = await callOpenAiCompatibleFallback({ ...cfg, prompt });
       if (titles.length > 0) {
-        return { provider: cfg.providerName, titles };
+        return { provider: cfg.providerName, model: cfg.model, titles };
       }
-    } catch (err) {
-      console.warn(`[TitleService] Cloud fallback (${cfg.providerName}) failed:`, err.message);
+    } catch {
+      // Try next provider silently; final active model is logged once
     }
   }
 
@@ -217,7 +228,7 @@ async function callCloudTitleFallback(params) {
     throw new Error("Fine-tuned title endpoint is unavailable and no cloud AI key is configured.");
   }
 
-  const { text: raw } = await generateGeminiContent({
+  const { text: raw, model: geminiModel } = await generateGeminiContent({
     apiKey: geminiKey,
     contents: prompt,
     responseMimeType: "application/json",
@@ -227,7 +238,7 @@ async function callCloudTitleFallback(params) {
 
   const titles = parseCloudTitlesJson(raw || "{}");
   if (titles.length > 0) {
-    return { provider: "gemini-fallback", titles };
+    return { provider: "gemini", model: geminiModel, titles };
   }
 
   throw new Error("Failed to generate titles from Cloud fallback providers.");
@@ -276,6 +287,8 @@ export async function generateTitleService({
 
   let rawCandidates = [];
   let source = "finetuned-qwen-qlora";
+  let modelUsed = process.env.AI_TITLE_MODEL?.trim() || DEFAULT_FINE_TUNED_MODEL;
+  const totalStart = Date.now();
 
   if (mode !== "cloud-only" && process.env.AI_TITLE_API_URL?.trim()) {
     try {
@@ -291,8 +304,8 @@ export async function generateTitleService({
       rawCandidates = results
         .filter((r) => r.status === "fulfilled" && r.value)
         .map((r) => r.value);
-    } catch (err) {
-      console.warn("[TitleService] Fine-tuned endpoint error:", err.message);
+    } catch {
+      // Fallback to cloud chain silently
     }
   }
 
@@ -300,6 +313,7 @@ export async function generateTitleService({
     const fallbackResult = await callCloudTitleFallback(promptParams);
     rawCandidates = fallbackResult.titles.map(sanitizeCandidateTitle).filter(Boolean);
     source = fallbackResult.provider;
+    modelUsed = fallbackResult.model || source;
   }
 
   const seen = new Set();
@@ -320,9 +334,17 @@ export async function generateTitleService({
     })
     .slice(0, targetCount);
 
+  logAiModelUsed("Title", {
+    provider: source,
+    model: modelUsed,
+    elapsedMs: Date.now() - totalStart,
+    extra: `candidates=${candidates.length}`,
+  });
+
   return {
     recommendedTitle: candidates[0]?.title || "",
     candidates,
     source,
+    model: modelUsed,
   };
 }

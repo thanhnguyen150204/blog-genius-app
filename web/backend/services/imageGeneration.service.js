@@ -1,6 +1,6 @@
 
 import dns from "node:dns";
-import { generateGeminiContent } from "./geminiClient.service.js";
+import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
 
 // Force IPv4 first to prevent network delay
 dns.setDefaultResultOrder("ipv4first");
@@ -20,27 +20,25 @@ const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /**
- * Helper to call Gemini text model via @google/genai SDK and parse JSON safely
+ * Helper to call AI text model (OpenAI GPT-6.2 Sol first, Gemini fallback) and parse JSON safely
  */
-async function callGeminiJson(prompt, apiKey, maxOutputTokens = 200) {
-  if (!apiKey) return null;
+async function callAiJson(prompt, maxOutputTokens = 200) {
   try {
-    const { text } = await generateGeminiContent({
-      apiKey,
+    const { text, provider, model } = await generateAiContent({
       contents: prompt,
       responseMimeType: "application/json",
       temperature: 0.35,
       maxOutputTokens,
-      timeoutMs: 12000,
+      timeoutMs: 15000,
     });
     const rawText = String(text || "").trim();
     if (rawText) {
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]);
+        return { data: JSON.parse(jsonMatch[0]), provider, model };
       }
     }
-  } catch (e) {
+  } catch {
     // Non-fatal: Bing/Openverse image discovery proceeds without LLM queries/ranking
   }
   return null;
@@ -188,7 +186,10 @@ export async function generateFeaturedImageService({
   userPrompt = "",
   excludeUrls = [],
 }) {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+  const startedAt = Date.now();
+  const hasAiKey = Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim());
+  let usedProvider = "search-only";
+  let usedModel = "none";
   const topic = title?.trim() || keyword?.trim() || "modern ecommerce products";
   const hasUserCustomPrompt =
     userPrompt &&
@@ -202,7 +203,7 @@ export async function generateFeaturedImageService({
   let visualPrompt = cleanUserPrompt || topic;
   let descriptiveAltText = "";
 
-  if (apiKey) {
+  if (hasAiKey) {
     const queryPrompt = `You are a photo editor finding a crisp, high-resolution, clean 16:9 featured photograph aligned with Google SEO Starter Guide and AI Overviews visual quality standards.
 Blog title / context: "${topic}"
 ${cleanUserPrompt ? `Additional visual direction: "${cleanUserPrompt}"` : ""}
@@ -220,7 +221,12 @@ Return ONLY JSON:
   "altText": "Descriptive, natural accessibility alt text (<=125 chars)"
 }`;
 
-    const parsed = await callGeminiJson(queryPrompt, apiKey, 200);
+    const queryRes = await callAiJson(queryPrompt, 200);
+    const parsed = queryRes?.data || null;
+    if (queryRes?.model) {
+      usedProvider = queryRes.provider || usedProvider;
+      usedModel = queryRes.model;
+    }
     if (parsed && Array.isArray(parsed.queries) && parsed.queries.length > 0) {
       searchQueries = parsed.queries
         .map((q) => String(q || "").trim())
@@ -268,7 +274,7 @@ Return ONLY JSON:
   // Stage 3: Ask Gemini AI to rank the cleanest, most relevant blog banner photo
   let orderedCandidates = [...candidates];
 
-  if (apiKey && candidates.length > 1) {
+  if (hasAiKey && candidates.length > 1) {
     const listText = candidates
       .map((c, idx) => `${idx}: [${c.domain}] "${c.title}"`)
       .join("\n");
@@ -283,7 +289,12 @@ Choose the top 5 indices (0 to ${candidates.length - 1}) that depict "${topic}" 
 Return ONLY JSON:
 { "bestIndices": [0, 1, 2, 3, 4] }`;
 
-    const ranked = await callGeminiJson(rankPrompt, apiKey, 120);
+    const rankRes = await callAiJson(rankPrompt, 120);
+    const ranked = rankRes?.data || null;
+    if (rankRes?.model) {
+      usedProvider = rankRes.provider || usedProvider;
+      usedModel = rankRes.model;
+    }
     if (ranked && Array.isArray(ranked.bestIndices)) {
       const prioritized = [];
       const used = new Set();
@@ -337,6 +348,12 @@ Return ONLY JSON:
     descriptiveAltText ||
     (visualPrompt && visualPrompt !== topic ? visualPrompt.slice(0, 125) : topic)
   ).trim();
+
+  logAiModelUsed("FeaturedImage", {
+    provider: usedProvider,
+    model: usedModel,
+    elapsedMs: Date.now() - startedAt,
+  });
 
   return {
     imageUrl: finalImageUrl,

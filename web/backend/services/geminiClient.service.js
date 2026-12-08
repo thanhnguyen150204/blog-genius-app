@@ -11,10 +11,57 @@ export const DEFAULT_GEMINI_MODELS = [
   "gemini-flash-lite-latest",
 ];
 
+export const DEFAULT_OPENAI_MODELS = [
+  "gpt-6.2-sol",
+];
+
 const RETRYABLE_STATUS_CODES = new Set([429, 503]);
 const MODEL_COOLDOWN_MS = 60_000;
 const clientCache = new Map();
 const modelCooldownUntil = new Map();
+const openAiCooldownUntil = new Map();
+
+export function logAiModelUsed(feature, { provider, model, elapsedMs, extra = "" } = {}) {
+  const timePart = elapsedMs !== undefined ? `Done in ${elapsedMs}ms | ` : "";
+  const extraPart = extra ? ` | ${extra}` : "";
+  console.log(
+    `[AI ${feature}] ${timePart}provider=${provider || "unknown"} | model=${model || "unknown"}${extraPart}`
+  );
+}
+
+export function isOpenAiReasoningModel(model) {
+  return /^(?:o[134]|gpt-5|gpt-6)(?:[.-]|$)/i.test(String(model || "").trim());
+}
+
+export function resolveOpenAiModels(preferredModel) {
+  const configured =
+    preferredModel?.trim() ||
+    process.env.OPENAI_MODEL?.trim() ||
+    process.env.OPENAI_RESEARCH_MODEL?.trim();
+
+  if (!configured) return [...DEFAULT_OPENAI_MODELS];
+  return [configured, ...DEFAULT_OPENAI_MODELS.filter((m) => m !== configured)];
+}
+
+export function resolvePrimaryProviderOrder(preferredProvider) {
+  const mode = String(
+    preferredProvider || process.env.AI_PRIMARY_PROVIDER || "openai"
+  )
+    .trim()
+    .toLowerCase();
+  const hasOpenAi = Boolean(process.env.OPENAI_API_KEY?.trim());
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+
+  const order = [];
+  if (mode === "gemini") {
+    if (hasGemini) order.push("gemini");
+    if (hasOpenAi) order.push("openai");
+  } else {
+    if (hasOpenAi) order.push("openai");
+    if (hasGemini) order.push("gemini");
+  }
+  return order;
+}
 
 export function getGeminiClient(apiKey) {
   const cleanKey = String(apiKey || "").trim();
@@ -115,6 +162,172 @@ export async function generateGeminiContent({
   }
 
   throw lastError || new Error("All candidate Gemini models failed.");
+}
+
+export async function generateOpenAiContent({
+  apiKey,
+  models,
+  contents,
+  systemInstruction,
+  temperature,
+  maxOutputTokens,
+  responseMimeType,
+  timeoutMs = 25000,
+}) {
+  const cleanKey = String(apiKey || process.env.OPENAI_API_KEY || "").trim();
+  if (!cleanKey) {
+    throw new Error("OPENAI_API_KEY is not configured in backend environment variables.");
+  }
+
+  const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1")
+    .trim()
+    .replace(/\/+$/, "");
+  const candidateModels =
+    Array.isArray(models) && models.length > 0 ? models : resolveOpenAiModels();
+
+  const now = Date.now();
+  const readyModels = candidateModels.filter((m) => (openAiCooldownUntil.get(m) || 0) <= now);
+  const activeModels = readyModels.length > 0 ? readyModels : candidateModels;
+  const userText = typeof contents === "string" ? contents : JSON.stringify(contents);
+  const wantJson = responseMimeType === "application/json";
+
+  let lastError = null;
+
+  for (const model of activeModels) {
+    const reasoningModel = isOpenAiReasoningModel(model);
+    const messages = [];
+    if (systemInstruction) {
+      messages.push({
+        role: reasoningModel ? "developer" : "system",
+        content: systemInstruction,
+      });
+    }
+    messages.push({ role: "user", content: userText });
+
+    const body = { model, messages };
+    if (wantJson) {
+      body.response_format = { type: "json_object" };
+    }
+    if (reasoningModel) {
+      body.reasoning_effort = "low";
+      if (maxOutputTokens) {
+        // Reserve budget for reasoning tokens plus final output
+        body.max_completion_tokens = Math.max(Number(maxOutputTokens) * 4, 1500);
+      }
+    } else {
+      if (temperature !== undefined) body.temperature = temperature;
+      if (maxOutputTokens) body.max_tokens = Number(maxOutputTokens);
+    }
+
+    try {
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cleanKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(reasoningModel ? Math.max(timeoutMs, 25000) : timeoutMs),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data?.error?.message || `OpenAI HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+
+      const text = data?.choices?.[0]?.message?.content || "";
+      const usage = data?.usage || {};
+      return {
+        text,
+        usage: {
+          promptTokenCount: usage.prompt_tokens || 0,
+          candidatesTokenCount: usage.completion_tokens || 0,
+          cachedContentTokenCount: usage.prompt_tokens_details?.cached_tokens || 0,
+        },
+        model: data?.model || model,
+        provider: "openai",
+      };
+    } catch (err) {
+      lastError = err;
+      const status = getErrorStatus(err);
+      if (status === 429 || status === 503 || status === 500 || isRetryableError(err)) {
+        openAiCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+      }
+      if (status === 401 || status === 403) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError || new Error("All candidate OpenAI models failed.");
+}
+
+export async function generateAiContent({
+  contents,
+  systemInstruction,
+  temperature,
+  maxOutputTokens,
+  responseMimeType,
+  timeoutMs = 25000,
+  preferredProvider,
+  openAiModels,
+  geminiModels,
+  openAiApiKey,
+  geminiApiKey,
+}) {
+  const cleanOpenAiKey = String(openAiApiKey || process.env.OPENAI_API_KEY || "").trim();
+  const cleanGeminiKey = String(geminiApiKey || process.env.GEMINI_API_KEY || "").trim();
+  const mode = String(preferredProvider || process.env.AI_PRIMARY_PROVIDER || "openai")
+    .trim()
+    .toLowerCase();
+
+  const order = [];
+  if (mode === "gemini") {
+    if (cleanGeminiKey) order.push("gemini");
+    if (cleanOpenAiKey) order.push("openai");
+  } else {
+    if (cleanOpenAiKey) order.push("openai");
+    if (cleanGeminiKey) order.push("gemini");
+  }
+
+  if (order.length === 0) {
+    throw new Error("Neither OPENAI_API_KEY nor GEMINI_API_KEY is configured in backend environment variables.");
+  }
+
+  let lastError = null;
+  for (const provider of order) {
+    try {
+      if (provider === "openai") {
+        return await generateOpenAiContent({
+          apiKey: cleanOpenAiKey,
+          models: openAiModels,
+          contents,
+          systemInstruction,
+          temperature,
+          maxOutputTokens,
+          responseMimeType,
+          timeoutMs,
+        });
+      }
+      const res = await generateGeminiContent({
+        apiKey: cleanGeminiKey,
+        models: geminiModels,
+        contents,
+        systemInstruction,
+        temperature,
+        maxOutputTokens,
+        responseMimeType,
+        timeoutMs,
+      });
+      return { ...res, provider: "gemini" };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error("All configured AI providers failed.");
 }
 
 export async function tryCreateGeminiContextCache({

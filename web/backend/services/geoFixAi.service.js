@@ -1,4 +1,4 @@
-import { generateGeminiContent } from "./geminiClient.service.js";
+import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
 
 const stripHtml = (str = "") =>
   String(str || "")
@@ -146,11 +146,20 @@ export const generateGeoFixSuggestion = async ({
   content = "",
   headings = [],
 } = {}) => {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const startedAt = Date.now();
+  const hasAiKey = Boolean(
+    process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim()
+  );
   const contextText = extractArticleContext(blocks, content);
   const langLabel = language === "vi" ? "Vietnamese" : "English";
 
-  if (!apiKey) {
+  if (!hasAiKey) {
+    logAiModelUsed("GeoFix", {
+      provider: "fallback",
+      model: "deterministic",
+      elapsedMs: Date.now() - startedAt,
+      extra: `rule=${ruleKey}`,
+    });
     return {
       source: "fallback",
       data: buildFallbackResult({ ruleKey, title, keyword, headings }),
@@ -216,21 +225,32 @@ export const generateGeoFixSuggestion = async ({
       Task:
       ${taskPrompt}`;
 
-    const res = await generateGeminiContent({
-      apiKey,
+    const res = await generateAiContent({
       contents: prompt,
       systemInstruction:
         "You are an expert GEO (Generative Engine Optimization) & SEO editor. Always match the article's exact domain/industry and language. Never invent fake statistics or apparel/fashion clichés for unrelated topics. Output valid JSON only.",
       temperature: 0.4,
       maxOutputTokens: 900,
       responseMimeType: "application/json",
-      timeoutMs: 14000,
+      timeoutMs: 20000,
     });
 
     const parsed = safeParseJson(res.text);
-    return { source: "gemini", model: res.model, data: parsed };
-  } catch (err) {
-    console.warn(`[GeoFixAI] Fallback for ${ruleKey}:`, err.message);
+    const activeProvider = res.provider || "openai";
+    logAiModelUsed("GeoFix", {
+      provider: activeProvider,
+      model: res.model,
+      elapsedMs: Date.now() - startedAt,
+      extra: `rule=${ruleKey}`,
+    });
+    return { source: activeProvider, model: res.model, data: parsed };
+  } catch {
+    logAiModelUsed("GeoFix", {
+      provider: "fallback",
+      model: "deterministic",
+      elapsedMs: Date.now() - startedAt,
+      extra: `rule=${ruleKey}`,
+    });
     return {
       source: "fallback",
       data: buildFallbackResult({ ruleKey, title, keyword, headings }),
