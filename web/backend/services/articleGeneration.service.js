@@ -19,14 +19,24 @@ import {
 } from "./outline.service.js";
 import { generateFeaturedImageService } from "./imageGeneration.service.js";
 
-/**
- * Strip markdown fences or accidental leading heading tags returned by LLM.
- */
+const GENERIC_ANCHOR_TEXTS = new Set([
+  "click here",
+  "here",
+  "read more",
+  "more",
+  "learn more",
+  "link",
+  "this link",
+  "xem thêm",
+  "tại đây",
+  "bấm vào đây",
+]);
+
 function sanitizeSectionHtml(rawText = "") {
   return String(rawText || "")
     .replace(/^```(?:html)?\s*/i, "")
     .replace(/```\s*$/g, "")
-    .replace(/^\s*<h[1-3][^>]*>[\s\S]*?<\/h[1-3]>\s*/i, "")
+    .replace(/^\s*<h[1-4][^>]*>[\s\S]*?<\/h[1-4]>\s*/i, "")
     .trim();
 }
 
@@ -37,13 +47,88 @@ function stripTags(html = "") {
     .trim();
 }
 
-/**
- * Build the sequential Section Chaining execution plan from a normalized H2/H3 outline:
- * - Always prepends a virtual opening Intro section (post title H1 -> Direct Answer Block + intro <p>,
- *   without emitting a duplicate <h1> block into Canvas/Shopify).
- * - Collapses FAQ question H3 items under the FAQ H2 into a single FAQ section (`faqQuestions[]`)
- *   so the FAQ runs in 1 LLM call and maps directly to 1 native `faq-accordion` block + FAQPage schema.
- */
+function clampSentenceText(text = "", maxLen = 155) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace >= Math.floor(maxLen * 0.65) ? sliced.slice(0, lastSpace) : sliced)
+    .replace(/[,;:\-–—]+$/, "")
+    .trim();
+}
+
+function isComparisonHeadingTitle(title = "") {
+  const lower = String(title || "").toLowerCase();
+  return (
+    lower.includes("matrix") ||
+    lower.includes("comparison") ||
+    lower.includes("compare") ||
+    lower.includes("versus") ||
+    /\bvs\.?\b/.test(lower) ||
+    lower.includes("budget") ||
+    lower.includes("cost") ||
+    lower.includes("price") ||
+    lower.includes("tiers") ||
+    lower.includes("so sánh") ||
+    lower.includes("ngân sách") ||
+    lower.includes("chi phí") ||
+    lower.includes("phân khúc") ||
+    lower.includes("bảng") ||
+    lower.includes("đối chiếu") ||
+    lower.includes("tiêu chí")
+  );
+}
+
+function sanitizeLinksInRoot($, $root, fallbackAnchor = "Explore guide details") {
+  $root.find("a").each((_, anchorEl) => {
+    const $a = $(anchorEl);
+    const rawHref = String($a.attr("href") || "").trim();
+    const labelText = stripTags($a.html() || "");
+
+    if (
+      !rawHref ||
+      rawHref === "#" ||
+      rawHref.startsWith("#") ||
+      /^javascript:/i.test(rawHref)
+    ) {
+      $a.replaceWith(labelText || "");
+      return;
+    }
+
+    const isInternal = rawHref.startsWith("/") && !rawHref.startsWith("//");
+    if (isInternal) {
+      const cleanedHref = rawHref.replace(/([?&])utm_[^&#]+&?/gi, "$1").replace(/[?&]$/, "");
+      $a.attr("href", cleanedHref || "/collections/all");
+      const rel = String($a.attr("rel") || "")
+        .split(/\s+/)
+        .filter((r) => r && r.toLowerCase() !== "nofollow");
+      if (rel.length > 0) {
+        $a.attr("rel", rel.join(" "));
+      } else {
+        $a.removeAttr("rel");
+      }
+      $a.removeAttr("target");
+    } else if (/^https?:\/\//i.test(rawHref)) {
+      $a.attr("target", "_blank");
+      const relTokens = new Set(
+        String($a.attr("rel") || "")
+          .split(/\s+/)
+          .filter(Boolean)
+      );
+      relTokens.add("noopener");
+      relTokens.add("noreferrer");
+      $a.attr("rel", [...relTokens].join(" "));
+    } else {
+      $a.replaceWith(labelText || "");
+      return;
+    }
+
+    if (!labelText || GENERIC_ANCHOR_TEXTS.has(labelText.toLowerCase())) {
+      $a.text(fallbackAnchor);
+    }
+  });
+}
+
 export function buildChainingPlan(normalizedOutline = [], brief = {}) {
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
   const introTitle = String(
@@ -55,9 +140,11 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
       id: "sec-0",
       level: "h1",
       title: introTitle,
-      description: isVi
-        ? "Mở bài trực diện với khối Answer Block 40–60 từ giải đáp nhanh ý định tìm kiếm chính."
-        : "Opening 40–60 word Direct Answer Block addressing the primary search intent.",
+      description:
+        String(brief.answerBlockFocus || brief.geo_blueprint?.answer_block_focus || "").trim() ||
+        (isVi
+          ? "Mở bài trực diện với khối Answer Block 40–60 từ giải đáp nhanh ý định tìm kiếm chính."
+          : "Opening 40–60 word Direct Answer Block addressing the primary search intent."),
       isIntro: true,
       isFaqSection: false,
       faqQuestions: [],
@@ -68,7 +155,6 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
   for (let i = 0; i < normalizedOutline.length; i++) {
     const sec = normalizedOutline[i];
     if (sec.level === "h2") {
-      // Detect FAQ structurally as well (in case caller passed raw H2 + question H3s directly)
       let childCount = 0;
       let questionChildCount = 0;
       for (let j = i + 1; j < normalizedOutline.length; j++) {
@@ -110,13 +196,66 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
     }
   }
 
+  const bodyH2Steps = plan.filter((s) => !s.isIntro && !s.isFaqSection && s.level === "h2");
+  if (bodyH2Steps.length > 0) {
+    let tableStep = bodyH2Steps.find((s) => isComparisonHeadingTitle(s.title));
+    if (!tableStep) {
+      tableStep = bodyH2Steps[bodyH2Steps.length - 1];
+    }
+    if (tableStep) tableStep.encourageTable = true;
+
+    const calloutCandidates = bodyH2Steps.filter((s) => s !== tableStep);
+    const calloutStep =
+      calloutCandidates.find((s) =>
+        /\b(mistake|avoid|pitfall|warning|tip|check|pack|sai lầm|tránh|lưu ý)\b/i.test(s.title)
+      ) || calloutCandidates[calloutCandidates.length - 1];
+    if (calloutStep) calloutStep.encourageCallout = true;
+
+    const factCandidates = bodyH2Steps.filter((s) => s !== tableStep && s !== calloutStep);
+    const factStep =
+      factCandidates.find((s) =>
+        /\b(quality|judge|evaluat|spec|metric|worth|meaningful|chất lượng|đánh giá|tiêu chí)\b/i.test(
+          s.title
+        )
+      ) || factCandidates[0];
+    if (factStep) factStep.encourageFactCard = true;
+
+    const rawTalkingPoints = Array.isArray(brief.keyTalkingPoints)
+      ? brief.keyTalkingPoints
+      : Array.isArray(brief.key_talking_points)
+      ? brief.key_talking_points
+      : [];
+    const formattedPoints = rawTalkingPoints
+      .map((pt) => {
+        if (typeof pt === "string") return pt.trim();
+        const text = String(pt?.point || "").trim();
+        if (!text) return "";
+        const cite =
+          pt?.verification_status === "verified" && pt?.source_url
+            ? ` [Cite: ${pt.source_title || pt.source_domain || "Source"} — ${pt.source_url}]`
+            : "";
+        return `${text}${cite}`;
+      })
+      .filter(Boolean);
+
+    formattedPoints.forEach((pt, idx) => {
+      const targetStep = bodyH2Steps[idx % bodyH2Steps.length];
+      if (!targetStep.assignedTalkingPoints) targetStep.assignedTalkingPoints = [];
+      targetStep.assignedTalkingPoints.push(pt);
+    });
+  }
+
+  const totalWordGoal = Number(brief.target_word_count || brief.targetWordCount || 0);
+  if (totalWordGoal >= 600 && plan.length > 0) {
+    const perSection = Math.max(120, Math.min(340, Math.round(totalWordGoal / plan.length)));
+    plan.forEach((step) => {
+      step.targetWords = step.isIntro ? Math.min(180, perSection) : perSection;
+    });
+  }
+
   return plan;
 }
 
-/**
- * Split overly long paragraphs (> 165 words) cleanly at sentence boundaries
- * to satisfy SEO paragraph_readability (<= 180 words per <p>).
- */
 function splitLongParagraphChunks(innerHtml = "", maxWords = 165) {
   const plain = stripTags(innerHtml);
   const words = plain ? plain.split(/\s+/).filter(Boolean) : [];
@@ -124,7 +263,6 @@ function splitLongParagraphChunks(innerHtml = "", maxWords = 165) {
     return [{ html: innerHtml.trim(), text: plain }];
   }
 
-  // Keep inline tags intact when paragraph is moderately rich; split cleanly on sentence boundaries for plain text
   const hasRichLinks = /<a\b/i.test(innerHtml);
   if (hasRichLinks) {
     const htmlSentences = innerHtml.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ<])/);
@@ -174,27 +312,32 @@ function splitLongParagraphChunks(innerHtml = "", maxWords = 165) {
   return chunks.length > 0 ? chunks : [{ html: innerHtml.trim(), text: plain }];
 }
 
-/**
- * Parse semantic section HTML returned by LLM into native Canvas blocks:
- * - answer-block (opening direct answer summary in sec-1)
- * - paragraph (with both rich html & plain text so links/bold are never escaped)
- * - list (ul/ol -> native bullet/numbered list block)
- * - table (thead/tbody -> native table block with headers + 2D data)
- * - quote (blockquote -> native quote block)
- * - faq-accordion (Q&A pairs inside FAQ section -> triggers FAQPage JSON-LD)
- */
 export function parseSectionHtmlToBlocks(
   sectionHtml = "",
-  { isIntro = false, isFaq = false, isVi = false, insertAnswerBlock = true, nextId } = {}
+  {
+    isIntro = false,
+    isFaq = false,
+    isVi = false,
+    insertAnswerBlock = true,
+    parentLevel = "h2",
+    fallbackAnchor = "Explore guide details",
+    nextId,
+  } = {}
 ) {
-  const makeId = typeof nextId === "function" ? nextId : (() => {
-    let n = 1;
-    return () => `b-${n++}`;
-  })();
+  const makeId =
+    typeof nextId === "function"
+      ? nextId
+      : (() => {
+          let n = 1;
+          return () => `b-${n++}`;
+        })();
 
   const wrapped = `<div id="__root__">${sectionHtml || ""}</div>`;
   const $ = cheerio.load(wrapped);
-  const rootChildren = $("#__root__").contents().toArray();
+  const $root = $("#__root__");
+  sanitizeLinksInRoot($, $root, fallbackAnchor);
+
+  const rootChildren = $root.contents().toArray();
   const blocks = [];
 
   if (isFaq) {
@@ -218,7 +361,6 @@ export function parseSectionHtmlToBlocks(
           ($el.children("strong, b").length === 1 &&
             stripTags($el.children("strong, b").first().html() || "") === plain);
 
-        // Handle single <p> containing both <strong>Question?</strong> and answer text
         if (!strongOnly && $el.children("strong, b").length >= 1) {
           const firstStrong = $el.children("strong, b").first();
           const qText = stripTags(firstStrong.html() || "");
@@ -294,7 +436,6 @@ export function parseSectionHtmlToBlocks(
       }
       return blocks;
     }
-    // Fall through to standard element parsing if LLM didn't emit Q&A pairs
   }
 
   let capturedIntroAnswer = false;
@@ -311,6 +452,51 @@ export function parseSectionHtmlToBlocks(
 
     const tag = (node.tagName || "").toLowerCase();
     const $el = $(node);
+    const dataBlockType = String($el.attr("data-block") || "").toLowerCase().trim();
+
+    if (
+      (tag === "div" || tag === "aside" || tag === "section") &&
+      (dataBlockType === "callout" || dataBlockType === "fact-highlight")
+    ) {
+      const customTitle = String($el.attr("data-title") || "").trim();
+      const firstStrong = $el.children("h3, h4, strong").first();
+      const cloned = $el.clone();
+      let resolvedTitle = customTitle;
+      if (!resolvedTitle && firstStrong.length > 0) {
+        resolvedTitle = stripTags(firstStrong.html() || "");
+        cloned.children("h3, h4, strong").first().remove();
+      }
+      const innerBodyHtml =
+        cloned.children("p").length === 1 && cloned.children().length === 1
+          ? (cloned.children("p").first().html() || "").trim()
+          : (cloned.html() || "").trim();
+      const plain = stripTags(innerBodyHtml);
+      if (plain) {
+        if (dataBlockType === "fact-highlight") {
+          blocks.push({
+            id: makeId(),
+            type: "fact-highlight",
+            headerTitle:
+              resolvedTitle || (isVi ? "THÔNG SỐ & DẪN CHỨNG CHÍNH" : "KEY BENCHMARK"),
+            headerBg: "#008060",
+            headerTextColor: "#FFFFFF",
+            cardBg: "#FFFFFF",
+            cardTextColor: "#202223",
+            html: innerBodyHtml,
+            text: plain,
+          });
+        } else {
+          blocks.push({
+            id: makeId(),
+            type: "callout",
+            title: resolvedTitle || (isVi ? "Lưu ý thực tế" : "Practical Tip"),
+            html: innerBodyHtml,
+            text: plain,
+          });
+        }
+      }
+      continue;
+    }
 
     if (tag === "p") {
       const innerHtml = ($el.html() || "").trim();
@@ -392,14 +578,24 @@ export function parseSectionHtmlToBlocks(
           type: "table",
           headers: paddedHeaders,
           data: paddedData,
-          rows: paddedData.length,
+          rows: paddedData,
           cols: colCount,
           rowCount: paddedData.length,
           colCount,
         });
       }
     } else if (tag === "blockquote") {
-      const innerHtml = ($el.html() || "").trim();
+      const cloned = $el.clone();
+      let quoteAuthor = "";
+      const citeEl = cloned.find("cite, footer").first();
+      if (citeEl.length > 0) {
+        quoteAuthor = stripTags(citeEl.html() || "").replace(/^[—–-]\s*/, "").trim();
+        citeEl.remove();
+      }
+      const innerHtml =
+        cloned.children("p").length === 1 && cloned.children().length === 1
+          ? (cloned.children("p").first().html() || "").trim()
+          : (cloned.html() || "").trim();
       const plain = stripTags(innerHtml);
       if (plain) {
         blocks.push({
@@ -407,20 +603,22 @@ export function parseSectionHtmlToBlocks(
           type: "quote",
           html: innerHtml,
           text: plain,
+          ...(quoteAuthor ? { author: quoteAuthor } : {}),
         });
       }
     } else if (/^h[2-4]$/.test(tag)) {
-      const plain = stripTags($el.html() || "");
+      const plain = clampSentenceText(stripTags($el.html() || ""), 105);
       if (plain) {
+        const safeLevel =
+          tag === "h4" && parentLevel !== "h3" ? "h3" : tag;
         blocks.push({
           id: makeId(),
           type: "heading",
-          level: tag,
+          level: safeLevel,
           text: plain,
         });
       }
     } else {
-      // Unwrap wrapper divs/sections into paragraph fallback
       const innerHtml = ($el.html() || "").trim();
       const plain = stripTags(innerHtml);
       if (plain) {
@@ -437,9 +635,6 @@ export function parseSectionHtmlToBlocks(
   return blocks;
 }
 
-/**
- * Build an optional SXO product card or CTA block from selected/brief products.
- */
 function buildSxoBlock(brief = {}, makeId) {
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
   const products =
@@ -473,23 +668,36 @@ function buildSxoBlock(brief = {}, makeId) {
     }
   }
 
+  const topicShort = clampSentenceText(
+    brief.primary_keyword || brief.keyword || brief.title || "",
+    32
+  );
   const ctaText = String(brief.suggestedCta || "").trim();
-  if (ctaText) {
-    return {
-      id: makeId(),
-      type: "button",
-      buttonLabel: ctaText.length <= 60 ? ctaText : isVi ? "Khám phá sản phẩm ngay" : "Explore Our Collection",
-      url: "/collections/all",
-      buttonStyle: "Fill",
-      align: "center",
-    };
-  }
-  return null;
+  const label =
+    ctaText && ctaText.length <= 58 && !GENERIC_ANCHOR_TEXTS.has(ctaText.toLowerCase())
+      ? ctaText
+      : isVi
+      ? topicShort
+        ? `Khám phá bộ sưu tập ${topicShort}`
+        : "Khám phá bộ sưu tập cửa hàng"
+      : topicShort
+      ? `Explore ${topicShort} Collection`
+      : "Explore Our Store Collection";
+
+  return {
+    id: makeId(),
+    type: "button",
+    buttonLabel: label,
+    text: label,
+    url: "/collections/all",
+    buttonStyle: "Fill",
+    align: "center",
+    bgColor: "#008060",
+    textColor: "#FFFFFF",
+    borderColor: "#008060",
+  };
 }
 
-/**
- * Service to execute sequential Section Chaining (OpenAI GPT-6.2 Sol first, Gemini + Context Cache fallback)
- */
 export async function generateArticleService({ brief = {}, outline = [], onProgress = null }) {
   const startedAt = Date.now();
   const providerOrder = resolvePrimaryProviderOrder();
@@ -504,6 +712,12 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
   const normalizedOutline = normalizeOutlineSections(outline, brief);
   const chainingPlan = buildChainingPlan(normalizedOutline, brief);
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
+  const fallbackAnchor = clampSentenceText(
+    isVi
+      ? `Xem chi tiết về ${brief.primary_keyword || brief.keyword || brief.title || "chủ đề này"}`
+      : `Explore ${brief.primary_keyword || brief.keyword || brief.title || "this guide"}`,
+    52
+  );
   const useGeminiPrimary = providerOrder[0] === "gemini";
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
   const candidateModels = resolveGeminiModels();
@@ -520,7 +734,6 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
 
   const makeId = () => `b-${blockCounter++}`;
 
-  // Use Gemini explicit context caching only when Gemini is primary
   if (useGeminiPrimary && geminiApiKey) {
     const cacheAttempt = await tryCreateGeminiContextCache({
       apiKey: geminiApiKey,
@@ -547,7 +760,6 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
         coveredTitles,
       });
 
-      // 1. Add H2/H3 heading block to canvas; skip H1 block because Canvas & Shopify already render postData.title as the single page H1
       if (!isIntro) {
         if (isFaq && faqStartIndex === -1) {
           faqStartIndex = generatedBlocks.length;
@@ -560,7 +772,6 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
         });
       }
 
-      // 2. Generate section HTML via OpenAI GPT-6.2 Sol first (or Gemini cache if Gemini is primary)
       let sectionHtml = "";
       try {
         const res = activeCacheName
@@ -605,35 +816,32 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
             tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
             sectionHtml = sanitizeSectionHtml(res.text);
           } catch {
-            // Fall through to deterministic section placeholder
           }
         }
       }
 
-      // 3. Fallback text if all models fail
       if (!sectionHtml) {
         sectionHtml = isVi
           ? `<p>Phân tích chi tiết và các lưu ý thực tiễn về ${section.title}.</p>`
           : `<p>Comprehensive analysis and practical insights regarding ${section.title}.</p>`;
       }
 
-      // 4. Parse HTML into native Canvas blocks (answer-block, paragraph w/ rich html, list, table, quote, faq-accordion)
       const parsedBlocks = parseSectionHtmlToBlocks(sectionHtml, {
         isIntro,
         isFaq,
         isVi,
         insertAnswerBlock: brief.insertSectionSummary !== false,
+        parentLevel: section.level === "h3" ? "h3" : "h2",
+        fallbackAnchor,
         nextId: makeId,
       });
 
       generatedBlocks.push(...parsedBlocks);
 
-      // 5. Update rolling summary for next section
       coveredTitles.push(section.title);
       const plainSummary = stripTags(sectionHtml);
-      previousSummary = plainSummary.length > 280
-        ? plainSummary.slice(-280).trim()
-        : plainSummary;
+      previousSummary =
+        plainSummary.length > 280 ? plainSummary.slice(-280).trim() : plainSummary;
 
       if (onProgress) {
         onProgress(i + 1, chainingPlan.length, section.title);
@@ -643,7 +851,6 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     await deleteGeminiContextCache({ apiKey: geminiApiKey, cacheName: activeCacheName });
   }
 
-  // Insert SXO product card / CTA cleanly before the FAQ section when available
   const hasProductOrCta = generatedBlocks.some(
     (b) => b.type === "product" || b.type === "product-card" || b.type === "button"
   );
@@ -658,6 +865,13 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     }
   }
 
+  const openingSummaryBlock = generatedBlocks.find(
+    (b) => b.type === "answer-block" || b.type === "paragraph"
+  );
+  const autoMetaDescription = openingSummaryBlock?.text
+    ? clampSentenceText(openingSummaryBlock.text, 155)
+    : "";
+
   logAiModelUsed("Article", {
     provider: [...usedProviders].join(",") || "fallback",
     model: [...usedModels].join(",") || "deterministic",
@@ -665,9 +879,9 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     extra: `sections=${chainingPlan.length} | blocks=${generatedBlocks.length} | tokens=${tokenTotals.prompt}/${tokenTotals.output}`,
   });
 
-  // Auto-generate featured image matching the blog topic only when enabled & no custom image uploaded
   let featuredImage = brief.productImage || null;
-  let imagePrompt = brief.featuredImagePrompt || "";
+  let imagePrompt = brief.featuredImagePrompt || brief.featured_image_prompt || "";
+  let imageAltText = brief.imageAltText || brief.seo_meta?.image_alt_text || "";
   let imageFallbackUrl = null;
   const shouldGenImage = brief.generateFeaturedImage !== false;
 
@@ -676,11 +890,16 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
       const imgData = await generateFeaturedImageService({
         title: brief.title || brief.keyword,
         keyword: brief.keyword,
-        userPrompt: brief.featuredImagePrompt,
+        userPrompt: imagePrompt,
+        featuredImagePrompt: imagePrompt,
+        imageAltText,
+        mediaRecommendations:
+          brief.mediaRecommendations || brief.eeat_and_media_plan?.media_recommendations || "",
       });
       featuredImage = imgData.imageUrl;
       imageFallbackUrl = imgData.fallbackUrl;
-      imagePrompt = imgData.prompt;
+      imagePrompt = imgData.prompt || imagePrompt;
+      imageAltText = imageAltText || imgData.altText || "";
     } catch (e) {
       console.error("Auto image generation error:", e);
     }
@@ -690,8 +909,10 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     blocks: generatedBlocks,
     normalizedOutline,
     totalSections: chainingPlan.length,
+    autoMetaDescription,
     featuredImage,
     imageFallbackUrl,
     imagePrompt,
+    imageAltText,
   };
 }

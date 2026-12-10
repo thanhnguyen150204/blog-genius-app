@@ -13,10 +13,8 @@ function escapeHtml(str = "") {
 
 function sanitizeHtml(html) {
   if (!html) return "";
-  // Strip any existing ql-ui spans to prevent duplicate spans during HTML paste
   let clean = html.replace(/<span class="ql-ui"[^>]*><\/span>/gi, "");
 
-  // Strip leading bullet characters, HTML bullet entities, and excessive whitespace from li text
   clean = clean.replace(/<li([^>]*)>([\s\S]*?)<\/li>/gi, (match, attrs, innerText) => {
     const textCleaned = innerText
       .replace(/^(\s*(&bull;|&#8226;|&#x2022;|[•\-\*\u2022\u25E6\u25AA\u25CF\u2013\u2014])\s*)+/gi, "")
@@ -190,6 +188,7 @@ export function OutlineModal({
             primary_keyword: primaryKw,
             secondary_keywords: secondaryKws,
             search_intent: briefContext?.search_intent || "Informational",
+            funnel_stage: briefContext?.funnel_stage || "TOFU",
             recommended_content_type:
               briefContext?.recommended_content_type || "Informational",
             target_audience: briefContext?.target_audience || "General Readers",
@@ -199,6 +198,8 @@ export function OutlineModal({
             language: briefContext?.language || "English(US)",
             business_desc: briefContext?.business_desc || "",
             target_word_count: briefContext?.target_word_count || 1800,
+            answer_block_focus: briefContext?.answer_block_focus || "",
+            comparison_table_idea: briefContext?.comparison_table_idea || "",
             faq_questions: Array.isArray(briefContext?.faq_questions)
               ? briefContext.faq_questions
               : [],
@@ -226,7 +227,6 @@ export function OutlineModal({
 
       outlineArray.forEach((item) => {
         const rawLvl = String(item.level || "h2").toLowerCase();
-        // Post Title is already H1; keep outline clean as H2 -> H3 tree
         if (rawLvl === "h1") return;
         const levelTag = rawLvl === "h3" ? "h3" : "h2";
         const headingText = String(item.title || "").trim();

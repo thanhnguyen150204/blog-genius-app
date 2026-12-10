@@ -25,6 +25,7 @@ const TEXT_TOOLBAR_TYPES = new Set([
   "heading",
   "paragraph",
   "quote",
+  "callout",
   "list",
   "image-text",
   "faq",
@@ -268,6 +269,7 @@ export function ScratchCanvas({
   onDuplicateBlock,
   onMoveUp,
   onMoveDown,
+  onReorderBlock,
   onOpenLibraryModal,
   onOpenAiImageModal,
   viewport = "desktop",
@@ -281,8 +283,107 @@ export function ScratchCanvas({
   const [isEditingFeaturedImage, setIsEditingFeaturedImage] = useState(false);
   const [isTocCollapsed, setIsTocCollapsed] = useState(false);
   const [insertMenuTargetIndex, setInsertMenuTargetIndex] = useState(null);
-  const [moveMenuTargetIndex, setMoveMenuTargetIndex] = useState(null);
+  const [draggingIndex, setDraggingIndex] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const draggingIndexRef = useRef(null);
+  const dropTargetRef = useRef(null);
+  const mainColRef = useRef(null);
   const fileInputRef = useRef(null);
+
+  const computeFinalDropIndex = (fromIndex, targetIndex, position) => {
+    const rawSlot = position === "before" ? targetIndex : targetIndex + 1;
+    return fromIndex < rawSlot ? rawSlot - 1 : rawSlot;
+  };
+
+  const resetDragState = () => {
+    draggingIndexRef.current = null;
+    dropTargetRef.current = null;
+    setDraggingIndex(null);
+    setDropTarget(null);
+  };
+
+  const handleAutoScroll = (clientY) => {
+    const container = mainColRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const edgeThreshold = 75;
+    if (clientY < rect.top + edgeThreshold) {
+      container.scrollTop -= 16;
+    } else if (clientY > rect.bottom - edgeThreshold) {
+      container.scrollTop += 16;
+    }
+  };
+
+  const handleDragStartBlock = (e, index) => {
+    draggingIndexRef.current = index;
+    dropTargetRef.current = null;
+    setInsertMenuTargetIndex(null);
+    setEditingBlockId(null);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", String(index));
+
+    const wrapperEl = e.currentTarget.closest(".ba-sortitem-wrapper");
+    if (wrapperEl && e.dataTransfer.setDragImage) {
+      const rect = wrapperEl.getBoundingClientRect();
+      const offsetX = Math.min(36, Math.max(12, e.clientX - rect.left));
+      const offsetY = Math.min(28, Math.max(12, e.clientY - rect.top));
+      e.dataTransfer.setDragImage(wrapperEl, offsetX, offsetY);
+    }
+
+    requestAnimationFrame(() => {
+      if (draggingIndexRef.current === index) {
+        setDraggingIndex(index);
+      }
+    });
+  };
+
+  const handleDragOverBlock = (e, targetIndex) => {
+    const fromIndex = draggingIndexRef.current;
+    if (fromIndex === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    handleAutoScroll(e.clientY);
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    const finalIndex = computeFinalDropIndex(fromIndex, targetIndex, position);
+
+    if (finalIndex === fromIndex) {
+      if (dropTargetRef.current !== null) {
+        dropTargetRef.current = null;
+        setDropTarget(null);
+      }
+      return;
+    }
+
+    const prev = dropTargetRef.current;
+    if (!prev || prev.index !== targetIndex || prev.position !== position) {
+      const nextTarget = { index: targetIndex, position };
+      dropTargetRef.current = nextTarget;
+      setDropTarget(nextTarget);
+    }
+  };
+
+  const commitBlockDrop = (e) => {
+    const fromIndex = draggingIndexRef.current;
+    const target = dropTargetRef.current;
+    if (fromIndex === null) return;
+    e.preventDefault();
+
+    if (target) {
+      const finalIndex = computeFinalDropIndex(fromIndex, target.index, target.position);
+      if (finalIndex !== fromIndex) {
+        if (onReorderBlock) {
+          onReorderBlock(fromIndex, finalIndex);
+        } else if (finalIndex < fromIndex && onMoveUp) {
+          onMoveUp(fromIndex);
+        } else if (finalIndex > fromIndex && onMoveDown) {
+          onMoveDown(fromIndex);
+        }
+      }
+    }
+    resetDragState();
+  };
 
   const toRoman = (num) => {
     const romanNumerals = [
@@ -322,10 +423,10 @@ export function ScratchCanvas({
 
   return (
     <div
+      ref={mainColRef}
       className="ba-main-col"
       onClick={() => {
         setIsEditingFeaturedImage(false);
-        setMoveMenuTargetIndex(null);
         setInsertMenuTargetIndex(null);
         if (onSelectBlock) onSelectBlock(null);
       }}
@@ -343,7 +444,6 @@ export function ScratchCanvas({
         onClick={(e) => {
           e.stopPropagation();
           setIsEditingFeaturedImage(false);
-          setMoveMenuTargetIndex(null);
           setInsertMenuTargetIndex(null);
           if (onSelectBlock) onSelectBlock(null);
         }}
@@ -501,7 +601,6 @@ export function ScratchCanvas({
                       setIsEditingTitle(false);
                       setIsEditingFeaturedImage(false);
                       setInsertMenuTargetIndex(null);
-                      setMoveMenuTargetIndex(null);
                       if (onSelectBlock) onSelectBlock(index);
                     }}
                   >
@@ -618,7 +717,6 @@ export function ScratchCanvas({
                 e.stopPropagation();
                 setIsEditingFeaturedImage(false);
                 setIsEditingTitle(false);
-                setMoveMenuTargetIndex(null);
                 setInsertMenuTargetIndex(null);
                 if (onSelectToc) onSelectToc();
               }}
@@ -734,19 +832,34 @@ export function ScratchCanvas({
           );
         })()}
 
-        <div className="ba-sortable">
+        <div
+          className={`ba-sortable ${draggingIndex !== null ? "is-dragging-active" : ""}`}
+          onDragOver={(e) => {
+            if (draggingIndexRef.current !== null) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              handleAutoScroll(e.clientY);
+            }
+          }}
+          onDrop={commitBlockDrop}
+        >
           {blocks.map((block, index) => {
             if (!block || block.type === "answer-block") return null;
             const blockKey = block.id || index;
             const isEditing = editingBlockId === blockKey;
             const isSelected = selectedBlockIndex === index;
-            const isMenuOpen =
-              insertMenuTargetIndex === index || moveMenuTargetIndex === index;
+            const isMenuOpen = insertMenuTargetIndex === index;
+            const isDragging = draggingIndex === index;
+            const isDropBefore =
+              dropTarget?.index === index && dropTarget?.position === "before";
+            const isDropAfter =
+              dropTarget?.index === index && dropTarget?.position === "after";
             const isHiddenOnCurrentViewport =
               (block.hideDesktop && viewport === "desktop") ||
               (block.hideTablet && viewport === "tablet") ||
               (block.hideMobile && viewport === "mobile");
-            const showFormattingToolbar = isSelected && TEXT_TOOLBAR_TYPES.has(block.type);
+            const showFormattingToolbar =
+              isSelected && draggingIndex === null && TEXT_TOOLBAR_TYPES.has(block.type);
 
             return (
               <div
@@ -754,92 +867,33 @@ export function ScratchCanvas({
                 id={block.id || `b-${index}`}
                 className={`ba-sortitem-wrapper ${isSelected ? "is-selected" : ""} ${
                   isEditing ? "is-text-editing" : ""
-                } ${isMenuOpen ? "is-menu-open" : ""}`}
+                } ${isMenuOpen ? "is-menu-open" : ""} ${isDragging ? "is-dragging" : ""} ${
+                  isDropBefore ? "is-drop-before" : ""
+                } ${isDropAfter ? "is-drop-after" : ""}`}
                 style={{ opacity: isHiddenOnCurrentViewport ? 0.4 : 1 }}
+                onDragOver={(e) => handleDragOverBlock(e, index)}
+                onDrop={commitBlockDrop}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsEditingTitle(false);
                   setIsEditingFeaturedImage(false);
                   setInsertMenuTargetIndex(null);
-                  setMoveMenuTargetIndex(null);
                   if (onSelectBlock) onSelectBlock(index);
                 }}
               >
-                {/* Left Gutter Actions (drag/move, add below, duplicate, delete) */}
                 <div className="drag-and-add" onClick={(e) => e.stopPropagation()}>
-                  <div style={{ position: "relative" }}>
-                    <button
-                      type="button"
-                      className="ba-gutter-btn"
-                      title="Move section"
-                      onClick={() =>
-                        setMoveMenuTargetIndex(moveMenuTargetIndex === index ? null : index)
-                      }
-                    >
-                      <Icon source={DragHandleIcon} />
-                    </button>
-
-                    {moveMenuTargetIndex === index && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          top: "calc(100% + 4px)",
-                          left: 0,
-                          zIndex: 120,
-                          backgroundColor: "#ffffff",
-                          borderRadius: "8px",
-                          border: "1px solid #e4e4e7",
-                          boxShadow: "0 6px 18px rgba(0,0,0,0.12)",
-                          padding: "4px",
-                          minWidth: "115px",
-                          animation: "toolbarFadeIn 0.12s ease-out forwards",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          onClick={() => {
-                            if (onMoveUp) onMoveUp(index);
-                            setMoveMenuTargetIndex(null);
-                          }}
-                          style={{
-                            width: "100%",
-                            padding: "5px 8px",
-                            textAlign: "left",
-                            border: "none",
-                            background: "none",
-                            fontSize: "12px",
-                            cursor: index === 0 ? "not-allowed" : "pointer",
-                            color: index === 0 ? "#d1d5db" : "#374151",
-                            borderRadius: "4px",
-                          }}
-                        >
-                          ↑ Move up
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === blocks.length - 1}
-                          onClick={() => {
-                            if (onMoveDown) onMoveDown(index);
-                            setMoveMenuTargetIndex(null);
-                          }}
-                          style={{
-                            width: "100%",
-                            padding: "5px 8px",
-                            textAlign: "left",
-                            border: "none",
-                            background: "none",
-                            fontSize: "12px",
-                            cursor: index === blocks.length - 1 ? "not-allowed" : "pointer",
-                            color: index === blocks.length - 1 ? "#d1d5db" : "#374151",
-                            borderRadius: "4px",
-                          }}
-                        >
-                          ↓ Move down
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    draggable
+                    className="ba-gutter-btn ba-drag-handle"
+                    title="Drag to reorder"
+                    aria-label="Drag to reorder section"
+                    onDragStart={(e) => handleDragStartBlock(e, index)}
+                    onDragEnd={resetDragState}
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <Icon source={DragHandleIcon} />
+                  </button>
 
                   <div style={{ position: "relative" }}>
                     <button
@@ -1039,6 +1093,38 @@ export function ScratchCanvas({
                               fontStyle: "italic",
                             }}
                           />
+                          {(block.author || isSelected) && (
+                            <div
+                              style={{
+                                marginTop: "6px",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "13px",
+                                fontWeight: 600,
+                                color: "#64748b",
+                                fontStyle: "normal",
+                              }}
+                            >
+                              <span>—</span>
+                              <RichEditableText
+                                tagName="span"
+                                html={block.author || ""}
+                                placeholder="Author or source..."
+                                onChange={(newHtml) =>
+                                  onUpdateBlock(index, {
+                                    ...block,
+                                    author: newHtml.replace(/<[^>]+>/g, "").trim(),
+                                  })
+                                }
+                                onFocus={() => {
+                                  setEditingBlockId(blockKey);
+                                  if (onSelectBlock) onSelectBlock(index);
+                                }}
+                                onBlur={() => setEditingBlockId(null)}
+                              />
+                            </div>
+                          )}
                         </blockquote>
                       )}
 
@@ -1244,28 +1330,60 @@ export function ScratchCanvas({
 
                       {block.type === "callout" && (
                         <div
+                          className="callout-box"
                           style={{
-                            borderLeft: "4px solid #3b82f6",
-                            backgroundColor: "#eff6ff",
+                            borderLeft: "4px solid #0ea5e9",
+                            backgroundColor: "#f0f9ff",
                             borderRadius: "4px 10px 10px 4px",
                             padding: viewport === "mobile" ? "12px 14px" : "16px 20px",
                           }}
                         >
-                          {block.title && (
-                            <div
-                              style={{
-                                fontWeight: 700,
-                                fontSize: "14px",
-                                color: "#1e40af",
-                                marginBottom: "4px",
+                          <div
+                            style={{
+                              fontWeight: 700,
+                              fontSize: "14px",
+                              color: "#0f172a",
+                              marginBottom: "6px",
+                            }}
+                          >
+                            <RichEditableText
+                              tagName="div"
+                              html={block.title || "Practical Tip"}
+                              placeholder="Callout title..."
+                              onChange={(newHtml) =>
+                                onUpdateBlock(index, {
+                                  ...block,
+                                  title: newHtml.replace(/<[^>]+>/g, "").trim(),
+                                })
+                              }
+                              onFocus={() => {
+                                setEditingBlockId(blockKey);
+                                if (onSelectBlock) onSelectBlock(index);
                               }}
-                            >
-                              {block.title}
-                            </div>
-                          )}
-                          <div style={{ fontSize: "14px", color: "#1e3a8a", lineHeight: "1.6" }}>
-                            {block.text}
+                              onBlur={() => setEditingBlockId(null)}
+                            />
                           </div>
+                          <RichEditableText
+                            html={block.html || block.text || ""}
+                            placeholder="Enter callout insight or tip..."
+                            onChange={(newHtml) =>
+                              onUpdateBlock(index, {
+                                ...block,
+                                html: newHtml,
+                                text: newHtml.replace(/<[^>]+>/g, ""),
+                              })
+                            }
+                            onFocus={() => {
+                              setEditingBlockId(blockKey);
+                              if (onSelectBlock) onSelectBlock(index);
+                            }}
+                            onBlur={() => setEditingBlockId(null)}
+                            style={{
+                              fontSize: viewport === "mobile" ? "13.5px" : "14.5px",
+                              color: "#334155",
+                              lineHeight: "1.65",
+                            }}
+                          />
                         </div>
                       )}
 

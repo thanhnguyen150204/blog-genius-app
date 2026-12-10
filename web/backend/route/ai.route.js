@@ -113,9 +113,11 @@ router.post("/generate-article", async (req, res, next) => {
       success: true,
       blocks: result.blocks,
       totalSections: result.totalSections,
+      autoMetaDescription: result.autoMetaDescription || "",
       featuredImage: result.featuredImage,
       imageFallbackUrl: result.imageFallbackUrl,
       imagePrompt: result.imagePrompt,
+      imageAltText: result.imageAltText || "",
     });
   } catch (error) {
     next(error);
@@ -124,11 +126,22 @@ router.post("/generate-article", async (req, res, next) => {
 
 router.post("/generate-featured-image", async (req, res, next) => {
   try {
-    const { title, keyword, prompt, excludeUrls } = req.body;
+    const {
+      title,
+      keyword,
+      prompt,
+      featuredImagePrompt,
+      imageAltText,
+      mediaRecommendations,
+      excludeUrls,
+    } = req.body || {};
     const result = await generateFeaturedImageService({
       title,
       keyword,
       userPrompt: prompt,
+      featuredImagePrompt,
+      imageAltText,
+      mediaRecommendations,
       excludeUrls,
     });
     return res.status(200).json({

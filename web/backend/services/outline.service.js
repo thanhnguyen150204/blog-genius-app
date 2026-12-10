@@ -62,12 +62,6 @@ function buildNaturalFaqHeading(brief = {}, isVi = false) {
     : `What should you know before choosing ${topic}?`;
 }
 
-/**
- * Detect whether a grouped H2 + children represents the final Q&A / FAQ block:
- * - Explicit AI marker (`sectionType === "faq"` or `isFaqSection`)
- * - Natural or standard Q&A heading match (`isFaqHeadingTitle`)
- * - Structural signature: >= 2 children where >= 70% end with "?"
- */
 export function isFaqSectionGroup(group = {}) {
   if (!group) return false;
   if (group.isFaq) return true;
@@ -117,14 +111,6 @@ function buildDefaultFaqQuestions(brief = {}, isVi = false) {
   return merged.slice(0, MAX_FAQ_QUESTIONS).map((q) => (q.endsWith("?") ? q : `${q}?`));
 }
 
-/**
- * Enforce strict, balanced SEO/GEO/AEO heading rules on any outline array:
- * - No H1 inside outline (Post Title is the single H1 on page & Shopify theme)
- * - No skipped levels (H3 cannot appear before an H2)
- * - Balanced heading budget: <= 5 body H2s + 1 final Q&A H2 (= 5–6 H2 total), <= 2 H3s per body H2 (<= 8 body H3s total)
- * - Guaranteed natural Q&A (FAQ) H2 at the very end with 3–4 concise question H3s
- * - Optional replacement of dry literal "Frequently Asked Questions" / "FAQ" titles during AI generation
- */
 export function normalizeOutlineSections(
   rawList = [],
   brief = {},
@@ -160,7 +146,6 @@ export function normalizeOutlineSections(
     })
     .filter((item) => item.title.length > 0);
 
-  // Drop a leading H1 if it simply repeats the Post Title (Post Title is already H1)
   const strippedList = validRaw.filter((item, idx) => {
     if (idx === 0 && item.level === "h1") {
       return false;
@@ -171,7 +156,6 @@ export function normalizeOutlineSections(
     return true;
   });
 
-  // Group into H2 buckets (converting stray H1 to H2, promoting orphan leading H3 to H2)
   const groups = [];
   for (const item of strippedList) {
     const level = item.level === "h1" ? "h2" : item.level;
@@ -190,7 +174,6 @@ export function normalizeOutlineSections(
     }
   }
 
-  // Re-evaluate structural Q&A detection now that children are attached
   const bodyGroups = [];
   let faqGroup = null;
   for (const g of groups) {
@@ -205,7 +188,6 @@ export function normalizeOutlineSections(
     }
   }
 
-  // Enforce balanced budget on body groups (<= 5 body H2s, <= 2 H3s per H2, <= 8 body H3s total)
   const trimmedBodyGroups = bodyGroups.slice(0, MAX_BODY_H2_SECTIONS);
   let bodyH3Total = 0;
   const finalSections = [];
@@ -229,7 +211,6 @@ export function normalizeOutlineSections(
     }
   }
 
-  // Always guarantee a natural topic-specific Q&A H2 section at the bottom with 3–4 concise question H3s
   let faqHeadingTitle = faqGroup?.title ? clampCleanText(faqGroup.title, 105) : "";
   if (!faqHeadingTitle || (replaceGenericFaqHeading && isLiteralGenericFaqTitle(faqHeadingTitle))) {
     faqHeadingTitle = buildNaturalFaqHeading(brief, isVi);
@@ -278,9 +259,6 @@ export function normalizeOutlineSections(
   }));
 }
 
-/**
- * Generate structured question-driven blog outline (4–5 body H2 + 1 natural Q&A H2 at bottom)
- */
 export async function generateOutlineService(brief = {}) {
   const startedAt = Date.now();
   const prompt = GENERATE_OUTLINE_PROMPT(brief);

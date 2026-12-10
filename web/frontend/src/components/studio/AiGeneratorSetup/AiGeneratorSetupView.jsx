@@ -36,11 +36,6 @@ function clampBriefText(str = "", max = 95) {
     .trim();
 }
 
-/**
- * Build a clean, minimalist H2 -> H3 (+ FAQ) outline HTML directly from a verified Content Brief
- * when the user clicks "Use in Content Studio" from Keywords research.
- * Post Title serves as the single H1 on page; Outline displays crisp H2s + indented H3 subpoints.
- */
 function buildOutlineHtmlFromBrief(brief) {
   if (!brief || !brief.primary_keyword) return "";
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
@@ -55,13 +50,11 @@ function buildOutlineHtmlFromBrief(brief) {
 
   let html = "";
 
-  // H2 #1 (standalone question H2)
   const h2Core = isVi
     ? `Điều gì làm nên giá trị cốt lõi của ${kwShort}?`
     : `What makes ${kwShort} meaningful and worth choosing?`;
   html += `<h2>${escapeOutlineHtml(h2Core)}</h2>`;
 
-  // H2 #2 + up to 2 concise H3 subpoints from talking points
   const h2Eval = isVi
     ? `Cách đánh giá chất lượng và chọn ${kwShort} phù hợp?`
     : `How can you evaluate quality and match your needs?`;
@@ -75,7 +68,6 @@ function buildOutlineHtmlFromBrief(brief) {
   html += `<h3>${escapeOutlineHtml(sub1)}</h3>`;
   html += `<h3>${escapeOutlineHtml(sub2)}</h3>`;
 
-  // H2 #3 (practical tips / trade-offs) + up to 2 H3s if more talking points exist
   if (talkingPoints[2] || brief.eeat_and_media_plan?.experience_angle) {
     const h2Tips = isVi
       ? `Cần lưu ý những gì trước khi quyết định chọn mua?`
@@ -89,13 +81,11 @@ function buildOutlineHtmlFromBrief(brief) {
     }
   }
 
-  // H2 #4 (natural comparison / budget question H2 — triggers semantic <table> in Section Chaining)
   const h2Compare = isVi
     ? `Các lựa chọn ${kwShort} khác nhau thế nào về ngân sách và giá trị?`
     : `How do ${kwShort} options compare on price and value?`;
   html += `<h2>${escapeOutlineHtml(h2Compare)}</h2>`;
 
-  // Final H2: Natural topic-specific Q&A question heading (never dry "FAQ") + 3–4 concrete H3 questions
   const h2Faq = isVi
     ? `Cần biết thêm gì trước khi chọn ${kwShort}?`
     : `What should you know before choosing ${kwShort}?`;
@@ -154,10 +144,28 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
   const [showKeywordModal, setShowKeywordModal] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   const [showCollectionModal, setShowCollectionModal] = useState(false);
+  const [defaultStoreAuthor, setDefaultStoreAuthor] = useState(null);
 
   const [errors, setErrors] = useState({ keywords: false, title: false });
 
-  // Auto pre-fill from Content Brief when navigated from Keywords page (Module 1 -> Module 2)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/authors")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (!active || !res?.success || !Array.isArray(res.authors)) return;
+        const picked =
+          res.authors.find((a) => a.isDefault && a.name) ||
+          res.authors.find((a) => a.name) ||
+          null;
+        if (picked) setDefaultStoreAuthor(picked);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (initialBrief) {
       if (initialBrief.language) {
@@ -197,7 +205,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       if (initialBrief.featured_image_prompt) {
         setFeaturedImagePrompt(initialBrief.featured_image_prompt);
       }
-      // Pre-fill structured H1/H2/H3 outline directly from Content Brief
+      if (
+        Array.isArray(initialBrief.eeat_and_media_plan?.store_products) &&
+        initialBrief.eeat_and_media_plan.store_products.length > 0
+      ) {
+        setSelectedProducts(initialBrief.eeat_and_media_plan.store_products);
+      }
       const briefOutlineHtml = buildOutlineHtmlFromBrief(initialBrief);
       if (briefOutlineHtml) {
         setOutline(briefOutlineHtml);
@@ -244,7 +257,14 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
           keyword: kwArr[0],
           secondaryKeywords: kwArr.slice(1),
           language,
-          toneOfVoice: voiceTone,
+          toneOfVoice:
+            voiceTone && voiceTone !== "Default"
+              ? voiceTone
+              : initialBrief?.recommended_tone || "Default",
+          contentSummary:
+            initialBrief?.geo_blueprint?.answer_block_focus ||
+            initialBrief?.excerpt ||
+            "",
           mode: "create",
           count: 5,
         }),
@@ -272,7 +292,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     ...(initialBrief?.primary_keyword ? [initialBrief.primary_keyword] : []),
     ...(Array.isArray(initialBrief?.secondary_keywords) ? initialBrief.secondary_keywords : []),
   ];
-  // Strictly use real saved keywords and current brief keywords — no hardcoded mock data
   const combinedKwPool = Array.from(
     new Set([...savedPool, ...briefKeywords].filter(Boolean))
   );
@@ -304,6 +323,27 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
 
     if (businessDesc?.trim()) {
       sections.push(`Store / Brand Context: ${businessDesc.trim()}`);
+    }
+
+    if (initialBrief) {
+      const metaSummary = [
+        initialBrief.dominant_intent ? `Intent: ${initialBrief.dominant_intent}` : "",
+        initialBrief.funnel_stage ? `Funnel Stage: ${initialBrief.funnel_stage}` : "",
+        initialBrief.recommended_content_type
+          ? `Content Type: ${initialBrief.recommended_content_type}`
+          : "",
+        initialBrief.target_word_count
+          ? `Target Word Count: ~${initialBrief.target_word_count} words`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      if (metaSummary) {
+        sections.push(`Content Brief Strategy: ${metaSummary}`);
+      }
+      if (initialBrief.excerpt) {
+        sections.push(`Editorial Excerpt Summary: ${initialBrief.excerpt}`);
+      }
     }
 
     if (selectedProducts.length > 0) {
@@ -378,6 +418,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       const epLines = [];
       if (ep.experience_angle) epLines.push(`- Originality & First-Hand Experience Angle: ${ep.experience_angle}`);
       if (ep.media_recommendations) epLines.push(`- Visual / Media Guidance: ${ep.media_recommendations}`);
+      if (ep.anti_cannibalization_note) epLines.push(`- Anti-Cannibalization & Differentiation: ${ep.anti_cannibalization_note}`);
       if (ep.freshness_update_note) epLines.push(`- Freshness & Quality Check: ${ep.freshness_update_note}`);
       if (Array.isArray(ep.store_internal_links) && ep.store_internal_links.length > 0) {
         epLines.push(
@@ -413,6 +454,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     hasBrief: Boolean(initialBrief),
     primary_keyword: primaryKwValue,
     search_intent: initialBrief?.dominant_intent || "Informational",
+    funnel_stage: initialBrief?.funnel_stage || "TOFU",
     recommended_content_type: initialBrief?.recommended_content_type || "Informational",
     target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
     tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
@@ -421,6 +463,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     language,
     business_desc: businessDesc,
     target_word_count: initialBrief?.target_word_count || 1800,
+    answer_block_focus: initialBrief?.geo_blueprint?.answer_block_focus || "",
+    comparison_table_idea: initialBrief?.geo_blueprint?.comparison_table_idea || "",
     faq_questions: Array.isArray(initialBrief?.geo_blueprint?.faq_questions)
       ? initialBrief.geo_blueprint.faq_questions
       : [],
@@ -530,17 +574,45 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             primary_keyword: primaryKeyword,
             secondary_keywords: kwArray.slice(1),
             dominant_intent: initialBrief?.dominant_intent || "Informational",
+            funnel_stage: initialBrief?.funnel_stage || "TOFU",
             recommended_content_type: initialBrief?.recommended_content_type || "Informational",
             target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
             tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
             writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
             complexity: complexity && complexity !== "Default" ? complexity : initialBrief?.recommended_complexity || "Default",
             language,
+            target_word_count: initialBrief?.target_word_count || 1800,
+            excerpt: initialBrief?.excerpt || "",
             business_desc: businessDesc,
             referenceContext: buildBriefReferenceContext(),
             insertSectionSummary: insertSectionSummary || Boolean(initialBrief?.geo_blueprint?.answer_block_focus),
             generateFeaturedImage,
-            featuredImagePrompt: featuredImagePrompt,
+            featuredImagePrompt: featuredImagePrompt || initialBrief?.featured_image_prompt || "",
+            featured_image_prompt: featuredImagePrompt || initialBrief?.featured_image_prompt || "",
+            imageAltText: initialBrief?.seo_meta?.image_alt_text || "",
+            mediaRecommendations: initialBrief?.eeat_and_media_plan?.media_recommendations || "",
+            answerBlockFocus: initialBrief?.geo_blueprint?.answer_block_focus || "",
+            comparisonTableIdea: initialBrief?.geo_blueprint?.comparison_table_idea || "",
+            keyTalkingPoints: Array.isArray(initialBrief?.key_talking_points)
+              ? initialBrief.key_talking_points
+              : [],
+            domainTechnicalTerms: Array.isArray(
+              initialBrief?.princeton_geo_signals?.domain_technical_terms
+            )
+              ? initialBrief.princeton_geo_signals.domain_technical_terms
+              : [],
+            expertQuoteOrVerdict:
+              initialBrief?.princeton_geo_signals?.expert_quote_or_verdict || "",
+            experienceAngle: initialBrief?.eeat_and_media_plan?.experience_angle || "",
+            antiCannibalizationNote:
+              initialBrief?.eeat_and_media_plan?.anti_cannibalization_note || "",
+            freshnessUpdateNote:
+              initialBrief?.eeat_and_media_plan?.freshness_update_note || "",
+            storeInternalLinks: Array.isArray(
+              initialBrief?.eeat_and_media_plan?.store_internal_links
+            )
+              ? initialBrief.eeat_and_media_plan.store_internal_links
+              : [],
             productImage: productImage,
             selectedProducts,
             storeProducts: Array.isArray(initialBrief?.eeat_and_media_plan?.store_products)
@@ -582,26 +654,47 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       };
 
       const briefSeo = initialBrief?.seo_meta || {};
-      const resolvedSeoTitle = briefSeo.seo_title || clampStr(generatedPostTitle, 52);
-      const resolvedMetaDesc =
+      const buildOptimalSeoTitle = () => {
+        if (briefSeo.seo_title) return clampStr(briefSeo.seo_title, 54);
+        const rawBase =
+          primaryKeyword &&
+          !generatedPostTitle.toLowerCase().includes(primaryKeyword.toLowerCase())
+            ? `${primaryKeyword}: ${generatedPostTitle}`
+            : generatedPostTitle;
+        let candidate = clampStr(rawBase, 52);
+        if (candidate.length < 30) {
+          candidate = clampStr(
+            isViLang ? `${candidate} — Hướng dẫn 2026` : `${candidate} — Complete 2026 Guide`,
+            52
+          );
+        }
+        return candidate;
+      };
+      const resolvedSeoTitle = buildOptimalSeoTitle();
+      const rawMetaCandidate =
         briefSeo.meta_description ||
-        clampStr(
-          isViLang
-            ? `Hướng dẫn chi tiết về ${generatedPostTitle}: tiêu chí lựa chọn, bảng so sánh thực tế và giải đáp câu hỏi thường gặp.`
-            : `Practical guide to ${generatedPostTitle} covering key criteria, real-world comparisons, and answers to top questions.`,
-          158
-        );
-      const resolvedHandle = briefSeo.url_slug || toCleanSlug(generatedPostTitle);
-      const resolvedImageAlt = briefSeo.image_alt_text || generatedPostTitle;
-      const recommendedAuthor = initialBrief?.eeat_and_media_plan?.recommended_author;
+        (data.autoMetaDescription && data.autoMetaDescription.length >= 60
+          ? data.autoMetaDescription
+          : "") ||
+        (isViLang
+          ? `Hướng dẫn chi tiết về ${generatedPostTitle}: tiêu chí lựa chọn, bảng so sánh thực tế và giải đáp câu hỏi thường gặp.`
+          : `Practical guide to ${generatedPostTitle} covering key criteria, real-world comparisons, and answers to top questions.`);
+      const resolvedMetaDesc = clampStr(rawMetaCandidate, 158);
+      const resolvedHandle =
+        briefSeo.url_slug ||
+        toCleanSlug(generatedPostTitle) ||
+        toCleanSlug(primaryKeyword) ||
+        `post-${Date.now().toString(36)}`;
+      const resolvedImageAlt =
+        briefSeo.image_alt_text || data.imageAltText || generatedPostTitle;
+      const recommendedAuthor =
+        initialBrief?.eeat_and_media_plan?.recommended_author || defaultStoreAuthor;
+      const resolvedAuthorId = recommendedAuthor?.id || recommendedAuthor?._id || null;
       const storeLinks = Array.isArray(initialBrief?.eeat_and_media_plan?.store_internal_links)
         ? initialBrief.eeat_and_media_plan.store_internal_links
         : [];
+      const nowIso = new Date().toISOString();
 
-      // Dynamic topic-relevant featured image:
-      // 1. User uploaded custom product reference image if provided
-      // 2. AI-generated image specifically based on the blog post topic from backend
-      // 3. Fallback to topic-matched curated banner
       const featuredImgUrl =
         productImage ||
         data.featuredImage ||
@@ -617,8 +710,11 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         language: isViLang ? "vi" : "en",
         intent: initialBrief?.dominant_intent || "Informational",
         type: initialBrief?.recommended_content_type || "Informational",
-        author: recommendedAuthor?.name || "AI Assistant",
-        ...(recommendedAuthor?.id ? { authorId: recommendedAuthor.id } : {}),
+        author: recommendedAuthor?.name || "Editorial Specialist",
+        ...(resolvedAuthorId ? { authorId: resolvedAuthorId } : {}),
+        ...(recommendedAuthor?.name ? { authorProfile: recommendedAuthor } : {}),
+        createdAt: nowIso,
+        updatedAt: nowIso,
         lastModified: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
         isNew: true,
         seoScore: 85,
@@ -640,6 +736,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         enableOrgSchema: true,
         enableOgTags: true,
         featuredImage: featuredImgUrl,
+        featuredImagePrompt:
+          featuredImagePrompt || initialBrief?.featured_image_prompt || data.imagePrompt || "",
         imageFallbackUrl: data.imageFallbackUrl || null,
         imageAlt: resolvedImageAlt,
         imageScope: "All devices",
@@ -719,6 +817,25 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             <Text variant="headingMd" as="h2" fontWeight="bold">
               AI Generate
             </Text>
+
+            {initialBrief && (
+              <Banner tone="success" title="Content Brief connected to Content Studio">
+                <p>
+                  Active brief fields loaded into Outline, Section Chaining, Featured Image &amp; SEO/GEO Meta:{" "}
+                  <strong>{initialBrief.dominant_intent || "Informational"}</strong> ({initialBrief.funnel_stage || "TOFU"}) •{" "}
+                  <strong>~{initialBrief.target_word_count || 1800} words</strong> •{" "}
+                  <strong>{Array.isArray(initialBrief.key_talking_points) ? initialBrief.key_talking_points.length : 0} talking points</strong>
+                  {initialBrief.featured_image_prompt ? " • Visual hero brief ready" : ""}
+                  {Array.isArray(initialBrief.eeat_and_media_plan?.store_products) &&
+                  initialBrief.eeat_and_media_plan.store_products.length > 0
+                    ? ` • ${initialBrief.eeat_and_media_plan.store_products.length} matched store product(s)`
+                    : ""}
+                  {initialBrief.eeat_and_media_plan?.recommended_author?.name
+                    ? ` • Author: ${initialBrief.eeat_and_media_plan.recommended_author.name}`
+                    : ""}
+                </p>
+              </Banner>
+            )}
 
             <AiStyleToneSettings
               language={language}

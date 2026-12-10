@@ -434,6 +434,58 @@
   color: #dc2626;
 }
 
+.drag-and-add .ba-gutter-btn.ba-drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.drag-and-add .ba-gutter-btn.ba-drag-handle:active {
+  cursor: grabbing;
+  background-color: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+}
+
+.ba-sortitem-wrapper.is-dragging {
+  opacity: 0.32 !important;
+}
+
+.ba-sortitem-wrapper.is-dragging .spb-item {
+  outline: 1.5px dashed #93c5fd;
+  outline-offset: -1.5px;
+  background-color: #f8fafc;
+}
+
+.ba-sortable.is-dragging-active .spb-item:not(.editing-item):hover {
+  outline-color: transparent;
+}
+
+.ba-sortable.is-dragging-active .ba-sortitem-wrapper:not(.is-dragging) > .drag-and-add {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ba-sortitem-wrapper.is-drop-before::before,
+.ba-sortitem-wrapper.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background-color: #2563eb;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+  z-index: 90;
+  pointer-events: none;
+}
+
+.ba-sortitem-wrapper.is-drop-before::before {
+  top: -8px;
+}
+
+.ba-sortitem-wrapper.is-drop-after::after {
+  bottom: -8px;
+}
+
 .ba-sortitem {
   width: 100%;
   min-width: 0;

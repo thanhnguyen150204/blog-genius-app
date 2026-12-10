@@ -16,6 +16,7 @@ Design a crisp, natural, reader-intent blog post outline using ONLY "h2" main se
 - Primary Keyword: "${primaryKw}"
 - Secondary Keywords: ${secondaryKws.join(", ") || "None"}
 - Search Intent: ${brief.search_intent || brief.dominant_intent || "Informational"}
+- Funnel Stage: ${brief.funnel_stage || "TOFU"}
 - Content Type: ${brief.recommended_content_type || "Informational"}
 - Target Audience: ${brief.target_audience || "General Readers"}
 - Writing Style & Tone: ${brief.writing_style || "Informative"} / ${brief.tone_of_voice || "Professional & Informative"}${
@@ -26,6 +27,14 @@ Design a crisp, natural, reader-intent blog post outline using ONLY "h2" main se
 - Output Language: ${languageLabel}
 - Target Word Count: ${brief.target_word_count || 1800} words${
     brief.business_desc ? `\n- Brand / Store Context: ${brief.business_desc}` : ""
+  }${
+    brief.comparison_table_idea
+      ? `\n- Required Comparison Table Focus: ${brief.comparison_table_idea}`
+      : ""
+  }${
+    brief.answer_block_focus
+      ? `\n- Opening Direct Answer Focus: ${brief.answer_block_focus}`
+      : ""
   }
 ${
     brief.referenceContext

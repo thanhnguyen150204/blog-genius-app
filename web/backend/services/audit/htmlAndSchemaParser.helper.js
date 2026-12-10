@@ -423,17 +423,11 @@ export const compileDraftToHtml = ({
     !cleanBodyHtml.includes(String(postData.featuredImage))
       ? `<img src="${escapeHtml(postData.featuredImage)}" alt="${escapeHtml(
           postData.imageAlt || ""
-        )}" width="1200" height="675" />`
+        )}" />`
       : "";
   const bodyHtml = [featuredImageAuditHtml, cleanBodyHtml]
     .filter(Boolean)
     .join("\n");
-  // Mirror Shopify Storefront theme rendering (which wraps article.title in a single <h1>)
-  // only in Draft Audit HTML when body blocks do not already emit an <h1>.
-  const auditH1Html =
-    articleTitle && !/<h1[\s>]/i.test(bodyHtml)
-      ? `<h1>${escapeHtml(articleTitle)}</h1>`
-      : "";
 
   const html = `<!doctype html>
 <html lang="${escapeHtml(postData.language || "en")}">
@@ -470,7 +464,6 @@ export const compileDraftToHtml = ({
 <body>
   <main>
     <article>
-      ${auditH1Html}
       ${
         hasRealAuthor
           ? resolvedAuthorUrl
