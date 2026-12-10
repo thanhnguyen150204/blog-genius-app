@@ -70,14 +70,20 @@ router.post("/generate-title", async (req, res, next) => {
 
 router.post("/generate-outline", async (req, res, next) => {
   try {
-    const { brief } = req.body;
-    if (!brief || !brief.keyword) {
+    const { brief } = req.body || {};
+    const hasTopic = Boolean(
+      brief && (brief.keyword || brief.primary_keyword || brief.title)
+    );
+    if (!hasTopic) {
       return res.status(400).json({
         success: false,
-        error: "Brief payload with primary keyword is required.",
+        error: "Brief payload with primary keyword or title is required.",
       });
     }
-    const outline = await generateOutlineService(brief);
+    const outline = await generateOutlineService({
+      ...brief,
+      keyword: brief.keyword || brief.primary_keyword || brief.title,
+    });
     return res.status(200).json({
       success: true,
       outline,

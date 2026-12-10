@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Modal, Text, BlockStack, Spinner, Banner } from "@shopify/polaris";
+import { Modal, Text, BlockStack, Spinner, Badge, InlineStack } from "@shopify/polaris";
 import Quill from "quill";
 import "quill/dist/quill.snow.css";
+
+function escapeHtml(str = "") {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 function sanitizeHtml(html) {
   if (!html) return "";
@@ -28,22 +36,6 @@ function convertTextToHtml(text) {
   let html = "";
   let inList = false;
 
-  const knownHeadingsH2 = [
-    "Data-backed drivers: climate volatility, stricter safety standards, and time-poor parenting",
-    "Skin-Safe, Sustainable Materials That Dominate 2026 Collections",
-    "Smart Textiles Enter Daily Wear: Sensible Upgrades, Not Gimmicks",
-    "Postpartum-Ready Fits and Nursing-First Design That Look Polished",
-    "Coordinated Capsule Wardrobes for Mother and Baby That Cut Morning Stress",
-    "Safety and Compliance: Non-Negotiables in Mother and Baby Apparel",
-    "Inclusive, Adaptive, and Gender-Neutral—Without Losing Personality",
-    "Smarter Shopping for 2026: Rent, Resale, and Care to Maximize Value",
-    "FAQs: Clear Answers to 2026 Mother and Baby Fashion Questions",
-    "What “very good” means in practical terms: accuracy, speed, breadth, cost",
-    "Where Chat GPT reliably excels today: patterns and task archetypes",
-    "How to measure value: outcome-based benchmarks over hype",
-    "Writing and editing: clarity passes, tone shifts, and structure fixes",
-  ];
-
   lines.forEach((line) => {
     const trimmed = line.trim();
     if (!trimmed) {
@@ -55,18 +47,18 @@ function convertTextToHtml(text) {
     }
 
     const isH1 =
-      trimmed.toLowerCase().startsWith("heading 1:") ||
-      trimmed.startsWith("# ") ||
-      trimmed.startsWith("2026’s Big Shift:") ||
-      trimmed.startsWith("The case for Chat GPT:");
+      /^heading\s*1\s*:/i.test(trimmed) ||
+      /^h1\s*:/i.test(trimmed) ||
+      trimmed.startsWith("# ");
 
     const isH2 =
-      trimmed.toLowerCase().startsWith("heading 2:") ||
-      trimmed.startsWith("## ") ||
-      knownHeadingsH2.some((h) => trimmed.toLowerCase().startsWith(h.toLowerCase()));
+      /^heading\s*2\s*:/i.test(trimmed) ||
+      /^h2\s*:/i.test(trimmed) ||
+      trimmed.startsWith("## ");
 
     const isH3 =
-      trimmed.toLowerCase().startsWith("heading 3:") ||
+      /^heading\s*3\s*:/i.test(trimmed) ||
+      /^h3\s*:/i.test(trimmed) ||
       trimmed.startsWith("### ");
 
     if (isH1) {
@@ -74,32 +66,31 @@ function convertTextToHtml(text) {
         html += "</ul>";
         inList = false;
       }
-      const title = trimmed.replace(/^(heading 1:\s*|#\s*)/i, "").trim();
-      html += `<h1>${title}</h1>`;
+      const title = trimmed.replace(/^(?:heading\s*1\s*:|h1\s*:|#)\s*/i, "").trim();
+      html += `<h1>${escapeHtml(title)}</h1>`;
     } else if (isH2) {
       if (inList) {
         html += "</ul>";
         inList = false;
       }
-      const title = trimmed.replace(/^(heading 2:\s*|##\s*)/i, "").trim();
-      html += `<h2>${title}</h2>`;
+      const title = trimmed.replace(/^(?:heading\s*2\s*:|h2\s*:|##)\s*/i, "").trim();
+      html += `<h2>${escapeHtml(title)}</h2>`;
     } else if (isH3) {
       if (inList) {
         html += "</ul>";
         inList = false;
       }
-      const title = trimmed.replace(/^(heading 3:\s*|###\s*)/i, "").trim();
-      html += `<h3>${title}</h3>`;
+      const title = trimmed.replace(/^(?:heading\s*3\s*:|h3\s*:|###)\s*/i, "").trim();
+      html += `<h3>${escapeHtml(title)}</h3>`;
     } else {
       if (!inList) {
         html += "<ul>";
         inList = true;
       }
-      // Strip leading bullet characters so Quill won't produce duplicate bullet dots
       const item = trimmed
         .replace(/^(\s*(&bull;|&#8226;|&#x2022;|[•\-\*\u2022\u25E6\u25AA\u25CF\u2013\u2014])\s*)+/gi, "")
         .trim();
-      html += `<li>${item}</li>`;
+      html += `<li>${escapeHtml(item)}</li>`;
     }
   });
 
@@ -125,6 +116,7 @@ export function OutlineModal({
   const quillInstanceRef = useRef(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [validationError, setValidationError] = useState("");
+  const [outlineProgress, setOutlineProgress] = useState(0);
 
   useEffect(() => {
     if (!open) {
@@ -140,10 +132,10 @@ export function OutlineModal({
 
         const quill = new Quill(editorContainerRef.current, {
           theme: "snow",
-          placeholder: "Enter your article outline, headings, and bullet points...",
+          placeholder: "Enter your article outline (H2 sections, H3 subpoints, and FAQ questions)...",
           modules: {
             toolbar: [
-              [{ header: [1, 2, 3, false] }],
+              [{ header: [2, 3, false] }],
               [{ list: "bullet" }],
             ],
           },
@@ -161,15 +153,19 @@ export function OutlineModal({
     return () => {
       clearTimeout(timer);
     };
-  }, [open, outlineContent]);
-
-  const [outlineProgress, setOutlineProgress] = useState(0);
+  }, [open]);
 
   const handleGenerateAiOutline = async () => {
-    const rawKeywords = Array.isArray(keywords) ? keywords.join(", ") : (keywords || "");
+    const kwList = Array.isArray(keywords)
+      ? keywords.map((s) => String(s).trim()).filter(Boolean)
+      : String(keywords || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
     const cleanTitle = (postTitle || "").trim();
-    const cleanKeywords = rawKeywords.trim();
-    if (!cleanTitle || !cleanKeywords) {
+    const primaryKw = (briefContext?.primary_keyword || kwList[0] || "").trim();
+
+    if (!cleanTitle || !primaryKw) {
       setValidationError("Please enter both Post Title and Keywords to generate outline.");
       if (onValidationError) onValidationError();
       return;
@@ -180,20 +176,22 @@ export function OutlineModal({
     if (onGeneratingProgress) onGeneratingProgress(true, 15, "Connecting to AI outline engine...");
 
     try {
+      const secondaryKws = kwList.filter(
+        (k) => k.toLowerCase() !== primaryKw.toLowerCase()
+      );
       const response = await fetch("/api/ai/generate-outline", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           brief: {
-            keyword: cleanTitle,
-            primary_keyword: briefContext?.primary_keyword || cleanTitle,
-            secondary_keywords: Array.isArray(keywords)
-              ? keywords
-              : cleanKeywords
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
+            title: cleanTitle,
+            h1_title: cleanTitle,
+            keyword: primaryKw,
+            primary_keyword: primaryKw,
+            secondary_keywords: secondaryKws,
             search_intent: briefContext?.search_intent || "Informational",
+            recommended_content_type:
+              briefContext?.recommended_content_type || "Informational",
             target_audience: briefContext?.target_audience || "General Readers",
             tone_of_voice: briefContext?.tone_of_voice || "Professional & Informative",
             writing_style: briefContext?.writing_style || "Informative",
@@ -201,19 +199,22 @@ export function OutlineModal({
             language: briefContext?.language || "English(US)",
             business_desc: briefContext?.business_desc || "",
             target_word_count: briefContext?.target_word_count || 1800,
+            faq_questions: Array.isArray(briefContext?.faq_questions)
+              ? briefContext.faq_questions
+              : [],
             referenceContext: briefContext?.referenceContext || "",
           },
         }),
       });
 
       setOutlineProgress(75);
-      if (onGeneratingProgress) onGeneratingProgress(true, 75, "Structuring headings and SEO hierarchy...");
+      if (onGeneratingProgress) onGeneratingProgress(true, 75, "Structuring H1/H2/H3 SEO hierarchy...");
 
       const text = await response.text();
       let data = {};
       try {
         data = JSON.parse(text);
-      } catch (e) {
+      } catch {
         throw new Error(text || "Unable to connect to the server. Please try again.");
       }
       if (!response.ok || !data.success) {
@@ -224,16 +225,19 @@ export function OutlineModal({
       let generatedHtml = "";
 
       outlineArray.forEach((item) => {
-        const levelTag = item.level ? item.level.toLowerCase() : "h2";
-        generatedHtml += `<${levelTag}>${item.title}</${levelTag}>`;
-        if (item.description) {
-          generatedHtml += `<ul><li>${item.description}</li></ul>`;
-        }
+        const rawLvl = String(item.level || "h2").toLowerCase();
+        // Post Title is already H1; keep outline clean as H2 -> H3 tree
+        if (rawLvl === "h1") return;
+        const levelTag = rawLvl === "h3" ? "h3" : "h2";
+        const headingText = String(item.title || "").trim();
+        if (!headingText) return;
+        generatedHtml += `<${levelTag}>${escapeHtml(headingText)}</${levelTag}>`;
       });
 
       const cleanHtml = sanitizeHtml(generatedHtml);
 
       if (quillInstanceRef.current) {
+        quillInstanceRef.current.setText("");
         quillInstanceRef.current.clipboard.dangerouslyPasteHTML(cleanHtml);
       }
       if (onSave) {
@@ -285,16 +289,26 @@ export function OutlineModal({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
               marginBottom: "4px",
             }}
           >
-            <Text variant="bodySm" fontWeight="medium" as="label">
-              Outline
-            </Text>
+            <InlineStack gap="200" blockAlign="center">
+              <Text variant="bodySm" fontWeight="medium" as="label">
+                Outline (H2 → H3 • Post title is H1)
+              </Text>
+              {briefContext?.hasBrief && (
+                <Badge tone="success">Grounded from Content Brief</Badge>
+              )}
+            </InlineStack>
 
             {isGenerating ? (
-              <div style={{ display: "flex", alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <Spinner size="small" />
+                <Text variant="bodyXs" tone="subdued">
+                  {outlineProgress > 0 ? `${outlineProgress}%` : "Generating..."}
+                </Text>
               </div>
             ) : (
               <button
@@ -313,7 +327,11 @@ export function OutlineModal({
                   gap: "4px",
                 }}
               >
-                <span>Generate outline</span>
+                <span>
+                  {briefContext?.hasBrief
+                    ? "Regenerate with AI (from Brief)"
+                    : "Generate outline"}
+                </span>
               </button>
             )}
           </div>
@@ -363,7 +381,7 @@ export function OutlineModal({
 
           <style>{`
             .Polaris-Modal-Dialog__Modal {
-              max-width: 680px !important;
+              max-width: 720px !important;
             }
             .outline-quill-wrapper {
               border-radius: 8px;
@@ -389,120 +407,100 @@ export function OutlineModal({
               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
             }
             .outline-quill-wrapper .ql-editor {
-              min-height: 320px;
-              max-height: 480px;
+              min-height: 340px;
+              max-height: 500px;
               overflow-y: auto;
-              line-height: 1.6;
-              color: #18181b;
-              padding: 18px 24px;
+              line-height: 1.5;
+              color: #111827;
+              padding: 18px 22px;
               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
-              font-size: 14.5px;
+              font-size: 14px;
             }
             .outline-quill-wrapper .ql-editor h1 {
-              font-size: 21px !important;
-              font-weight: 500 !important;
-              color: #18181b !important;
-              line-height: 1.35 !important;
-              margin-top: 20px !important;
-              margin-bottom: 8px !important;
-              letter-spacing: -0.015em;
+              font-size: 16px !important;
+              font-weight: 700 !important;
+              color: #111827 !important;
+              line-height: 1.45 !important;
+              margin-top: 0 !important;
+              margin-bottom: 10px !important;
+              padding-left: 0 !important;
             }
             .outline-quill-wrapper .ql-editor h2 {
-              font-size: 16px !important;
-              font-weight: 500 !important;
-              color: #27272a !important;
+              font-size: 15px !important;
+              font-weight: 700 !important;
+              color: #111827 !important;
               line-height: 1.45 !important;
               margin-top: 16px !important;
               margin-bottom: 6px !important;
-              letter-spacing: -0.01em;
+              padding-left: 0 !important;
             }
-            .outline-quill-wrapper .ql-editor h1:first-child,
-            .outline-quill-wrapper .ql-editor h2:first-child {
+            .outline-quill-wrapper .ql-editor h2:first-child,
+            .outline-quill-wrapper .ql-editor h1:first-child {
               margin-top: 0 !important;
             }
             .outline-quill-wrapper .ql-editor h3 {
-              font-size: 14.5px !important;
-              font-weight: 500 !important;
-              color: #3f3f46 !important;
-              line-height: 1.4 !important;
-              margin-top: 12px !important;
-              margin-bottom: 4px !important;
+              font-size: 14px !important;
+              font-weight: 400 !important;
+              color: #4b5563 !important;
+              line-height: 1.5 !important;
+              margin-top: 4px !important;
+              margin-bottom: 5px !important;
+              margin-left: 4px !important;
+              padding: 1px 0 1px 12px !important;
+              border-left: 2px solid #d4d4d8 !important;
             }
             .outline-quill-wrapper .ql-editor p {
               font-size: 14px !important;
               font-weight: 400 !important;
-              color: #3f3f46 !important;
-              line-height: 1.6 !important;
-              margin-top: 0 !important;
-              margin-bottom: 6px !important;
-              padding: 0 !important;
+              color: #4b5563 !important;
+              line-height: 1.5 !important;
+              margin-top: 3px !important;
+              margin-bottom: 5px !important;
+              margin-left: 4px !important;
+              padding: 1px 0 1px 12px !important;
+              border-left: 2px solid #e5e7eb !important;
             }
             .outline-quill-wrapper .ql-editor ol,
             .outline-quill-wrapper .ql-editor ul {
               list-style: none !important;
               list-style-type: none !important;
               padding-left: 0 !important;
-              margin-top: 6px !important;
-              margin-bottom: 16px !important;
+              margin-top: 3px !important;
+              margin-bottom: 8px !important;
             }
             .outline-quill-wrapper .ql-editor li {
               list-style: none !important;
               list-style-type: none !important;
               font-size: 14px !important;
               font-weight: 400 !important;
-              color: #3f3f46 !important;
-              line-height: 1.6 !important;
-              margin-bottom: 6px !important;
+              color: #4b5563 !important;
+              line-height: 1.5 !important;
+              margin-top: 4px !important;
+              margin-bottom: 5px !important;
+              margin-left: 4px !important;
+              padding: 1px 0 1px 12px !important;
+              border-left: 2px solid #d4d4d8 !important;
               position: relative !important;
-              padding-left: 1.5em !important;
             }
-            .outline-quill-wrapper .ql-editor li::marker {
+            .outline-quill-wrapper .ql-editor li::marker,
+            .outline-quill-wrapper .ql-editor li::before,
+            .outline-quill-wrapper .ql-editor li > .ql-ui,
+            .outline-quill-wrapper .ql-editor li[data-list="bullet"] > .ql-ui:before {
               content: "" !important;
               display: none !important;
-              font-size: 0 !important;
-            }
-            .outline-quill-wrapper .ql-editor li::before {
-              content: none !important;
-            }
-            .outline-quill-wrapper .ql-editor li > .ql-ui {
-              position: absolute !important;
-              left: 0 !important;
-              top: 0 !important;
-              width: 1.5em !important;
-              text-align: center !important;
-              pointer-events: none !important;
-            }
-            .outline-quill-wrapper .ql-editor li[data-list="bullet"] > .ql-ui:before {
-              content: "•" !important;
-              display: inline-block !important;
-              margin-left: 0 !important;
-              margin-right: 0 !important;
-              width: auto !important;
-              font-size: 16px !important;
-              line-height: 1.4 !important;
-              color: #3f3f46 !important;
-            }
-            .outline-quill-wrapper .ql-editor li[data-list="ordered"] > .ql-ui:before {
-              font-size: 14px !important;
-              line-height: 1.6 !important;
-              color: #3f3f46 !important;
             }
             .outline-quill-wrapper .ql-editor.ql-blank::before {
-              color: #a1a1aa;
+              color: #9ca3af;
               font-style: normal;
               font-size: 14px;
-              left: 24px;
+              left: 22px;
             }
             .outline-quill-wrapper .ql-snow .ql-picker.ql-header {
-              width: 130px;
+              width: 124px;
             }
             .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-label:not([data-value])::before,
             .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-item:not([data-value])::before {
               content: 'Paragraph' !important;
-            }
-            .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-label[data-value="1"]::before,
-            .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-item[data-value="1"]::before {
-              content: 'Heading 1' !important;
             }
             .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-label[data-value="2"]::before,
             .outline-quill-wrapper .ql-snow .ql-picker.ql-header .ql-picker-item[data-value="2"]::before {
