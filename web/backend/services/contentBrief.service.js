@@ -15,6 +15,7 @@ import {
   isSerperConfigured,
 } from "./researchGrounding.service.js";
 import { refineSearchIntent } from "./keywordResearch.service.js";
+import { logAiModelUsed } from "./geminiClient.service.js";
 
 const VALID_INTENTS = ["Informational", "Commercial", "Transactional", "Navigational"];
 const VALID_FUNNELS = ["TOFU", "MOFU", "BOFU"];
@@ -868,6 +869,7 @@ export async function generateGroundedContentBrief({
   shopDomain = null,
   provider: preferredProvider = null,
 }) {
+  const startedAt = Date.now();
   const isEn = String(language || "vi").toLowerCase().startsWith("en");
   const selected = Array.isArray(selected_keywords)
     ? selected_keywords.filter((s) => s?.keyword && String(s.keyword).trim())
@@ -924,6 +926,7 @@ export async function generateGroundedContentBrief({
   let synthesized = null;
   let briefProvider = "grounded_fallback";
   let llmProviderTag = "fallback";
+  let usedBriefModel = "deterministic";
 
   // Step 2: Synthesize strategic brief strictly grounded in extracted article evidence
   if (isResearchLlmConfigured()) {
@@ -1019,6 +1022,7 @@ ${paaText}`;
       if (parsed && parsed.primary_keyword && parsed.geo_blueprint) {
         synthesized = parsed;
         llmProviderTag = provider || "llm";
+        usedBriefModel = modelUsed || llmProviderTag;
         briefProvider = evidence.serperUsed
           ? `${modelUsed}+serper_cheerio_grounding`
           : `${modelUsed}+open_grounding`;
@@ -1109,7 +1113,7 @@ ${paaText}`;
       ? rawEeatPlan.internal_link_topics.map((t) => String(t || "").trim()).filter(Boolean)
       : storeInternalLinks;
 
-  return {
+  const briefResult = {
     primary_keyword: primaryKwFinal,
     secondary_keywords: Array.isArray(synthesized.secondary_keywords)
       ? synthesized.secondary_keywords.map((s) => String(s || "").trim()).filter(Boolean)
@@ -1187,4 +1191,10 @@ ${paaText}`;
       deep_extracted_sources_count: evidence.deepExtractedCount || 0,
     },
   };
+  logAiModelUsed("ContentBrief", {
+    provider: llmProviderTag,
+    model: usedBriefModel,
+    elapsedMs: Date.now() - startedAt,
+  });
+  return briefResult;
 }

@@ -4,6 +4,13 @@ import Account from "../model/account.model.js";
 
 const TOKEN_EXCHANGE_COOLDOWN_MS = 60 * 1000;
 const tokenExchangeCooldowns = new Map();
+const PLACEHOLDER_SHOP_DOMAINS = new Set([
+  "quickstart-test-store.myshopify.com",
+  "store.myshopify.com",
+  "yourstore.myshopify.com",
+]);
+const isPlaceholderShop = (domain) =>
+  !domain || PLACEHOLDER_SHOP_DOMAINS.has(domain);
 
 export const normalizeShopDomain = (input) => {
   if (!input || typeof input !== "string") return null;
@@ -49,8 +56,17 @@ export const extractShopDomainFromRequest = (req) => {
         const appDecoded = jwt.verify(rawToken, appJwtSecret);
         if (appDecoded?.account_id) {
           appAccountId = appDecoded.account_id;
-          if (appDecoded.shopDomain) {
-            shopDomain = normalizeShopDomain(appDecoded.shopDomain);
+          const decodedShop = normalizeShopDomain(appDecoded.shopDomain);
+          const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
+          if (
+            decodedShop &&
+            !(
+              process.env.NODE_ENV !== "production" &&
+              isPlaceholderShop(decodedShop) &&
+              !isPlaceholderShop(devShop)
+            )
+          ) {
+            shopDomain = decodedShop;
           }
           handled = true;
         }
@@ -177,8 +193,18 @@ export const verifyShopifySession = async (req, res, next) => {
     let linkedAccount = null;
     if (appAccountId) {
       linkedAccount = await Account.findById(appAccountId);
-      if (!shopDomain && linkedAccount?.shopDomain) {
-        shopDomain = normalizeShopDomain(linkedAccount.shopDomain);
+      const accountShop = normalizeShopDomain(linkedAccount?.shopDomain);
+      const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
+      if (
+        !shopDomain &&
+        accountShop &&
+        !(
+          process.env.NODE_ENV !== "production" &&
+          isPlaceholderShop(accountShop) &&
+          !isPlaceholderShop(devShop)
+        )
+      ) {
+        shopDomain = accountShop;
       }
     }
 

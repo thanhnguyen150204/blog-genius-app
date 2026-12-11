@@ -48,7 +48,11 @@ api_version = "2026-10"
   topics = [ "app/scopes_update" ]
 
 [auth]
-redirect_urls = [ "https://example.com/api/auth" ]
+redirect_urls = [
+  "https://example.com/api/auth",
+  "https://example.com/api/auth/callback",
+  "https://example.com/api/auth/shopify/callback"
+]
 
 [build]
 include_config_on_deploy = true

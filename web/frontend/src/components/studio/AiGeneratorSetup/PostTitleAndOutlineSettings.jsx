@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   BlockStack,
   InlineStack,
@@ -92,26 +92,36 @@ export function PostTitleAndOutlineSettings({
   const [isOutlineGenerating, setIsOutlineGenerating] = useState(false);
   const [outlineGenProgress, setOutlineGenProgress] = useState(10);
   const [outlineGenStep, setOutlineGenStep] = useState("Step 1/3: Analyzing topic & outline...");
-  const [outlineText, setOutlineText] = useState(
-    typeof outline === "string"
-      ? outline
-      : Array.isArray(outline) && outline.length > 0
-      ? outline
-          .map((o) => {
-            const level = o.level || (o.type === "heading" ? o.level : "");
-            const prefix =
-              level === "h1"
-                ? "Heading 1: "
-                : level === "h2"
-                ? "Heading 2: "
-                : level === "h3"
-                ? "Heading 3: "
-                : "";
-            return `${prefix}${o.title || o.text || ""}`;
-          })
-          .join("\n")
-      : ""
-  );
+  const formatOutlineProp = (val) => {
+    if (typeof val === "string") return val;
+    if (Array.isArray(val) && val.length > 0) {
+      return val
+        .map((o) => {
+          const level = o.level || (o.type === "heading" ? o.level : "");
+          const prefix =
+            level === "h1"
+              ? "Heading 1: "
+              : level === "h2"
+              ? "Heading 2: "
+              : level === "h3"
+              ? "Heading 3: "
+              : "";
+          return `${prefix}${o.title || o.text || ""}`;
+        })
+        .join("\n");
+    }
+    return "";
+  };
+
+  const [outlineText, setOutlineText] = useState(() => formatOutlineProp(outline));
+
+  // Keep local outlineText synced when parent updates or resets outline
+  useEffect(() => {
+    const next = formatOutlineProp(outline);
+    if (next !== outlineText) {
+      setOutlineText(next);
+    }
+  }, [outline]);
 
   const [isInputFocused, setIsInputFocused] = useState(false);
   const fileInputRef = useRef(null);
@@ -307,7 +317,11 @@ export function PostTitleAndOutlineSettings({
         fullWidth
         onClick={() => setIsOutlineModalOpen(true)}
       >
-        {hasOutline ? "Added outline" : "Add outline"}
+        {hasOutline
+          ? briefContext?.hasBrief
+            ? "Edit outline (From Content Brief)"
+            : "Added outline"
+          : "Add outline"}
       </Button>
 
       <BlockStack gap="300">

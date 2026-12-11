@@ -64,6 +64,7 @@ export function ScratchBuilderView({
     visibilityTime: initialPost?.visibilityTime || "12:00 PM",
     visibilityTimezone: initialPost?.visibilityTimezone || "GMT+7",
     featuredImage: initialPost?.featuredImage || null,
+    featuredImagePrompt: initialPost?.featuredImagePrompt || "",
     imageFallbackUrl: initialPost?.imageFallbackUrl || null,
     imageAlt: initialPost?.imageAlt || "",
     imageScope: "All devices",
@@ -680,6 +681,36 @@ export function ScratchBuilderView({
     pushHistory(postData, updated);
   };
 
+  const handleReorderBlock = (fromIndex, toIndex) => {
+    if (
+      fromIndex === null ||
+      fromIndex === undefined ||
+      toIndex === null ||
+      toIndex === undefined ||
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      fromIndex >= blocks.length ||
+      toIndex < 0 ||
+      toIndex >= blocks.length
+    ) {
+      return;
+    }
+    const updated = [...blocks];
+    const [moved] = updated.splice(fromIndex, 1);
+    updated.splice(toIndex, 0, moved);
+    setBlocks(updated);
+    pushHistory(postData, updated);
+    if (selectedBlockIndex === fromIndex) {
+      setSelectedBlockIndex(toIndex);
+    } else if (selectedBlockIndex !== null) {
+      if (fromIndex < selectedBlockIndex && toIndex >= selectedBlockIndex) {
+        setSelectedBlockIndex(selectedBlockIndex - 1);
+      } else if (fromIndex > selectedBlockIndex && toIndex <= selectedBlockIndex) {
+        setSelectedBlockIndex(selectedBlockIndex + 1);
+      }
+    }
+  };
+
   const handleToggleStatus = () => {
     const nextStatus = postData.status === "Published" ? "Draft" : "Published";
     handlePostDataChange({ status: nextStatus });
@@ -1117,6 +1148,7 @@ export function ScratchBuilderView({
           onDuplicateBlock={handleDuplicateBlock}
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
+          onReorderBlock={handleReorderBlock}
           onOpenLibraryModal={(target) => openLibraryModalFor(target || "featured")}
           onOpenAiImageModal={(target) => openAiModalFor(target || "featured")}
           viewport={viewport}
@@ -1150,6 +1182,8 @@ export function ScratchBuilderView({
         onSelectImage={handleSelectImageFromModal}
         isAiMode={true}
         postTitle={postData.title}
+        featuredImagePrompt={postData.featuredImagePrompt}
+        imageAltText={postData.imageAlt}
         currentImageUrl={postData.featuredImage}
       />
     </div>

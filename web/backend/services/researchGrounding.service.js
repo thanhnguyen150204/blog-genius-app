@@ -7,7 +7,7 @@ import {
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-const DEFAULT_OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o"];
+const DEFAULT_OPENAI_MODELS = ["gpt-6.2-sol"];
 const OPENAI_COOLDOWN_MS = 60_000;
 const openAiModelCooldownUntil = new Map();
 
@@ -155,7 +155,7 @@ export async function callOpenAiJson({
   let lastError = null;
 
   for (const model of activeModels) {
-    const isReasoningModel = /^o[134](?:-|$)/i.test(model);
+    const isReasoningModel = /^(?:o[134]|gpt-5|gpt-6)(?:[.-]|$)/i.test(model);
     const messages = [];
     if (systemInstruction) {
       messages.push({
@@ -187,7 +187,9 @@ export async function callOpenAiJson({
           messages,
           response_format: responseFormat,
         };
-        if (!isReasoningModel && temperature !== undefined) {
+        if (isReasoningModel) {
+          body.reasoning_effort = "low";
+        } else if (temperature !== undefined) {
           body.temperature = temperature;
         }
 
@@ -198,7 +200,7 @@ export async function callOpenAiJson({
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(isReasoningModel ? Math.max(timeoutMs, 30000) : timeoutMs),
         });
 
         const data = await res.json().catch(() => ({}));
@@ -283,7 +285,6 @@ export async function callResearchLlmJson({
       });
     } catch (err) {
       lastError = err;
-      console.warn(`[ResearchLlm] Provider "${provider}" failed (${err.message}), trying fallback if available.`);
     }
   }
 

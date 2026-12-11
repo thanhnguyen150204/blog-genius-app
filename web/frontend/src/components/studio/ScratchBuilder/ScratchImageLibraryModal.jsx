@@ -12,6 +12,8 @@ export function ScratchImageLibraryModal({
   onSelectImage,
   isAiMode = false,
   postTitle = "",
+  featuredImagePrompt = "",
+  imageAltText = "",
   currentImageUrl = "",
 }) {
   const [images, setImages] = useState([]);
@@ -22,13 +24,15 @@ export function ScratchImageLibraryModal({
   useEffect(() => {
     if (open) {
       setImages(getImageLibrary());
-      if (postTitle) {
+      if (featuredImagePrompt && featuredImagePrompt.trim()) {
+        setAiPrompt(featuredImagePrompt.trim());
+      } else if (postTitle) {
         setAiPrompt(postTitle);
       } else if (!aiPrompt) {
         setAiPrompt("Modern minimalist product photography in natural light");
       }
     }
-  }, [open, postTitle]);
+  }, [open, postTitle, featuredImagePrompt]);
 
   const handleGenerateAi = async () => {
     setIsGenerating(true);
@@ -43,6 +47,8 @@ export function ScratchImageLibraryModal({
         body: JSON.stringify({
           title: postTitle,
           prompt: aiPrompt,
+          featuredImagePrompt: featuredImagePrompt || aiPrompt,
+          imageAltText,
           excludeUrls,
         }),
       });

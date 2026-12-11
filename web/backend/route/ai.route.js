@@ -70,14 +70,20 @@ router.post("/generate-title", async (req, res, next) => {
 
 router.post("/generate-outline", async (req, res, next) => {
   try {
-    const { brief } = req.body;
-    if (!brief || !brief.keyword) {
+    const { brief } = req.body || {};
+    const hasTopic = Boolean(
+      brief && (brief.keyword || brief.primary_keyword || brief.title)
+    );
+    if (!hasTopic) {
       return res.status(400).json({
         success: false,
-        error: "Brief payload with primary keyword is required.",
+        error: "Brief payload with primary keyword or title is required.",
       });
     }
-    const outline = await generateOutlineService(brief);
+    const outline = await generateOutlineService({
+      ...brief,
+      keyword: brief.keyword || brief.primary_keyword || brief.title,
+    });
     return res.status(200).json({
       success: true,
       outline,
@@ -107,9 +113,11 @@ router.post("/generate-article", async (req, res, next) => {
       success: true,
       blocks: result.blocks,
       totalSections: result.totalSections,
+      autoMetaDescription: result.autoMetaDescription || "",
       featuredImage: result.featuredImage,
       imageFallbackUrl: result.imageFallbackUrl,
       imagePrompt: result.imagePrompt,
+      imageAltText: result.imageAltText || "",
     });
   } catch (error) {
     next(error);
@@ -118,11 +126,22 @@ router.post("/generate-article", async (req, res, next) => {
 
 router.post("/generate-featured-image", async (req, res, next) => {
   try {
-    const { title, keyword, prompt, excludeUrls } = req.body;
+    const {
+      title,
+      keyword,
+      prompt,
+      featuredImagePrompt,
+      imageAltText,
+      mediaRecommendations,
+      excludeUrls,
+    } = req.body || {};
     const result = await generateFeaturedImageService({
       title,
       keyword,
       userPrompt: prompt,
+      featuredImagePrompt,
+      imageAltText,
+      mediaRecommendations,
       excludeUrls,
     });
     return res.status(200).json({

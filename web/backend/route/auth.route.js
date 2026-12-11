@@ -12,12 +12,88 @@ const router = Router();
 const getJwtSecret = () => process.env.JWT_ACCESS_SECRET || "default_jwt_secret";
 const isRealShopifyToken = (token) =>
     Boolean(token && token !== "dev_mock_access_token");
+const PLACEHOLDER_SHOP_DOMAINS = new Set([
+    "quickstart-test-store.myshopify.com",
+    "store.myshopify.com",
+    "yourstore.myshopify.com",
+]);
+const isPlaceholderShop = (domain) =>
+    !domain || PLACEHOLDER_SHOP_DOMAINS.has(domain);
+
+const normalizeBaseUrl = (raw) => {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim().replace(/\/$/, "");
+    if (!trimmed) return null;
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+};
+
+const isLocalhostUrl = (urlStr) => {
+    if (!urlStr) return true;
+    try {
+        const { hostname } = new URL(urlStr);
+        return (
+            hostname === "localhost" ||
+            hostname === "127.0.0.1" ||
+            hostname === "0.0.0.0"
+        );
+    } catch {
+        return true;
+    }
+};
+
+const resolvePublicOAuthBase = () => {
+    const candidates = [
+        process.env.BACKEND_URL,
+        process.env.SHOPIFY_APP_URL,
+        process.env.APP_URL,
+        process.env.HOST,
+    ];
+    for (const candidate of candidates) {
+        const normalized = normalizeBaseUrl(candidate);
+        if (
+            normalized &&
+            !isLocalhostUrl(normalized) &&
+            !normalized.includes("example.com")
+        ) {
+            return normalized;
+        }
+    }
+    return null;
+};
+
+const getRequestOrigin = (req) => {
+    if (!req) return "";
+    const proto = String(
+        req.headers?.["x-forwarded-proto"] || req.protocol || "http"
+    )
+        .split(",")[0]
+        .trim();
+    const host = String(
+        req.headers?.["x-forwarded-host"] || req.get?.("host") || ""
+    )
+        .split(",")[0]
+        .trim();
+    return host ? `${proto}://${host}` : "";
+};
 
 
 async function syncAccountShopifyToken(account, requestedShopDomain) {
-    const targetDomain = normalizeShopDomain(
-        requestedShopDomain || account.shopDomain || process.env.DEV_SHOP_DOMAIN
-    );
+    const hasRealAccountToken = isRealShopifyToken(account.shopifyAccessToken);
+    const normalizedRequested = normalizeShopDomain(requestedShopDomain);
+    const normalizedAccount = normalizeShopDomain(account.shopDomain);
+    const normalizedDevEnv = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
+
+    // Prefer current DEV_SHOP_DOMAIN over a stale/placeholder shopDomain on unconnected accounts
+    const targetDomain =
+        (!isPlaceholderShop(normalizedRequested) ? normalizedRequested : null) ||
+        (hasRealAccountToken && !isPlaceholderShop(normalizedAccount)
+            ? normalizedAccount
+            : null) ||
+        (!isPlaceholderShop(normalizedDevEnv) ? normalizedDevEnv : null) ||
+        (!isPlaceholderShop(normalizedAccount) ? normalizedAccount : null) ||
+        normalizedRequested ||
+        normalizedAccount ||
+        normalizedDevEnv;
 
     if (!targetDomain) {
         return {
@@ -86,7 +162,7 @@ async function syncAccountShopifyToken(account, requestedShopDomain) {
         };
     }
 
-    if (!account.shopDomain && targetDomain) {
+    if (targetDomain && account.shopDomain !== targetDomain && !hasRealAccountToken) {
         account.shopDomain = targetDomain;
         await account.save();
     }
@@ -99,7 +175,7 @@ async function syncAccountShopifyToken(account, requestedShopDomain) {
     };
 }
 
-function buildAuthPayload(account, profile, syncResult) {
+function buildAuthPayload(account, profile, syncResult, req = null) {
     const token = jwt.sign(
         {
             account_id: account._id,
@@ -111,8 +187,21 @@ function buildAuthPayload(account, profile, syncResult) {
         { expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || "7d" }
     );
 
+    const requestOrigin = req?.headers?.origin || getRequestOrigin(req);
+    const isLocalDev =
+        process.env.NODE_ENV !== "production" && isLocalhostUrl(requestOrigin);
+    const hasPublicOAuthBase = Boolean(resolvePublicOAuthBase());
+    const shouldAutoRedirectOAuth =
+        !syncResult.shopifyConnected &&
+        Boolean(syncResult.shopDomain) &&
+        (process.env.FORCE_SHOPIFY_OAUTH === "true" ||
+            (!isLocalDev &&
+                (process.env.NODE_ENV === "production" || hasPublicOAuthBase)));
+
     const shopifyOAuthUrl =
-        !syncResult.shopifyConnected && syncResult.shopDomain
+        !syncResult.shopifyConnected &&
+        syncResult.shopDomain &&
+        (hasPublicOAuthBase || process.env.NODE_ENV === "production")
             ? `/api/auth/shopify?shop=${encodeURIComponent(
                   syncResult.shopDomain
               )}&accountId=${account._id}`
@@ -133,7 +222,7 @@ function buildAuthPayload(account, profile, syncResult) {
             shopifyConnected: syncResult.shopifyConnected,
         },
         shopifyConnected: syncResult.shopifyConnected,
-        requireShopifyOAuth: Boolean(shopifyOAuthUrl),
+        requireShopifyOAuth: shouldAutoRedirectOAuth && Boolean(shopifyOAuthUrl),
         shopifyOAuthUrl,
     };
 }
@@ -181,7 +270,7 @@ router.post("/register", async (req, res) => {
             account,
             shopDomain || req.headers["x-shop-domain"]
         );
-        const payload = buildAuthPayload(account, profile, syncResult);
+        const payload = buildAuthPayload(account, profile, syncResult, req);
 
         res.status(200).json({
             success: true,
@@ -233,7 +322,7 @@ router.post("/login", async (req, res) => {
             account,
             shopDomain || req.headers["x-shop-domain"]
         );
-        const payload = buildAuthPayload(account, profile, syncResult);
+        const payload = buildAuthPayload(account, profile, syncResult, req);
 
         res.status(200).json({
             success: true,
@@ -268,7 +357,7 @@ router.get("/me", async (req, res) => {
             account,
             req.headers["x-shop-domain"]
         );
-        const payload = buildAuthPayload(account, profile, syncResult);
+        const payload = buildAuthPayload(account, profile, syncResult, req);
 
         res.status(200).json({
             success: true,
@@ -287,9 +376,13 @@ router.get("/me", async (req, res) => {
  * Initiates standalone Shopify OAuth (Authorization Code Grant) outside Shopify Admin
  */
 router.get("/shopify", (req, res) => {
-    const shopDomain = normalizeShopDomain(
-        req.query.shop || process.env.DEV_SHOP_DOMAIN
-    );
+    const requestedShop = normalizeShopDomain(req.query.shop);
+    const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
+    const shopDomain =
+        (!isPlaceholderShop(requestedShop) ? requestedShop : null) ||
+        (!isPlaceholderShop(devShop) ? devShop : null) ||
+        requestedShop ||
+        devShop;
     const clientId = process.env.SHOPIFY_API_KEY;
     const scopes =
         process.env.SCOPES ||
@@ -314,10 +407,10 @@ router.get("/shopify", (req, res) => {
             ? req.query.redirect
             : "/";
 
+    const requestOrigin = getRequestOrigin(req);
+
     const frontendOrigin =
-        process.env.FRONTEND_URL ||
-        req.headers.origin ||
-        `${req.protocol}://${req.get("host")}`;
+        process.env.FRONTEND_URL || req.headers.origin || requestOrigin;
 
     const state = jwt.sign(
         {
@@ -331,10 +424,7 @@ router.get("/shopify", (req, res) => {
         { expiresIn: "10m" }
     );
 
-    const backendBase =
-        process.env.BACKEND_URL ||
-        process.env.HOST ||
-        `${req.protocol}://${req.get("host")}`;
+    const backendBase = resolvePublicOAuthBase() || requestOrigin;
     const redirectUri = `${backendBase.replace(/\/$/, "")}/api/auth/shopify/callback`;
 
     const authUrl =
@@ -450,13 +540,11 @@ router.get("/shopify/callback", async (req, res) => {
         const frontendBase = (
             process.env.FRONTEND_URL ||
             decodedState.frontendOrigin ||
-            "http://localhost:5173"
+            "http://localhost:8002"
         ).replace(/\/$/, "");
         const redirectPath = decodedState.redirect || "/";
         return res.redirect(
-            `${frontendBase}${redirectPath}?shop=${encodeURIComponent(
-                shopDomain
-            )}&shopifyConnected=1`
+            `${frontendBase}${redirectPath}?standalone=true&shopifyConnected=1`
         );
     } catch (error) {
         console.error("[ShopifyOAuthCallback] Error:", error);
