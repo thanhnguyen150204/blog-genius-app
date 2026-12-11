@@ -51,7 +51,7 @@ CRITICAL QUALITY, SEO & GEO RULES:
 2. NO COMPETITOR PROMOTION: When extracting price ranges, specs, or benchmarks from third-party retailer/marketplace listings (e.g., Điện máy XANH, CellphoneS, FPT Shop, Shopee, Lazada, Amazon, BestBuy), frame them neutrally as general market reference ranges — NEVER write a talking point that promotes or tells readers to buy from a competitor store.
 3. EXACT SOURCE BLOCK ATTRIBUTION: Inspect each delimited === [Sx] === block ("Extracted Real Article Content" and "Google Snippet"). Whenever a talking point states ANY real spec, number, model, benchmark, or factual finding from [Sx], set "evidence_type": "grounded_citation" and set "source_id" to that EXACT block ID (e.g. "S2"). Keep each "grounded_citation" bullet anchored to ONE single [Sx] block — NEVER merge numbers from two different [Sx] blocks into the same bullet, and double-check every figure literally appears inside THAT single [Sx] block. If a source lists multiple product models, strictly bind each spec ONLY to the exact product model named in that same source sentence — NEVER mix specs across models!
 4. QUALITATIVE GUIDELINES WHEN STATS ARE ABSENT: If no source block supports a sub-point with concrete numbers, write crisp qualitative strategic guidance with "evidence_type": "expert_guideline" and "source_id": null (zero guessed numbers).
-5. KEY TALKING POINTS: Provide 4 well-structured "key_talking_points" (prefer 2+ grounded citations when [Sx] contains real facts/specs, plus 1-2 practical E-E-A-T editorial strategy points).
+5. KEY TALKING POINTS (REQUIRED, NEVER EMPTY): Provide exactly 4 well-structured objects inside "key_talking_points": [{"point": "...", "evidence_type": "grounded_citation | expert_guideline", "source_id": "S1 | null"}] (prefer 2+ grounded citations when [Sx] contains real facts/specs, plus 1-2 practical E-E-A-T editorial strategy points).
 6. GOOGLE TITLE LINK, SNIPPET, EXCERPT & VISUAL ASSETS ("seo_meta", "excerpt", "featured_image_prompt"):
    - "seo_title": 32-52 characters (strictly <= 52 chars so Shopify ' - StoreName' stays under 600px), primary keyword naturally placed early, zero keyword stuffing.
    - "h1_title": 35-65 characters (<= 70 max), aligned in topic/wording with "seo_title" so Google preserves the Title Link.
@@ -60,13 +60,14 @@ CRITICAL QUALITY, SEO & GEO RULES:
    - "image_alt_text": <= 125 chars, descriptive real-world scene alt text without keyword stuffing.
    - "excerpt": 90-180 chars, crisp 1-2 sentence editorial blog summary for Shopify article cards.
    - "featured_image_prompt": <= 180 chars in concise visual English describing a clean 16:9 photorealistic editorial hero image matching the topic, with NO text/watermarks/logos.
-7. GEO STRUCTURE, PRINCETON SIGNALS & SXO ("geo_blueprint", "princeton_geo_signals", "suggested_cta" - arXiv:2311.09735 & Google AI Optimization Guide):
+7. AUDIENCE, GEO STRUCTURE, PRINCETON SIGNALS & SXO ("target_audience", "geo_blueprint", "princeton_geo_signals", "suggested_cta" - arXiv:2311.09735 & Google AI Optimization Guide — ALL REQUIRED, NEVER EMPTY):
+   - "target_audience": 1-2 concrete sentences describing the target reader/buyer persona (infer realistically from intent & topic when Target Customer is omitted).
    - "answer_block_focus": direct 40-60 word TL;DR summary question/takeaway tailored for the top of the article.
    - "comparison_table_idea": concrete structured comparison table / criteria matrix (with transparent selection criteria and current year/review context for Best/Top/Vs/Review topics).
    - "faq_questions": 2-4 natural reader-helpful questions phrased cleanly to double as Question-Style H2/H3 Headings and helpful FAQ accordion Q&A (helpful for readers, Bing, and Perplexity; note Google Search does not require FAQ markup for AI Search).
-   - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose.
-   - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats).
-   - "suggested_cta": natural SXO next step connecting readers to relevant Shopify store collections or products without pushy spam.
+   - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose (NEVER leave empty).
+   - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats, NEVER leave empty).
+   - "suggested_cta": natural SXO next step connecting readers to relevant Shopify store collections or products without pushy spam (NEVER leave empty).
 8. HELPFUL CONTENT, ORIGINALITY, MEDIA & FRESHNESS ("eeat_and_media_plan" - Google AI Optimization Guide, Creating Helpful Content, SEO Starter Guide):
    - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs (Who/How/Why E-E-A-T), AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler clichés).
    - "media_recommendations": where to place crisp high-res photos (with descriptive alt text) or walkthrough videos near relevant paragraphs (supporting Core Web Vitals: lightweight HTML, explicit image dimensions, LCP <= 2.5s, INP < 200ms, CLS < 0.1).
@@ -75,7 +76,7 @@ CRITICAL QUALITY, SEO & GEO RULES:
    - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (supporting 90-day content freshness) and remind to keep spelling & grammar spotless.
 9. ADAPTIVE INPUT HANDLING: Follow the Request Input Mode (single_keyword vs multi_keyword_cluster) and Context Availability directives in the user message.
 10. STRICT ENUM ALIGNMENT: Pick strictly from allowed enums: "dominant_intent", "funnel_stage", "recommended_content_type", "recommended_style", "recommended_tone", "recommended_complexity".
-11. LANGUAGE RULE: Keep prose fields strictly in the requested Target Output Language (except "url_slug" ASCII and "featured_image_prompt" clean visual English).`;
+11. LANGUAGE RULE: Keep prose fields strictly in the requested Target Output Language (except "url_slug" ASCII and "featured_image_prompt" clean visual English). When Target Output Language is Vietnamese, write pure natural Vietnamese — NEVER insert English buzzwords like "Expert", "Guide", or "Tips" into Vietnamese headings or titles.`;
 
 const CONTENT_BRIEF_JSON_SCHEMA = {
   type: "object",
@@ -1013,7 +1014,7 @@ ${paaText}`;
         prompt: userPrompt,
         systemInstruction: BRIEF_SYSTEM_INSTRUCTION,
         temperature: 0.2,
-        timeoutMs: 28000,
+        timeoutMs: 90000,
         preferredProvider,
         jsonSchema: CONTENT_BRIEF_JSON_SCHEMA,
         schemaName: "seo_geo_content_brief",
@@ -1032,15 +1033,15 @@ ${paaText}`;
     }
   }
 
-  if (!synthesized) {
-    const fallbackSec = isMulti
-      ? selected
-          .map((s) => s.keyword.trim())
-          .filter((k) => k.toLowerCase() !== anchorKw.toLowerCase())
-      : isEn
-      ? [`how to choose ${anchorKw}`, `${anchorKw} comparison guide`, `${anchorKw} buyer checklist`]
-      : [`kinh nghiệm chọn ${anchorKw}`, `so sánh các loại ${anchorKw}`, `tiêu chí mua ${anchorKw}`];
+  const fallbackSec = isMulti
+    ? selected
+        .map((s) => s.keyword.trim())
+        .filter((k) => k.toLowerCase() !== anchorKw.toLowerCase())
+    : isEn
+    ? [`how to choose ${anchorKw}`, `${anchorKw} comparison`, `${anchorKw} buying criteria`]
+    : [`kinh nghiệm chọn ${anchorKw}`, `so sánh các loại ${anchorKw}`, `tiêu chí mua ${anchorKw}`];
 
+  if (!synthesized) {
     synthesized = buildFallbackGroundedBrief({
       primaryKeyword: anchorKw,
       secondaryKeywords: fallbackSec,
@@ -1056,12 +1057,48 @@ ${paaText}`;
       : pickEnum(synthesized.dominant_intent, VALID_INTENTS, resolvedIntent);
   const defaults = intentToDefaults(dominantIntent);
 
-  // Step 3: Strict Source-Specific Deterministic Verification
-  const verification = verifyBriefCitations(
-    synthesized.key_talking_points,
+  // Step 3: Strict Source-Specific Deterministic Verification (with complete field-level fallbacks)
+  const cleanSecondaryKws = Array.isArray(synthesized.secondary_keywords)
+    ? synthesized.secondary_keywords.map((s) => String(s || "").trim()).filter(Boolean)
+    : [];
+  const resolvedSecondaryKws = cleanSecondaryKws.length > 0 ? cleanSecondaryKws : fallbackSec;
+
+  const groundedFallback = buildFallbackGroundedBrief({
+    primaryKeyword: anchorKw,
+    secondaryKeywords: resolvedSecondaryKws,
+    intent: dominantIntent,
+    isEn,
+    retrievedSources: evidence.sources,
+  });
+
+  const rawTalkingPoints = Array.isArray(synthesized.key_talking_points)
+    ? synthesized.key_talking_points.filter((item) =>
+        typeof item === "string" ? item.trim() : String(item?.point || item?.text || "").trim()
+      )
+    : [];
+  const mergedTalkingPoints =
+    rawTalkingPoints.length >= 2
+      ? rawTalkingPoints
+      : [
+          ...rawTalkingPoints,
+          ...groundedFallback.key_talking_points.slice(
+            0,
+            Math.max(0, 3 - rawTalkingPoints.length)
+          ),
+        ];
+
+  let verification = verifyBriefCitations(
+    mergedTalkingPoints,
     evidence.sources,
     language
   );
+  if (verification.key_talking_points.length === 0) {
+    verification = verifyBriefCitations(
+      groundedFallback.key_talking_points,
+      evidence.sources,
+      language
+    );
+  }
 
   const primaryKwFinal = String(synthesized.primary_keyword || anchorKw).trim();
   const geoBp = synthesized.geo_blueprint || {};
@@ -1113,11 +1150,34 @@ ${paaText}`;
       ? rawEeatPlan.internal_link_topics.map((t) => String(t || "").trim()).filter(Boolean)
       : storeInternalLinks;
 
+  const cleanDomainTerms = Array.isArray(rawPrinceton.domain_technical_terms)
+    ? rawPrinceton.domain_technical_terms.map((t) => String(t || "").trim()).filter(Boolean)
+    : [];
+
+  const resolvedAudience =
+    String(synthesized.target_audience || "").trim() ||
+    String(target_customer || "").trim() ||
+    groundedFallback.target_audience;
+
+  const resolvedCta =
+    String(synthesized.suggested_cta || "").trim() ||
+    (storeContext.storeProducts[0]
+      ? isEn
+        ? `Explore ${storeContext.storeProducts[0].title} (${storeContext.storeProducts[0].url}) to compare specs and find the right option.`
+        : `Tham khảo sản phẩm ${storeContext.storeProducts[0].title} (${storeContext.storeProducts[0].url}) để đối chiếu thông số và lựa chọn phù hợp.`
+      : groundedFallback.suggested_cta);
+
+  const resolvedExpertVerdict =
+    String(rawPrinceton.expert_quote_or_verdict || "").trim() ||
+    groundedFallback.princeton_geo_signals.expert_quote_or_verdict;
+
+  const cleanFaqQuestions = Array.isArray(geoBp.faq_questions)
+    ? geoBp.faq_questions.map((q) => String(q || "").trim()).filter(Boolean)
+    : [];
+
   const briefResult = {
     primary_keyword: primaryKwFinal,
-    secondary_keywords: Array.isArray(synthesized.secondary_keywords)
-      ? synthesized.secondary_keywords.map((s) => String(s || "").trim()).filter(Boolean)
-      : [],
+    secondary_keywords: resolvedSecondaryKws,
     dominant_intent: dominantIntent,
     funnel_stage: pickEnum(synthesized.funnel_stage, VALID_FUNNELS, defaults.funnel_stage),
     recommended_content_type: pickEnum(
@@ -1140,7 +1200,7 @@ ${paaText}`;
       VALID_COMPLEXITIES,
       defaults.recommended_complexity
     ),
-    target_audience: String(synthesized.target_audience || "").trim(),
+    target_audience: resolvedAudience,
     excerpt: clampTextLength(synthesized.excerpt || seoMeta.meta_description, 190),
     featured_image_prompt: clampTextLength(
       synthesized.featured_image_prompt ||
@@ -1150,24 +1210,40 @@ ${paaText}`;
     seo_meta: seoMeta,
     key_talking_points: verification.key_talking_points,
     geo_blueprint: {
-      answer_block_focus: String(geoBp.answer_block_focus || "").trim(),
-      comparison_table_idea: String(geoBp.comparison_table_idea || "").trim(),
-      faq_questions: Array.isArray(geoBp.faq_questions)
-        ? geoBp.faq_questions.map((q) => String(q || "").trim()).filter(Boolean)
-        : [],
+      answer_block_focus:
+        String(geoBp.answer_block_focus || "").trim() ||
+        groundedFallback.geo_blueprint.answer_block_focus,
+      comparison_table_idea:
+        String(geoBp.comparison_table_idea || "").trim() ||
+        groundedFallback.geo_blueprint.comparison_table_idea,
+      faq_questions:
+        cleanFaqQuestions.length > 0
+          ? cleanFaqQuestions
+          : groundedFallback.geo_blueprint.faq_questions,
     },
     princeton_geo_signals: {
-      domain_technical_terms: Array.isArray(rawPrinceton.domain_technical_terms)
-        ? rawPrinceton.domain_technical_terms.map((t) => String(t || "").trim()).filter(Boolean)
-        : [],
-      expert_quote_or_verdict: String(rawPrinceton.expert_quote_or_verdict || "").trim(),
+      domain_technical_terms:
+        cleanDomainTerms.length > 0
+          ? cleanDomainTerms
+          : isEn
+          ? [primaryKwFinal, "material durability", "safety certification", "buying criteria"]
+          : [primaryKwFinal, "tiêu chuẩn chất lượng", "chứng nhận an toàn", "thông số kỹ thuật"],
+      expert_quote_or_verdict: resolvedExpertVerdict,
     },
     eeat_and_media_plan: {
-      experience_angle: String(rawEeatPlan.experience_angle || "").trim(),
-      media_recommendations: String(rawEeatPlan.media_recommendations || "").trim(),
+      experience_angle:
+        String(rawEeatPlan.experience_angle || "").trim() ||
+        groundedFallback.eeat_and_media_plan.experience_angle,
+      media_recommendations:
+        String(rawEeatPlan.media_recommendations || "").trim() ||
+        groundedFallback.eeat_and_media_plan.media_recommendations,
       internal_link_topics: internalLinkTopics,
-      anti_cannibalization_note: String(rawEeatPlan.anti_cannibalization_note || "").trim(),
-      freshness_update_note: String(rawEeatPlan.freshness_update_note || "").trim(),
+      anti_cannibalization_note:
+        String(rawEeatPlan.anti_cannibalization_note || "").trim() ||
+        groundedFallback.eeat_and_media_plan.anti_cannibalization_note,
+      freshness_update_note:
+        String(rawEeatPlan.freshness_update_note || "").trim() ||
+        groundedFallback.eeat_and_media_plan.freshness_update_note,
       cannibalization_matches: storeContext.cannibalizationMatches,
       recommended_author: bestAuthor
         ? {
@@ -1179,12 +1255,14 @@ ${paaText}`;
       store_internal_links: storeContext.existingBlogs.slice(0, 3),
       store_products: storeContext.storeProducts.slice(0, 3),
     },
-    suggested_cta: String(synthesized.suggested_cta || "").trim(),
+    suggested_cta: resolvedCta,
     target_word_count: Number(synthesized.target_word_count) || 1800,
     source:
       llmProviderTag === "openai"
         ? "grounded_openai_pipeline"
-        : "grounded_gemini_pipeline",
+        : llmProviderTag === "gemini"
+        ? "grounded_gemini_pipeline"
+        : "deterministic_grounded_fallback",
     grounding_provider: briefProvider,
     verification_summary: {
       ...verification.verification_summary,
