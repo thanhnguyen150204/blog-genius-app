@@ -5,6 +5,7 @@ import * as blogService from "../services/blog.service.js";
 import * as blogRepo from "../repo/blog.repo.js";
 import * as authorService from "../services/author.service.js";
 import * as shopifyGraphqlService from "../services/shopifyGraphql.service.js";
+import { publishBlogToPublicSite } from "../services/publicBlogDeploy.service.js";
 import { compileDraftToHtml } from "../services/audit/htmlAndSchemaParser.helper.js";
 
 const router = Router();
@@ -318,6 +319,25 @@ router.post("/:id/sync-shopify", async (req, res, next) => {
       req.params.id
     );
     res.status(200).json({ success: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/publish-public", async (req, res, next) => {
+  try {
+    const blog = await blogService.getBlogById(req.shopDomain, req.params.id);
+    const deployRes = await publishBlogToPublicSite(blog, req.shopDomain);
+    const updatedBlog = await blogRepo.updateBlog(blog._id, {
+      publicUrl: deployRes.publicUrl,
+      publicPublishedAt: new Date(deployRes.deployedAt),
+    });
+    res.status(200).json({
+      success: true,
+      publicUrl: deployRes.publicUrl,
+      publicPublishedAt: deployRes.deployedAt,
+      blog: updatedBlog || blog,
+    });
   } catch (error) {
     next(error);
   }

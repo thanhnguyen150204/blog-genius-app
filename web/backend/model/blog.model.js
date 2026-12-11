@@ -16,6 +16,8 @@ const blogSchema = new mongoose.Schema(
     publishedAt: { type: Date, default: null },
     lastSyncedAt: { type: Date, default: null },
     liveUrl: { type: String, default: null },
+    publicUrl: { type: String, default: null },
+    publicPublishedAt: { type: Date, default: null },
     pageType: { type: String, default: "blog" },
     seoScore: { type: Number, default: 0 },
     geoScore: { type: Number, default: 0 },

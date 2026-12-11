@@ -209,7 +209,7 @@ export async function generateOpenAiContent({
       body.response_format = { type: "json_object" };
     }
     if (reasoningModel) {
-      body.reasoning_effort = "low";
+      body.reasoning_effort = "high";
       if (maxOutputTokens) {
         // Reserve budget for reasoning tokens plus final output
         body.max_completion_tokens = Math.max(Number(maxOutputTokens) * 4, 1500);

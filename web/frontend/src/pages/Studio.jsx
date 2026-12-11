@@ -97,6 +97,7 @@ export default function Studio() {
         lastAudit: b.lastAudit || null,
         lastAuditedAt: b.lastAuditedAt || null,
         liveUrl: b.liveUrl || "",
+        publicUrl: b.publicUrl || "",
         featuredImage: b.featuredImage || null,
         imageAlt: b.imageAlt || "",
         internalLinks: b.internalLinks || [],

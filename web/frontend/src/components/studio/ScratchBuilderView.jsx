@@ -97,6 +97,7 @@ export function ScratchBuilderView({
     lastAudit: initialPost?.lastAudit || null,
     lastAuditedAt: initialPost?.lastAuditedAt || null,
     liveUrl: initialPost?.liveUrl || "",
+    publicUrl: initialPost?.publicUrl || "",
     tableOfContents: initialPost?.tableOfContents || {
       enabled: true,
       title: "Table of Contents",
@@ -406,6 +407,7 @@ export function ScratchBuilderView({
   }
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isPublishingPublic, setIsPublishingPublic] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState(null);
 
   const [history, setHistory] = useState(() => [cloneSnapshot({ postData, blocks })]);
@@ -933,6 +935,55 @@ export function ScratchBuilderView({
 
   const handlePublish = () => handleSave({ status: "Published" });
 
+  const handlePublishPublic = async () => {
+    if (isPublishingPublic || isSaving) return;
+    setIsPublishingPublic(true);
+    try {
+      let target = postData;
+      const hasMongoId = Boolean(target?.id && /^[0-9a-fA-F]{24}$/.test(target.id));
+      if (!hasMongoId || isDirty) {
+        const saved = await handleSave();
+        if (saved) target = saved;
+      }
+      const mongoId = target?.id;
+      if (!mongoId || !/^[0-9a-fA-F]{24}$/.test(mongoId)) {
+        throw new Error("Please save the article to database before publishing to public web.");
+      }
+
+      const res = await fetch(`/api/blogs/${mongoId}/publish-public`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || data.error || "Failed to publish article to public web.");
+      }
+
+      const nextUrl = data.publicUrl || "";
+      setPostData((prev) => ({ ...prev, publicUrl: nextUrl }));
+      if (savedStateRef.current?.postData) {
+        savedStateRef.current = {
+          ...savedStateRef.current,
+          postData: { ...savedStateRef.current.postData, publicUrl: nextUrl },
+        };
+      }
+      if (nextUrl && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(nextUrl).catch(() => {});
+      }
+      const msg = nextUrl
+        ? `Published to Web (URL copied): ${nextUrl}`
+        : "Published to public web successfully";
+      setSaveFeedback(msg);
+      setTimeout(() => {
+        setSaveFeedback((prev) => (prev === msg ? null : prev));
+      }, 6000);
+    } catch (err) {
+      alert(err.message || "Failed to publish to public web.");
+    } finally {
+      setIsPublishingPublic(false);
+    }
+  };
+
   const handlePreview = async () => {
     const target = isDirty ? (await handleSave()) || postData : postData;
     const isPublished = (target?.status || "").toLowerCase() === "published";
@@ -1056,7 +1107,10 @@ export function ScratchBuilderView({
         onPreview={handlePreview}
         onSave={() => handleSave()}
         onPublish={handlePublish}
+        onPublishPublic={handlePublishPublic}
         isSaving={isSaving}
+        isPublishingPublic={isPublishingPublic}
+        publicUrl={postData.publicUrl}
         onBack={onBack}
         canUndo={historyIndex > 0}
         canRedo={historyIndex < history.length - 1}

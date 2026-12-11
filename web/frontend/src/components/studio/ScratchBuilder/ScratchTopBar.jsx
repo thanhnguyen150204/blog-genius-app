@@ -25,7 +25,10 @@ export function ScratchTopBar({
   onPreview,
   onSave,
   onPublish,
+  onPublishPublic,
   isSaving = false,
+  isPublishingPublic = false,
+  publicUrl = "",
   onBack,
   canUndo = false,
   canRedo = false,
@@ -128,15 +131,49 @@ export function ScratchTopBar({
           icon={isPublished ? ExternalIcon : ViewIcon}
           variant="secondary"
           onClick={onPreview}
-          disabled={isSaving}
+          disabled={isSaving || isPublishingPublic}
         >
           {isPublished ? "View" : "Preview"}
         </Button>
+
+        {onPublishPublic && (
+          <Button
+            icon={ExternalIcon}
+            variant="secondary"
+            onClick={onPublishPublic}
+            loading={isPublishingPublic}
+            disabled={isSaving}
+          >
+            {publicUrl ? "Update Web" : "Publish Web"}
+          </Button>
+        )}
+
+        {publicUrl && (
+          <a
+            href={publicUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              fontSize: "12.5px",
+              fontWeight: 600,
+              color: "#0b57d0",
+              textDecoration: "none",
+              padding: "4px 8px",
+              borderRadius: "6px",
+              backgroundColor: "#eff6ff",
+              whiteSpace: "nowrap",
+            }}
+            title={publicUrl}
+          >
+            Live URL ↗
+          </a>
+        )}
 
         <Button
           variant="primary"
           onClick={onPublish || onSave}
           loading={isSaving}
+          disabled={isPublishingPublic}
         >
           {isPublished ? "Save & Sync" : "Publish"}
         </Button>

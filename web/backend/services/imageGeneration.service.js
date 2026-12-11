@@ -1,5 +1,9 @@
 import dns from "node:dns";
-import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
+import {
+  generateGeminiContent,
+  resolveGeminiModels,
+  logAiModelUsed,
+} from "./geminiClient.service.js";
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -57,19 +61,24 @@ export function extractVisualSceneTokens(prompt = "") {
 }
 
 async function callAiJson(prompt, maxOutputTokens = 240) {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) return null;
+
   try {
-    const { text, provider, model } = await generateAiContent({
+    const { text, model } = await generateGeminiContent({
+      apiKey: geminiKey,
+      models: resolveGeminiModels("gemini-4-hydrogen"),
       contents: prompt,
       responseMimeType: "application/json",
       temperature: 0.3,
-      maxOutputTokens,
+      maxOutputTokens: Math.max(Number(maxOutputTokens) || 0, 1024),
       timeoutMs: 15000,
     });
     const rawText = String(text || "").trim();
     if (rawText) {
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
-        return { data: JSON.parse(jsonMatch[0]), provider, model };
+        return { data: JSON.parse(jsonMatch[0]), provider: "gemini", model };
       }
     }
   } catch {
@@ -228,7 +237,7 @@ export async function generateFeaturedImageService({
   excludeUrls = [],
 }) {
   const startedAt = Date.now();
-  const hasAiKey = Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim());
+  const hasAiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
   let usedProvider = "search-only";
   let usedModel = "none";
 
