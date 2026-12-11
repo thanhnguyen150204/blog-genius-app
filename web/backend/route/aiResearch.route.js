@@ -38,7 +38,9 @@ async function executeBriefGeneration(jobId, cacheKey, payload) {
   try {
     const data = await generateGroundedContentBrief(payload);
     briefJobs.set(jobId, { status: "completed", data, createdAt: Date.now() });
-    briefCache.set(cacheKey, data);
+    if (data?.source !== "deterministic_grounded_fallback") {
+      briefCache.set(cacheKey, data);
+    }
     console.log(
       `[BriefJob] Job ${jobId} completed via Grounded Pipeline (${data.grounding_provider}).`
     );

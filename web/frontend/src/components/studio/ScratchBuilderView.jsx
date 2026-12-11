@@ -91,7 +91,7 @@ export function ScratchBuilderView({
     seoTitle: initialPost?.seoTitle || initialPost?.title || "This is the blog post title 4",
     metaDescription: initialPost?.metaDescription || "Blog information",
     handle: initialPost?.handle || "this-is-the-blog-post-title-4",
-    language: "en",
+    language: initialPost?.language || "en",
     seoScore: initialPost?.seoScore ?? 85,
     geoScore: initialPost?.geoScore ?? 88,
     lastAudit: initialPost?.lastAudit || null,

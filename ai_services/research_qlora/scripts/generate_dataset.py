@@ -15,12 +15,24 @@ Description: Generates 2,400 clean bilingual (50% EN / 50% VI) ChatML samples co
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import random
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+
+from kw_rules import (
+    INTENT_ENUM,
+    SYSTEM_KW,
+    VI_DIACRITICS,
+    has_vi_diacritics,
+    normalize_kw_items,
+)
 
 try:
     from openai import OpenAI
@@ -34,37 +46,30 @@ TARGET_PER_TASK = 1200   # 1200 KW + 1200 CB = 2400 clean bilingual samples
 EN_RATIO = 0.50          # 600 EN per task
 VI_RATIO = 0.50          # 600 VI per task
 
-INTENT_ENUM = ["Informational", "Commercial", "Transactional", "Navigational"]
 FUNNEL_ENUM = ["TOFU", "MOFU", "BOFU"]
 CONTENT_TYPE_ENUM = ["Informational", "Buyer's guide", "How-to", "FAQ"]
 STYLE_ENUM = ["Informative", "Analytical", "Instructive", "Persuasive", "Conversational"]
 TONE_ENUM = ["Authoritative", "Caring", "Friendly", "Informative", "Formal", "Conversational"]
 
-VI_DIACRITICS = set(
-    "àáâãèéêìíòóôõùúýăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ"
-    "ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐƠƯẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỶỸỴ"
-)
+
+def load_backend_env_defaults() -> None:
+    """Load OPENAI_API_KEY / GEMINI_API_KEY from web/backend/.env if unset in env."""
+    env_path = Path(__file__).resolve().parents[3] / "web" / "backend" / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'")
+        if key and val and not os.environ.get(key):
+            os.environ[key] = val
 
 # ==============================================================================
-# STUDENT SYSTEM PROMPTS (Saved in train_v2.jsonl AND used verbatim in serve.py)
+# STUDENT SYSTEM PROMPTS (Imported from kw_rules.py for KW; CB kept for legacy task)
 # ==============================================================================
-SYSTEM_KW = """You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs.
-Given a niche or topic, language, and optional business context, return ONLY a JSON object (no markdown, no explanation) in this exact schema:
-{
-  "keywords": [
-    { "keyword": "<string>", "intent": "Informational | Commercial | Transactional | Navigational" }
-  ]
-}
-Rules:
-- Return 6-9 keyword objects covering diverse search intents.
-- keyword: 2-7 words, natural search query style with accurate spelling and full diacritics.
-- intent must strictly follow these rules:
-  * Transactional: explicit buying, ordering, pricing, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá).
-  * Commercial: comparing, reviewing, or researching products before buying (best, top, review, vs, compare, đánh giá, so sánh, tốt nhất, nên mua, loại nào tốt, product + audience/budget).
-  * Informational: learning, how-to guides, tips, definitions, troubleshooting (how to, what is, why, tips, guide, cách, hướng dẫn, là gì, tại sao, kinh nghiệm, bảo quản).
-  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý chính hãng, trang chủ + brand name).
-- No volume, KD, or CPC fields — only keyword + intent.
-- Language of keywords must strictly match the Language parameter."""
 
 SYSTEM_CB = """You are an expert SEO & GEO content strategist for Shopify e-commerce blogs.
 Given a primary keyword (or a list of selected keywords) and optional context, return ONLY a JSON object (no markdown, no explanation) in this exact schema:
@@ -100,14 +105,17 @@ Rules:
 TEACHER_KW_EXTRA = """
 
 ADDITIONAL GENERATION INSTRUCTIONS (Teacher Guidance):
-- Produce exactly 7-8 keyword objects per response.
-- Distribution per response MUST include:
-  * 2 Transactional keywords (clearly contain buy/order/price/deal or mua/giá/đặt mua/báo giá/khuyến mãi)
-  * 2 Commercial keywords (review/compare/top/best/product+audience, e.g. "bàn phím cơ cho lập trình viên", "best ergonomic chair under 500")
-  * 2 Informational keywords (how-to/what-is/guide/tips/cách/hướng dẫn/là gì/kinh nghiệm sử dụng)
-  * 1-2 Navigational keywords (MUST include a real brand name + store/official/website/cửa hàng/trang chủ, e.g. "cửa hàng ghế Sihoo chính hãng", "Keychron official store"). NEVER label a generic product phrase as Navigational!
-- If Niche contains multiple comma-separated topics, generate keywords covering all listed topics naturally.
-- If Language is Vietnamese: 100% natural, accurate Vietnamese spelling with complete diacritics. Zero typos, zero missing accents, zero English bleed."""
+- Produce 7-8 clean, non-redundant keyword objects (3-100 characters each) aligned with Google Search Central & Princeton GEO signals.
+- Distribution per response MUST include all 4 intents:
+  * 2 Transactional keywords (buy/order/price/deal or mua/giá/đặt mua/báo giá/khuyến mãi/chính hãng/ở đâu + specific product, e.g. "mua máy pha cà phê espresso chính hãng", "giá ghế công thái học dưới 5 triệu")
+  * 2 Commercial keywords (review/compare/top/best/nên mua/loại nào tốt/so sánh/đánh giá or product + specific user segment, including comparison queries for GEO tables)
+  * 2 Informational keywords (include at least 1 conversational GEO question query like "cách chọn...", "nên dùng... hay...", "vì sao...")
+  * 1-2 Navigational keywords (MUST combine a real, specific brand name + showroom/cửa hàng/website/trang chủ/đại lý/official store, e.g. "showroom ghế Sihoo Hà Nội", "trang chủ Coolmate Việt Nam"). NEVER label generic phrases or bare "... chính hãng" without website/cửa hàng/showroom/trang chủ as Navigational!
+- STRICT QUALITY FILTERS:
+  * Zero marketplace/social noise words (shopee, lazada, tiki, sendo, tiktok, facebook, youtube).
+  * Zero dangling incomplete stems ("từ khóa", "top sản phẩm", "giá bao nhiêu", "mua ở đâu", "so sánh" without a concrete product subject).
+- If Niche contains multiple comma-separated topics or a comparison/audience angle, generate keywords naturally bridging them.
+- If Language is Vietnamese: 100% natural Vietnamese search phrasing with complete, accurate diacritics and zero English filler."""
 
 TEACHER_CB_EXTRA = """
 
@@ -385,15 +393,140 @@ NICHE_PROFILES = [
             ("Cửa hàng đồ thủ công mỹ nghệ làng nghề truyền thống Việt Nam.", "Khách hàng yêu thích sản phẩm tự nhiên, tinh xảo để trang trí hoặc biếu tặng."),
         ],
     },
+    {
+        "id": "thoi_trang_ben_vung",
+        "en_topics": ["Organic linen shirt", "Bamboo fiber polo shirt", "Recycled sneaker shoes", "Minimalist capsule wardrobe"],
+        "vi_topics": ["Áo sơ mi vải linen tự nhiên", "Áo polo sợi tre kháng khuẩn", "Giày thể thao đế tái chế", "Túi tote vải canvas hữu cơ", "Quần tây công sở co giãn thoáng mát", "Áo khoác gió chống tia UV"],
+        "en_biz": [("Sustainable minimalist fashion brand.", "Eco-conscious professionals seeking timeless breathable apparel.")],
+        "vi_biz": [
+            ("Thương hiệu thời trang bền vững từ sợi tự nhiên Việt Nam.", "Nhân viên văn phòng 24-38 tuổi ưu tiên chất liệu thoáng mát, bền đẹp."),
+            ("Cửa hàng thời trang tối giản phong cách công sở hiện đại.", "Khách hàng tìm quần áo mặc đi làm nhẹ nhàng, dễ phối đồ hằng ngày."),
+        ],
+    },
+    {
+        "id": "me_va_be",
+        "en_topics": ["Organic baby cotton clothes", "Silicone baby feeding set", "Smart baby bottle sterilizer"],
+        "vi_topics": ["Máy tiệt trùng bình sữa UV", "Quần áo sơ sinh vải sợi tre", "Bình sữa silicone chống đầy hơi", "Ghế ăn dặm gỗ cho bé", "Xe đẩy gấp gọn đi du lịch", "Địu trợ lực thoáng khí cho trẻ"],
+        "en_biz": [("Safe organic baby gear store.", "New parents prioritizing BPA-free certified infant products.")],
+        "vi_biz": [
+            ("Cửa hàng mẹ và bé chuyên đồ dùng an toàn đạt chuẩn BPA-free.", "Phụ huynh có con nhỏ 0-3 tuổi cần sản phẩm dịu nhẹ, rõ nguồn gốc."),
+        ],
+    },
+    {
+        "id": "nha_thong_minh",
+        "en_topics": ["Robot vacuum mop", "Smart Wi-Fi door lock", "HEPA bedroom air purifier"],
+        "vi_topics": ["Robot hút bụi lau nhà tự giặt giẻ", "Máy lọc không khí phòng ngủ HEPA", "Khóa cửa vân tay thông minh", "Đèn bàn học chống cận cảm biến", "Máy hút ẩm phòng ngủ mùa nồm", "Camera an ninh wifi xoay 360"],
+        "en_biz": [("Smart home appliances Shopify store.", "Urban families automating daily home cleaning and air quality.")],
+        "vi_biz": [
+            ("Cửa hàng gia dụng thông minh cho căn hộ chung cư hiện đại.", "Gia đình trẻ muốn tiết kiệm thời gian dọn dẹp và bảo vệ sức khỏe hô hấp."),
+        ],
+    },
+    {
+        "id": "van_phong_tai_nha",
+        "en_topics": ["Standing desk dual motor", "Ergonomic mesh chair", "USB-C docking station"],
+        "vi_topics": ["Bàn nâng hạ thông minh hai động cơ", "Ghế công thái học lưới thoáng khí", "Giá đỡ màn hình công thái học", "Đèn treo màn hình bảo vệ mắt", "Chuột công thái học không dây", "Đế tản nhiệt laptop hợp kim nhôm"],
+        "en_biz": [("Remote work ergonomic setup store.", "Developers and designers spending 8+ hours at desks.")],
+        "vi_biz": [
+            ("Thương hiệu nội thất và phụ kiện setup góc làm việc công thái học.", "Lập trình viên, designer và người làm việc tại nhà thường bị đau lưng mỏi cổ."),
+        ],
+    },
+    {
+        "id": "sac_dep_nam_gioi",
+        "en_topics": ["Matte hair clay wax", "Sensitive facial cleanser for men", "Electric foil shaver"],
+        "vi_topics": ["Sữa rửa mặt kiềm dầu cho nam", "Sáp vuốt tóc giữ nếp tự nhiên", "Máy cạo râu lưỡi kép chống nước", "Kem chống nắng nâng tông nhẹ cho nam", "Nước hoa nam lưu hương công sở", "Dung dịch vệ sinh nam dịu nhẹ"],
+        "en_biz": [("Men's daily grooming essentials brand.", "Busy men wanting fast, non-greasy daily grooming routines.")],
+        "vi_biz": [
+            ("Thương hiệu chăm sóc cá nhân tối giản dành riêng cho nam giới Việt.", "Nam giới 20-38 tuổi muốn quy trình chăm sóc da và tóc nhanh gọn, không bết rít."),
+        ],
+    },
+    {
+        "id": "du_lich_camping",
+        "en_topics": ["Ultralight 2-person tent", "Insulated camping mug", "Packable waterproof windbreaker"],
+        "vi_topics": ["Lều cắm trại tự bung chống mưa", "Ghế xếp dã ngoại siêu nhẹ", "Bếp ga dã ngoại mini chống gió", "Đèn pin cắm trại tích điện mặt trời", "Bình giữ nhiệt thép không gỉ dã ngoại", "Túi ngủ văn phòng kiêm cắm trại"],
+        "en_biz": [("Outdoor camping & trekking gear brand.", "Weekend campers looking for durable lightweight equipment.")],
+        "vi_biz": [
+            ("Cửa hàng đồ cắm trại dã ngoại gọn nhẹ cho cuối tuần.", "Nhóm bạn trẻ và gia đình thích đi phượt, glamping và picnic ngoại thành."),
+        ],
+    },
+    {
+        "id": "tra_va_banh_nghe_thuat",
+        "en_topics": ["Ceremonial matcha powder", "Single origin oolong tea", "Low-sugar healthy granola"],
+        "vi_topics": ["Bột matcha Nhật Bản nguyên chất", "Trà ô long đặc sản Bảo Lộc", "Hộp quà trà hoa thảo mộc biếu Tết", "Ngũ cốc granola ít đường ăn kiêng", "Bánh biscotti nguyên cám giảm cân", "Trà hoa cúc mật ong giúp ngủ ngon"],
+        "en_biz": [("Artisan tea and clean-eating snack shop.", "Health-focused gift buyers and mindful tea drinkers.")],
+        "vi_biz": [
+            ("Cửa hàng trà đặc sản Việt Nam và bánh ăn kiêng ít đường.", "Người đi làm thích đồ uống thanh lọc cơ thể và mua hộp quà tinh tế."),
+        ],
+    },
+    {
+        "id": "cham_soc_rang_mieng",
+        "en_topics": ["Sonic electric toothbrush", "Cordless water flosser", "Nano hydroxyapatite toothpaste"],
+        "vi_topics": ["Máy tăm nước cầm tay chỉnh nha", "Bàn chải điện sóng âm cho răng nhạy cảm", "Kem đánh răng làm trắng dịu nhẹ", "Nước súc miệng thảo dược không cồn", "Chỉ nha khoa tơ mảnh thân thiện môi trường"],
+        "en_biz": [("Modern oral care Shopify brand.", "Orthodontic patients and families upgrading daily dental hygiene.")],
+        "vi_biz": [
+            ("Thương hiệu chăm sóc răng miệng chuẩn nha khoa tại nhà.", "Người đang niềng răng, răng nhạy cảm và gia đình chú trọng vệ sinh răng miệng."),
+        ],
+    },
+    {
+        "id": "thiet_bi_am_thanh",
+        "en_topics": ["Active noise cancelling headphones", "Portable bluetooth speaker", "USB condenser podcast mic"],
+        "vi_topics": ["Tai nghe chống ồn chủ động ANC", "Loa bluetooth chống nước đi tiệc", "Micro thu âm podcast cổng USB", "Tai nghe in-ear chạy bộ kháng mồ hôi", "Loa soundbar nhỏ gọn cho TV phòng khách"],
+        "en_biz": [("Personal audio gear brand.", "Commuters, podcasters, and home listeners wanting clear acoustics.")],
+        "vi_biz": [
+            ("Cửa hàng thiết bị âm thanh cá nhân chính hãng.", "Người làm sáng tạo nội dung, dân văn phòng và người thích nghe nhạc khi tập luyện."),
+        ],
+    },
+    {
+        "id": "do_choi_giao_duc",
+        "en_topics": ["Montessori wooden blocks", "STEM robotics kit for kids", "Magnetic building tiles"],
+        "vi_topics": ["Bộ lắp ghép nam châm phát triển tư duy", "Đồ chơi gỗ Montessori cho bé 3 tuổi", "Bộ thí nghiệm khoa học STEM cho học sinh", "Bảng vẽ điện tử tự xóa cho trẻ em", "Sách vải tương tác phát triển giác quan"],
+        "en_biz": [("STEM & Montessori educational toy store.", "Parents reducing screen time with hands-on learning toys.")],
+        "vi_biz": [
+            ("Cửa hàng đồ chơi giáo dục STEM và Montessori an toàn cho trẻ.", "Phụ huynh muốn con giảm xem màn hình và rèn luyện tư duy sáng tạo."),
+        ],
+    },
+    {
+        "id": "phu_kien_o_to_xe_may",
+        "en_topics": ["Dual dash cam 4K", "Portable tire inflator", "Cordless handheld car vacuum"],
+        "vi_topics": ["Camera hành trình ô tô 4K trước sau", "Bơm lốp ô tô mini tự ngắt", "Máy hút bụi cầm tay không dây cho xe hơi", "Cảm biến áp suất lốp van trong", "Nước hoa kẹp cửa gió ô tô hương gỗ", "Giá đỡ điện thoại hít nam châm trên xe"],
+        "en_biz": [("Car accessories & travel safety shop.", "Daily drivers equipping family cars for road trips.")],
+        "vi_biz": [
+            ("Cửa hàng phụ kiện chăm sóc và an toàn xe hơi gia đình.", "Chủ xe ô tô cá nhân muốn tự trang bị tiện ích gọn gàng, bền bỉ."),
+        ],
+    },
+    {
+        "id": "cham_soc_toc_chuyen_sau",
+        "en_topics": ["Sulfate-free anti-hairloss shampoo", "Argan oil hair repair serum", "Ionic fast-dry hair dryer"],
+        "vi_topics": ["Dầu gội bưởi giảm rụng kích thích mọc tóc", "Tinh dầu dưỡng tóc phục hồi hư tổn", "Máy sấy tóc ion âm bảo vệ tóc nhuộm", "Mặt nạ ủ tóc keratin cho tóc uốn", "Tẩy tế bào chết da đầu muối biển", "Lược gỡ rối chống gãy rụng khi tóc ướt"],
+        "en_biz": [("Botanical scalp & hair repair brand.", "Customers repairing color-treated, thinning, or dry hair.")],
+        "vi_biz": [
+            ("Thương hiệu chăm sóc tóc thảo mộc không sulfate phục hồi hư tổn.", "Khách hàng hay rụng tóc sau sinh, tóc tẩy nhuộm khô xơ cần dưỡng chuyên sâu."),
+        ],
+    },
 ]
 
 PROFILE_BY_ID = {p["id"]: p for p in NICHE_PROFILES}
+
+VI_AUDIENCE_MODIFIERS = [
+    "cho người mới bắt đầu",
+    "cho dân văn phòng",
+    "cho sinh viên giá tốt",
+    "cho gia đình có trẻ nhỏ",
+    "tại nhà tiết kiệm",
+    "chính hãng bảo hành dài",
+]
+
+EN_AUDIENCE_MODIFIERS = [
+    "for beginners",
+    "for small apartments",
+    "for daily office use",
+    "for sensitive users",
+]
 
 # ==============================================================================
 # HELPER FUNCTIONS & UI CONTEXT SAMPLERS
 # ==============================================================================
 def has_vietnamese_diacritics(text: str) -> bool:
-    return any(ch in VI_DIACRITICS for ch in text)
+    return has_vi_diacritics(text)
 
 
 def sample_four_way_context(profile: dict, lang: str) -> tuple[str, str, str]:
@@ -420,19 +553,34 @@ def sample_four_way_context(profile: dict, lang: str) -> tuple[str, str, str]:
 
 def sample_niche_for_kw(lang: str):
     """
-    Samples Niche/Topics matching Keywords.jsx:
-      - 75% single topic
-      - 25% multi-topic (2-3 related topics from same niche joined by ', ')
+    Samples Niche/Topics matching Keywords.jsx with 4 diversity modes:
+      - 45% single topic
+      - 25% multi-topic (2-3 related topics joined by ', ')
+      - 15% intersection (topic + audience/use-case qualifier)
+      - 15% comparison (pairing 2 topics in the same niche for buyer comparison)
     Plus 4-way aligned context (none / both / biz_only / cust_only).
     """
     profile = random.choice(NICHE_PROFILES)
     topics_pool = profile["vi_topics"] if lang == "vi" else profile["en_topics"]
+    roll = random.random()
 
-    if random.random() < 0.25:
+    if roll < 0.25 and len(topics_pool) >= 2:
         k = random.choice([2, 2, 3])
         chosen = random.sample(topics_pool, min(k, len(topics_pool)))
         topic_str = ", ".join(chosen)
         topic_mode = "multi"
+    elif roll < 0.40:
+        base_topic = random.choice(topics_pool)
+        mods = VI_AUDIENCE_MODIFIERS if lang == "vi" else EN_AUDIENCE_MODIFIERS
+        topic_str = f"{base_topic} {random.choice(mods)}"
+        topic_mode = "intersection"
+    elif roll < 0.55 and len(topics_pool) >= 2:
+        pair = random.sample(topics_pool, 2)
+        if lang == "vi":
+            topic_str = f"So sánh {pair[0]} và {pair[1]}"
+        else:
+            topic_str = f"Compare {pair[0]} vs {pair[1]}"
+        topic_mode = "comparison"
     else:
         topic_str = random.choice(topics_pool)
         topic_mode = "single"
@@ -509,34 +657,20 @@ def check_kw_quality(obj: dict, lang: str) -> tuple[bool, str]:
     if not isinstance(obj, dict):
         return False, "not a dict"
     kws = obj.get("keywords")
-    if not isinstance(kws, list) or not (5 <= len(kws) <= 10):
-        return False, f"expected 5-10 keywords, got {len(kws) if isinstance(kws, list) else type(kws)}"
+    if not isinstance(kws, list):
+        return False, f"expected list, got {type(kws)}"
 
-    intents_seen = set()
-    vi_missing_diacritics = 0
-    for item in kws:
-        if not isinstance(item, dict):
-            return False, "keyword item not dict"
-        kw = str(item.get("keyword", "")).strip()
-        intent = item.get("intent", "")
-        if not kw or intent not in INTENT_ENUM:
-            return False, f"invalid keyword or intent: {item}"
-        intents_seen.add(intent)
+    cleaned, stats = normalize_kw_items(kws, lang)
+    if not (5 <= len(cleaned) <= 10):
+        return False, f"expected 5-10 clean keywords, got {len(cleaned)} (dropped_noise={stats['dropped_noise']}, dropped_len={stats['dropped_len']})"
 
-        kw_l = kw.lower()
-        if lang == "vi" and not has_vietnamese_diacritics(kw):
-            vi_missing_diacritics += 1
-
-        if any(kw_l.startswith(p) for p in ["cách ", "hướng dẫn ", "how to ", "what is ", "why "]) and intent != "Informational":
-            return False, f"how-to keyword mislabeled as {intent}: {kw}"
-        if any(kw_l.startswith(p) for p in ["mua ", "đặt mua ", "buy ", "order "]) and intent == "Informational":
-            return False, f"buy keyword mislabeled as Informational: {kw}"
-
-    if lang == "vi" and vi_missing_diacritics > 1:
-        return False, f"too many VI keywords missing diacritics ({vi_missing_diacritics})"
+    intents_seen = {item["intent"] for item in cleaned}
+    if lang == "vi" and stats["vi_missing_diacritics"] > 1:
+        return False, f"too many VI keywords missing diacritics ({stats['vi_missing_diacritics']})"
     if len(intents_seen) < 3:
         return False, f"low intent diversity: {intents_seen}"
 
+    obj["keywords"] = cleaned
     return True, "ok"
 
 
@@ -718,24 +852,69 @@ class GeminiKeyManager:
                 time.sleep(wait_time)
 
 
+def _openai_chat_http(system: str, user: str) -> str:
+    """Fallback OpenAI REST call using stdlib urllib when openai pip package is absent."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY environment variable is not set.")
+    payload = json.dumps({
+        "model": "gpt-4o-mini",
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0.75,
+        "max_tokens": 900,
+        "response_format": {"type": "json_object"},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    return body["choices"][0]["message"]["content"]
+
+
 def call_openai_with_retry(client, system: str, user: str, max_retries: int = 4) -> str:
     for attempt in range(max_retries):
         try:
-            resp = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                temperature=0.75,
-                max_tokens=900,
-                response_format={"type": "json_object"},
-            )
-            return resp.choices[0].message.content
+            if client is not None:
+                resp = client.chat.completions.create(
+                    model="gpt-4o-mini",
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    temperature=0.75,
+                    max_tokens=900,
+                    response_format={"type": "json_object"},
+                )
+                return resp.choices[0].message.content
+            return _openai_chat_http(system, user)
         except Exception as e:
             if attempt == max_retries - 1:
                 raise e
             time.sleep((attempt + 1) * 3)
+
+
+def _infer_lang_from_messages(rec: dict) -> str:
+    meta = rec.get("_meta", {})
+    if meta.get("lang") in ("en", "vi"):
+        return meta["lang"]
+    for msg in rec.get("messages", []):
+        if msg.get("role") == "user":
+            txt = msg.get("content", "")
+            if "Language: Vietnamese" in txt:
+                return "vi"
+            if "Language: English" in txt:
+                return "en"
+    return ""
 
 
 def load_existing_stats(file_path: Path):
@@ -751,7 +930,7 @@ def load_existing_stats(file_path: Path):
             try:
                 rec = json.loads(line)
                 meta = rec.get("_meta", {})
-                lang = meta.get("lang", "")
+                lang = _infer_lang_from_messages(rec)
                 if lang == "en":
                     en_count += 1
                 elif lang == "vi":
@@ -858,7 +1037,51 @@ def build_cb_mode_schedule(count: int) -> list[str]:
     return schedule
 
 
-def generate(task: str, out_path: Path, provider: str = "gemini", target_per_task: int = TARGET_PER_TASK, kw_raw_path: Path = None, gemini_model: str = "gemini-3.1-flash-lite") -> bool:
+def _generate_one_kw_record(lang: str, seq_idx: int, student_system: str, teacher_system: str, provider: str, client, gemini_mgr) -> dict | None:
+    """Generates and validates a single KEYWORD_RESEARCH ChatML record (thread-safe)."""
+    niche_id, topic, topic_mode, biz_desc, target_cust, ctx_mode = sample_niche_for_kw(lang)
+    user_msg = build_user_kw(topic, lang, biz_desc, target_cust)
+    for _ in range(2):
+        try:
+            if provider == "openai":
+                assistant_raw = call_openai_with_retry(client, teacher_system, user_msg)
+            else:
+                assistant_raw = gemini_mgr.generate_content(user_msg)
+
+            parsed = json.loads(assistant_raw)
+            ok, reason = check_kw_quality(parsed, lang)
+            if not ok:
+                print(f"[FILTER] Rejected (kw: {reason}), retrying...", flush=True)
+                time.sleep(0.5)
+                continue
+
+            return {
+                "messages": [
+                    {"role": "system", "content": student_system},
+                    {"role": "user", "content": user_msg},
+                    {"role": "assistant", "content": json.dumps(parsed, ensure_ascii=False)},
+                ],
+                "_meta": {
+                    "task": "KEYWORD_RESEARCH",
+                    "lang": lang,
+                    "niche_id": niche_id,
+                    "topic": topic,
+                    "topic_mode": topic_mode,
+                    "ctx_mode": ctx_mode,
+                    "has_niche": True,
+                    "cb_mode": "kw",
+                    "dedup_sig": f"kw:{lang}:{seq_idx}",
+                },
+            }
+        except RuntimeError:
+            raise
+        except Exception as e:
+            print(f"[WARN] Sample error: {str(e)[:120]}", flush=True)
+            time.sleep(1.0)
+    return None
+
+
+def generate(task: str, out_path: Path, provider: str = "gemini", target_per_task: int = TARGET_PER_TASK, kw_raw_path: Path = None, gemini_model: str = "gemini-3.1-flash-lite", lang_filter: str = "both", workers: int = 1) -> bool:
     student_system = SYSTEM_KW if task == "KEYWORD_RESEARCH" else SYSTEM_CB
     teacher_system = student_system + (TEACHER_KW_EXTRA if task == "KEYWORD_RESEARCH" else TEACHER_CB_EXTRA)
 
@@ -867,9 +1090,12 @@ def generate(task: str, out_path: Path, provider: str = "gemini", target_per_tas
     num_keys = 1
 
     if provider == "openai":
-        if OpenAI is None:
-            raise ImportError("OpenAI SDK is not installed. Run 'pip install openai'.")
-        client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise ValueError("OPENAI_API_KEY environment variable is not set.")
+        if OpenAI is not None:
+            client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+        else:
+            print("[INFO] openai package not installed; using stdlib urllib HTTP client.", flush=True)
     else:
         raw_keys = os.environ.get("GEMINI_API_KEYS") or os.environ.get("GEMINI_API_KEY")
         if not raw_keys:
@@ -880,12 +1106,23 @@ def generate(task: str, out_path: Path, provider: str = "gemini", target_per_tas
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    target_en = int(target_per_task * EN_RATIO)
-    target_vi = target_per_task - target_en
-
     existing_total, existing_en, existing_vi, seen_sigs = load_existing_stats(out_path)
     if existing_total > 0:
         print(f"[INFO] Found existing data in {out_path.name}: {existing_total} samples (EN: {existing_en}, VI: {existing_vi}). Resuming...", flush=True)
+
+    if lang_filter == "vi":
+        target_en, target_vi = 0, target_per_task
+        plan = [("vi", target_vi, existing_vi)]
+    elif lang_filter == "en":
+        target_en, target_vi = target_per_task, 0
+        plan = [("en", target_en, existing_en)]
+    else:
+        target_en = int(target_per_task * EN_RATIO)
+        target_vi = target_per_task - target_en
+        plan = [
+            ("en", target_en, existing_en),
+            ("vi", target_vi, existing_vi),
+        ]
 
     single_pool, cluster_pool = {"en": [], "vi": []}, {"en": [], "vi": []}
     if task == "CONTENT_BRIEF":
@@ -894,11 +1131,7 @@ def generate(task: str, out_path: Path, provider: str = "gemini", target_per_tas
         for lang in ["en", "vi"]:
             single_pool[lang] = [e for e in single_pool[lang] if f"single:{e['keyword'].lower()}" not in seen_sigs]
 
-    plan = [
-        ("en", target_en, existing_en),
-        ("vi", target_vi, existing_vi),
-    ]
-    sleep_between = max(1.2, 3.2 / num_keys) if provider == "gemini" else 0.3
+    sleep_between = max(1.2, 3.2 / num_keys) if provider == "gemini" else 0.15
     total_written = existing_total
 
     with out_path.open("a", encoding="utf-8") as f_out:
@@ -910,7 +1143,50 @@ def generate(task: str, out_path: Path, provider: str = "gemini", target_per_tas
                 print(f"[INFO] Task {task} [{lang}]: Already completed ({already_done}/{count}). Skipping.", flush=True)
                 continue
 
-            print(f"\n[INFO] Task {task}: generating {remaining} samples for {lang_label} (progress: {already_done}/{count})...", flush=True)
+            print(f"\n[INFO] Task {task}: generating {remaining} samples for {lang_label} (progress: {already_done}/{count}, workers={workers})...", flush=True)
+
+            if task == "KEYWORD_RESEARCH" and workers > 1 and provider == "openai":
+                i = already_done
+                next_seq = already_done
+                write_lock = threading.Lock()
+                consecutive_failures = 0
+
+                while i < count:
+                    batch_n = min(count - i, max(workers, 12))
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futures = [
+                            pool.submit(
+                                _generate_one_kw_record,
+                                lang,
+                                next_seq + k,
+                                student_system,
+                                teacher_system,
+                                provider,
+                                client,
+                                gemini_mgr,
+                            )
+                            for k in range(batch_n)
+                        ]
+                        next_seq += batch_n
+                        for fut in as_completed(futures):
+                            rec = fut.result()
+                            if rec is None:
+                                consecutive_failures += 1
+                                if consecutive_failures >= 15:
+                                    print("[ERROR] Too many consecutive failures. Stopping cleanly.", flush=True)
+                                    return False
+                                continue
+                            with write_lock:
+                                if i >= count:
+                                    continue
+                                f_out.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                                f_out.flush()
+                                total_written += 1
+                                i += 1
+                                consecutive_failures = 0
+                                if i % 10 == 0 or i == count:
+                                    print(f"[INFO] Task {task} [{lang}]: {i}/{count} samples (Total saved: {total_written})", flush=True)
+                continue
 
             cb_schedule = build_cb_mode_schedule(count) if task == "CONTENT_BRIEF" else []
             s_idx = 0
@@ -1043,12 +1319,15 @@ def generate(task: str, out_path: Path, provider: str = "gemini", target_per_tas
 
 
 if __name__ == "__main__":
+    load_backend_env_defaults()
     parser = argparse.ArgumentParser(description="Generate full UI-coverage v2.1 dataset for QLoRA fine-tuning")
     parser.add_argument("--task", choices=["KEYWORD_RESEARCH", "CONTENT_BRIEF", "ALL"], default="ALL")
+    parser.add_argument("--lang", choices=["both", "en", "vi"], default="both", help="Language slice to generate (default: both)")
     parser.add_argument("--out", default="../data/raw/", help="Output directory or file path")
     parser.add_argument("--provider", choices=["openai", "gemini"], default="gemini")
     parser.add_argument("--target", type=int, default=TARGET_PER_TASK, help="Samples per task (default: 1200 -> 2400 total)")
     parser.add_argument("--gemini-model", default="gemini-3.1-flash-lite", help="Gemini model name (default: gemini-3.1-flash-lite)")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent worker threads for OpenAI KW generation (default: 1)")
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -1056,18 +1335,19 @@ if __name__ == "__main__":
     if args.task == "ALL":
         kw_file = out / "keyword_research_raw.jsonl"
         cb_file = out / "content_brief_raw.jsonl"
-        success_kw = generate("KEYWORD_RESEARCH", kw_file, args.provider, args.target, gemini_model=args.gemini_model)
+        success_kw = generate("KEYWORD_RESEARCH", kw_file, args.provider, args.target, gemini_model=args.gemini_model, lang_filter=args.lang, workers=args.workers)
         if not success_kw:
             print("\n[STOP] KEYWORD_RESEARCH paused before completing. Re-run with fresh API keys to auto-resume.")
             sys.exit(1)
-        success_cb = generate("CONTENT_BRIEF", cb_file, args.provider, args.target, kw_raw_path=kw_file, gemini_model=args.gemini_model)
+        success_cb = generate("CONTENT_BRIEF", cb_file, args.provider, args.target, kw_raw_path=kw_file, gemini_model=args.gemini_model, lang_filter=args.lang, workers=args.workers)
         if not success_cb:
             print("\n[STOP] CONTENT_BRIEF paused before completing. Re-run with fresh API keys to auto-resume.")
             sys.exit(1)
     elif args.task == "KEYWORD_RESEARCH":
-        file = out if out.suffix == ".jsonl" else out / "keyword_research_raw.jsonl"
-        generate("KEYWORD_RESEARCH", file, args.provider, args.target, gemini_model=args.gemini_model)
+        default_name = "keyword_research_vi_raw.jsonl" if args.lang == "vi" else "keyword_research_raw.jsonl"
+        file = out if out.suffix == ".jsonl" else out / default_name
+        generate("KEYWORD_RESEARCH", file, args.provider, args.target, gemini_model=args.gemini_model, lang_filter=args.lang, workers=args.workers)
     else:
         file = out if out.suffix == ".jsonl" else out / "content_brief_raw.jsonl"
         kw_src = file.parent / "keyword_research_raw.jsonl"
-        generate("CONTENT_BRIEF", file, args.provider, args.target, kw_raw_path=kw_src, gemini_model=args.gemini_model)
+        generate("CONTENT_BRIEF", file, args.provider, args.target, kw_raw_path=kw_src, gemini_model=args.gemini_model, lang_filter=args.lang, workers=args.workers)

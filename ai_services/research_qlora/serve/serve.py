@@ -52,7 +52,7 @@ app.add_middleware(
 BASE_MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"
 ADAPTER_DIR = Path(__file__).resolve().parent / "adapter"
 
-SYSTEM_KW = """You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs.
+SYSTEM_KW = """You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs aligned with Google Search Essentials (Helpful Content, SEO Starter Guide, Scaled Content Abuse policy) and Princeton GEO Query Fan-Out principles.
 Given a niche or topic, language, and optional business context, return ONLY a JSON object (no markdown, no explanation) in this exact schema:
 {
   "keywords": [
@@ -60,13 +60,14 @@ Given a niche or topic, language, and optional business context, return ONLY a J
   ]
 }
 Rules:
-- Return 6-9 distinct keyword objects covering diverse search intents; avoid near-duplicate query permutations (prevent Scaled Content Abuse) and keyword stuffing.
-- keyword: 2-7 words, natural helpful search query style with accurate spelling and full diacritics.
+- Return 6-9 distinct, complete keyword objects covering diverse search intents; avoid near-duplicate query permutations (prevent Scaled Content Abuse) and keyword stuffing.
+- keyword: 2-7 words (3-100 chars), natural helpful search query style with accurate spelling and full diacritics. Never emit dangling incomplete phrases (e.g., ending with "cho", "với", "hay", "tại", "ở", or bare "giá") or third-party marketplace/forum tags (Shopee, Lazada, Tiki, Sendo, Facebook, TikTok, Voz, Reddit).
+- Include 1-2 natural conversational question queries suitable for GEO Answer Blocks and Question Headings, plus 1-2 comparison or technical specification queries.
 - intent must strictly follow these rules:
-  * Transactional: explicit buying, ordering, pricing, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá).
+  * Transactional: explicit buying, ordering, pricing, authenticity, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá, chính hãng, ở đâu).
   * Commercial: comparing, reviewing, or researching products before buying (best, top, review, vs, compare, đánh giá, so sánh, tốt nhất, nên mua, loại nào tốt, product + audience/budget).
   * Informational: learning, how-to guides, tips, definitions, troubleshooting (how to, what is, why, tips, guide, cách, hướng dẫn, là gì, tại sao, kinh nghiệm, bảo quản).
-  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý chính hãng, trang chủ + brand name).
+  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý, showroom, trang chủ + brand name).
 - No volume, KD, or CPC fields — only keyword + intent.
 - Language of keywords must strictly match the Language parameter."""
 
@@ -118,9 +119,9 @@ def refine_search_intent(kw: str, suggested_intent: str) -> str:
     if any(p in kw_lower for p in commercial_phrases):
         return SearchIntent.COMMERCIAL.value
 
-    # 3. Explicit Transactional buying/pricing cues
+    # 3. Explicit Transactional buying/pricing cues (including "chính hãng" / "ở đâu" aligned with Node backend)
     transactional_cues = (
-        "mua ", "đặt mua", "báo giá", "bảng giá", "giá rẻ", "khuyến mãi", "mã giảm giá",
+        "mua ", "đặt mua", "báo giá", "bảng giá", "giá rẻ", "khuyến mãi", "mã giảm giá", "chính hãng", "ở đâu",
         "buy ", "order ", "for sale", "discount", "coupon", "price "
     )
     if any(cue in kw_lower for cue in transactional_cues):

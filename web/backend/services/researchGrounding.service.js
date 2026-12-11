@@ -105,18 +105,23 @@ export async function callGeminiJson({
   temperature = 0.25,
   timeoutMs = 20000,
   preferredModel = null,
+  jsonSchema = null,
 }) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured.");
   }
 
+  const effectiveSystem = jsonSchema
+    ? `${systemInstruction ? `${systemInstruction}\n\n` : ""}STRICT JSON SCHEMA (ALL REQUIRED KEYS MUST BE NON-EMPTY):\n${JSON.stringify(jsonSchema)}`
+    : systemInstruction;
+
   const models = preferredModel ? resolveGeminiModels(preferredModel) : resolveGeminiModels();
   const { text: rawText, model } = await generateGeminiContent({
     apiKey,
     models,
     contents: prompt,
-    systemInstruction: systemInstruction || undefined,
+    systemInstruction: effectiveSystem || undefined,
     responseMimeType: "application/json",
     temperature,
     timeoutMs,
@@ -200,7 +205,7 @@ export async function callOpenAiJson({
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(isReasoningModel ? Math.max(timeoutMs, 30000) : timeoutMs),
+          signal: AbortSignal.timeout(isReasoningModel ? Math.max(timeoutMs, 65000) : timeoutMs),
         });
 
         const data = await res.json().catch(() => ({}));
@@ -282,9 +287,11 @@ export async function callResearchLlmJson({
         temperature,
         timeoutMs,
         preferredModel: preferredGeminiModel,
+        jsonSchema,
       });
     } catch (err) {
       lastError = err;
+      console.warn(`[ResearchLlm] Provider "${provider}" failed (${err.message}), trying next if available.`);
     }
   }
 

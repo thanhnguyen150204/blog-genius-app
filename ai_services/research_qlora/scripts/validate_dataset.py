@@ -12,20 +12,17 @@ import re
 from collections import Counter
 from pathlib import Path
 
-INTENT_ENUM = {"Informational", "Commercial", "Transactional", "Navigational"}
+from kw_rules import (
+    INTENT_ENUM,
+    SYSTEM_KW,
+    has_vi_diacritics,
+    normalize_kw_items,
+)
+
 FUNNEL_ENUM = {"TOFU", "MOFU", "BOFU"}
 CONTENT_TYPE_ENUM = {"Informational", "Buyer's guide", "How-to", "FAQ"}
 STYLE_ENUM = {"Informative", "Analytical", "Instructive", "Persuasive", "Conversational"}
 TONE_ENUM = {"Authoritative", "Caring", "Friendly", "Informative", "Formal", "Conversational"}
-
-VI_DIACRITICS = set(
-    "àáâãèéêìíòóôõùúýăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ"
-    "ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝĂĐƠƯẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỶỸỴ"
-)
-
-
-def has_vi_diacritics(text: str) -> bool:
-    return any(ch in VI_DIACRITICS for ch in text)
 
 
 def parse_selected_keywords(user_msg: str) -> list[str]:
@@ -50,7 +47,7 @@ def parse_known_intent(user_msg: str) -> str:
     return ""
 
 
-def validate_kw_response(obj: dict, is_vi: bool) -> list[str]:
+def validate_kw_response(obj: dict, is_vi: bool, sync_system: bool = False) -> list[str]:
     errors = []
     if not isinstance(obj, dict):
         return ["Response is not a JSON object"]
@@ -59,24 +56,22 @@ def validate_kw_response(obj: dict, is_vi: bool) -> list[str]:
     if not isinstance(kws, list) or len(kws) < 5:
         return ["keywords must be a list with >= 5 items"]
 
-    vi_no_accents = 0
-    for idx, item in enumerate(kws):
-        if not isinstance(item, dict):
-            errors.append(f"keywords[{idx}] must be an object")
-            continue
+    cleaned, stats = normalize_kw_items(kws, "vi" if is_vi else "en")
+    if len(cleaned) < 5:
+        return [
+            f"only {len(cleaned)} clean keywords left after filtering "
+            f"(dropped_noise={stats['dropped_noise']}, dropped_len={stats['dropped_len']})"
+        ]
 
-        kw_val = item.get("keyword")
-        if not isinstance(kw_val, str) or not kw_val.strip():
-            errors.append(f"keywords[{idx}].keyword missing or empty")
-        elif is_vi and not has_vi_diacritics(kw_val):
-            vi_no_accents += 1
+    if is_vi and stats["vi_missing_diacritics"] > 1:
+        errors.append(f"Vietnamese sample has {stats['vi_missing_diacritics']} unaccented/English keywords")
 
-        intent = item.get("intent")
-        if intent not in INTENT_ENUM:
-            errors.append(f"keywords[{idx}].intent '{intent}' not in enum")
+    for idx, item in enumerate(cleaned):
+        if item.get("intent") not in INTENT_ENUM:
+            errors.append(f"keywords[{idx}].intent '{item.get('intent')}' not in enum")
 
-    if is_vi and vi_no_accents > 1:
-        errors.append(f"Vietnamese sample has {vi_no_accents} unaccented/English keywords")
+    if sync_system and not errors:
+        obj["keywords"] = cleaned
 
     return errors
 
@@ -186,7 +181,7 @@ def detect_ctx_combo(user_msg: str) -> str:
     return "none"
 
 
-def process(task: str, inp: Path, out: Path) -> int:
+def process(task: str, inp: Path, out: Path, lang_filter: str = "all", sync_system: bool = False) -> int:
     seen_hashes = set()
     good, bad = [], []
     lang_counts = Counter()
@@ -223,6 +218,10 @@ def process(task: str, inp: Path, out: Path) -> int:
             continue
 
         is_vi = "Language: Vietnamese" in user_msg
+        sample_lang = "vi" if is_vi else "en"
+        if lang_filter != "all" and sample_lang != lang_filter:
+            bad.append((lineno, f"filtered out by --lang {lang_filter} (got {sample_lang})"))
+            continue
 
         try:
             obj = json.loads(assistant_msg)
@@ -231,7 +230,7 @@ def process(task: str, inp: Path, out: Path) -> int:
             continue
 
         if task == "KEYWORD_RESEARCH":
-            errors = validate_kw_response(obj, is_vi)
+            errors = validate_kw_response(obj, is_vi, sync_system=sync_system)
             dk = dedup_key_kw(obj)
         else:
             errors = validate_cb_response(obj, user_msg, is_vi)
@@ -265,6 +264,17 @@ def process(task: str, inp: Path, out: Path) -> int:
             intent_counts[obj.get("dominant_intent", "?")] += 1
 
         clean = {k: v for k, v in record.items() if k != "_meta"}
+        if sync_system and task == "KEYWORD_RESEARCH":
+            updated_msgs = []
+            for m in clean.get("messages", []):
+                role = m.get("role")
+                if role == "system":
+                    updated_msgs.append({"role": "system", "content": SYSTEM_KW})
+                elif role == "assistant":
+                    updated_msgs.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
+                else:
+                    updated_msgs.append(m)
+            clean["messages"] = updated_msgs
         good.append(clean)
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -289,6 +299,8 @@ def process(task: str, inp: Path, out: Path) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Validate and filter raw ChatML samples")
     parser.add_argument("--task", choices=["KEYWORD_RESEARCH", "CONTENT_BRIEF", "ALL"], default="ALL")
+    parser.add_argument("--lang", choices=["all", "en", "vi"], default="all", help="Keep only matching language slice")
+    parser.add_argument("--sync-system", action="store_true", help="Sync KW system prompt & refine Search Intent labels to backend rules")
     parser.add_argument("--inp", default="../data/raw/", help="Input directory or file path")
     parser.add_argument("--out", default="../data/", help="Output directory or file path")
     args = parser.parse_args()
@@ -297,8 +309,8 @@ if __name__ == "__main__":
     out = Path(args.out)
 
     if args.task == "ALL":
-        n_kw = process("KEYWORD_RESEARCH", inp / "keyword_research_raw.jsonl", out / "keyword_research.jsonl")
-        n_cb = process("CONTENT_BRIEF", inp / "content_brief_raw.jsonl", out / "content_brief.jsonl")
+        n_kw = process("KEYWORD_RESEARCH", inp / "keyword_research_raw.jsonl", out / "keyword_research.jsonl", args.lang, args.sync_system)
+        n_cb = process("CONTENT_BRIEF", inp / "content_brief_raw.jsonl", out / "content_brief.jsonl", args.lang, args.sync_system)
         total = n_kw + n_cb
         print(f"\n[SUMMARY] Total clean v2.1 samples: {total} (KW: {n_kw}, CB: {n_cb})")
         if total >= 2200:
@@ -306,10 +318,12 @@ if __name__ == "__main__":
         else:
             print(f"[WARN] Collected {total} samples (target: ~2400).")
     elif args.task == "KEYWORD_RESEARCH":
-        f_inp = inp if inp.suffix == ".jsonl" else inp / "keyword_research_raw.jsonl"
-        f_out = out if out.suffix == ".jsonl" else out / "keyword_research.jsonl"
-        process("KEYWORD_RESEARCH", f_inp, f_out)
+        default_in = "keyword_research_vi_raw.jsonl" if args.lang == "vi" else "keyword_research_raw.jsonl"
+        default_out = "keyword_research_vi.jsonl" if args.lang == "vi" else "keyword_research.jsonl"
+        f_inp = inp if inp.suffix == ".jsonl" else inp / default_in
+        f_out = out if out.suffix == ".jsonl" else out / default_out
+        process("KEYWORD_RESEARCH", f_inp, f_out, args.lang, args.sync_system)
     else:
         f_inp = inp if inp.suffix == ".jsonl" else inp / "content_brief_raw.jsonl"
         f_out = out if out.suffix == ".jsonl" else out / "content_brief.jsonl"
-        process("CONTENT_BRIEF", f_inp, f_out)
+        process("CONTENT_BRIEF", f_inp, f_out, args.lang, args.sync_system)

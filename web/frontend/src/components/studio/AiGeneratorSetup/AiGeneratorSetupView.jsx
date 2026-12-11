@@ -819,16 +819,21 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             </Text>
 
             {initialBrief && (
-              <Banner tone="success" title="Content Brief connected to Content Studio">
+              <Banner tone="success" title="Content Brief applied">
                 <p>
-                  Active brief fields loaded into Outline, Section Chaining, Featured Image &amp; SEO/GEO Meta:{" "}
+                  Your outline, SEO settings, and verified talking points are ready for this post:{" "}
                   <strong>{initialBrief.dominant_intent || "Informational"}</strong> ({initialBrief.funnel_stage || "TOFU"}) •{" "}
                   <strong>~{initialBrief.target_word_count || 1800} words</strong> •{" "}
-                  <strong>{Array.isArray(initialBrief.key_talking_points) ? initialBrief.key_talking_points.length : 0} talking points</strong>
-                  {initialBrief.featured_image_prompt ? " • Visual hero brief ready" : ""}
+                  <strong>
+                    {Array.isArray(initialBrief.key_talking_points)
+                      ? initialBrief.key_talking_points.length
+                      : 0}{" "}
+                    key points
+                  </strong>
+                  {initialBrief.featured_image_prompt ? " • Cover image idea ready" : ""}
                   {Array.isArray(initialBrief.eeat_and_media_plan?.store_products) &&
                   initialBrief.eeat_and_media_plan.store_products.length > 0
-                    ? ` • ${initialBrief.eeat_and_media_plan.store_products.length} matched store product(s)`
+                    ? ` • ${initialBrief.eeat_and_media_plan.store_products.length} store product(s)`
                     : ""}
                   {initialBrief.eeat_and_media_plan?.recommended_author?.name
                     ? ` • Author: ${initialBrief.eeat_and_media_plan.recommended_author.name}`
