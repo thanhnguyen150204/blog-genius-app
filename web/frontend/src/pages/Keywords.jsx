@@ -316,12 +316,21 @@ export default function Keywords() {
       if (elapsed < 45000) return 2500;
       return 5000;
     };
+    let notFoundCount = 0;
 
     while (Date.now() - startTime < maxWaitMs) {
       const elapsed = Date.now() - startTime;
       await new Promise((resolve) => setTimeout(resolve, getInterval(elapsed)));
       try {
         const statusRes = await fetch(`/api/ai/research/brief/status/${jobId}`);
+        if (statusRes.status === 404) {
+          notFoundCount += 1;
+          if (notFoundCount >= 2) {
+            throw new Error("Brief job expired on the server (e.g., server restarted). Please try again.");
+          }
+          continue;
+        }
+        notFoundCount = 0;
         if (!statusRes.ok) continue;
         const statusResult = await statusRes.json();
         if (statusResult.status === "completed" && statusResult.data) {
@@ -336,7 +345,7 @@ export default function Keywords() {
         console.warn("[AnalyzeBrief] Polling attempt error, will retry:", pollErr);
       }
     }
-    throw new Error("Brief generation timed out after 6 minutes. Please try again.");
+    throw new Error("Brief generation timed out after 3 minutes. Please try again.");
   };
 
   const handleAnalyzeBrief = async (kwItem) => {
@@ -396,15 +405,35 @@ export default function Keywords() {
     if (kwsToSave.length > 0) {
       addSavedKeywords(kwsToSave);
     }
+    const sanitizedSlug = brief?.seo_meta?.url_slug
+      ? String(brief.seo_meta.url_slug)
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "d")
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 100)
+      : undefined;
+    const normalizedBrief = brief?.seo_meta
+      ? {
+          ...brief,
+          seo_meta: {
+            ...brief.seo_meta,
+            ...(sanitizedSlug ? { url_slug: sanitizedSlug } : {}),
+          },
+        }
+      : brief;
     const studioLang = language.startsWith("vi") ? "Vietnamese" : "English(US)";
     setIsBriefModalOpen(false);
     navigate("/studio", {
       state: {
         brief: {
-          ...brief,
+          ...normalizedBrief,
           language: studioLang,
-          business_desc: businessDesc.trim() || brief?.business_desc || "",
-          target_audience: brief?.target_audience || targetCustomer.trim() || "",
+          business_desc: businessDesc.trim() || normalizedBrief?.business_desc || "",
+          target_audience: normalizedBrief?.target_audience || targetCustomer.trim() || "",
         },
       },
     });

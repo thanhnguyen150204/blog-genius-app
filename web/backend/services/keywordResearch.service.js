@@ -7,8 +7,8 @@ import {
 const VALID_INTENTS = ["Informational", "Commercial", "Transactional", "Navigational"];
 const VALID_TOPIC_MODES = ["single_focus", "intersection", "comparison", "multi_pillar"];
 
-// Matches the exact SYSTEM_KW prompt used during QLoRA fine-tuning (ai_services/research_qlora/serve/serve.py)
-const FINETUNED_KEYWORD_SYSTEM_PROMPT = `You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs.
+// Matches the exact SYSTEM_KW prompt used during QLoRA fine-tuning (ai_services/research_qlora/serve/serve.py & generate_dataset.py)
+const FINETUNED_KEYWORD_SYSTEM_PROMPT = `You are an expert SEO & GEO (Generative Engine Optimization) analyst for Shopify e-commerce blogs aligned with Google Search Essentials (Helpful Content, SEO Starter Guide, Scaled Content Abuse policy) and Princeton GEO Query Fan-Out principles.
 Given a niche or topic, language, and optional business context, return ONLY a JSON object (no markdown, no explanation) in this exact schema:
 {
   "keywords": [
@@ -16,13 +16,14 @@ Given a niche or topic, language, and optional business context, return ONLY a J
   ]
 }
 Rules:
-- Return 6-9 distinct keyword objects covering diverse search intents; avoid near-duplicate query permutations (prevent Scaled Content Abuse) and keyword stuffing.
-- keyword: 2-7 words, natural helpful search query style with accurate spelling and full diacritics.
+- Return 6-9 distinct, complete keyword objects covering diverse search intents; avoid near-duplicate query permutations (prevent Scaled Content Abuse) and keyword stuffing.
+- keyword: 2-7 words (3-100 chars), natural helpful search query style with accurate spelling and full diacritics. Never emit dangling incomplete phrases (e.g., ending with "cho", "với", "hay", "tại", "ở", or bare "giá") or third-party marketplace/forum tags (Shopee, Lazada, Tiki, Sendo, Facebook, TikTok, Voz, Reddit).
+- Include 1-2 natural conversational question queries suitable for GEO Answer Blocks and Question Headings, plus 1-2 comparison or technical specification queries.
 - intent must strictly follow these rules:
-  * Transactional: explicit buying, ordering, pricing, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá).
+  * Transactional: explicit buying, ordering, pricing, authenticity, or deal intent (buy, order, price, deal, discount, mua, bán, giá, đặt mua, khuyến mãi, báo giá, chính hãng, ở đâu).
   * Commercial: comparing, reviewing, or researching products before buying (best, top, review, vs, compare, đánh giá, so sánh, tốt nhất, nên mua, loại nào tốt, product + audience/budget).
   * Informational: learning, how-to guides, tips, definitions, troubleshooting (how to, what is, why, tips, guide, cách, hướng dẫn, là gì, tại sao, kinh nghiệm, bảo quản).
-  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý chính hãng, trang chủ + brand name).
+  * Navigational: searching for a specific brand, official website, or store location (official store, website, login, cửa hàng, đại lý, showroom, trang chủ + brand name).
 - No volume, KD, or CPC fields — only keyword + intent.
 - Language of keywords must strictly match the Language parameter.`;
 
@@ -175,7 +176,7 @@ const KEYWORD_CURATION_JSON_SCHEMA = {
   },
 };
 
-const SEED_SYSTEM_INSTRUCTION = `You are a Principal Search Query Strategist for Shopify e-commerce SEO/GEO.
+const SEED_SYSTEM_INSTRUCTION = `You are a Principal Search Query Strategist for Shopify e-commerce SEO/GEO aligned with Google Search Essentials (Helpful Content, Scaled Content Abuse policy) and Princeton GEO Query Fan-Out (arXiv:2311.09735).
 Return ONLY valid JSON: {"topic_mode":"single_focus|intersection|comparison|multi_pillar","anchor_topics":["..."],"context_strategy":"<1 concise sentence>","seeds":["..."]}.
 
 1. CLASSIFY "topic_mode" & "anchor_topics" (tags may be in ANY order):
@@ -193,20 +194,20 @@ Return ONLY valid JSON: {"topic_mode":"single_focus|intersection|comparison|mult
 
 3. STEM FORMAT:
 - Follow the Requested Stems Count, Target Language, Allowed Characters, and Stem Examples specified in the user message.
-- Keep every stem SHORT (2-5 words, max 6) ending mid-phrase so Google Autocomplete generates rich completions; span guides, specs/standards, comparisons, reviews, pricing/buying, and troubleshooting.`;
+- Keep every stem SHORT (2-5 words, max 6) ending mid-phrase so Google Autocomplete generates rich completions; span guides, specs/standards, comparisons, reviews, pricing/buying, and troubleshooting. Never include third-party forum/marketplace names (Shopee, Lazada, Tiki, Sendo, Facebook, TikTok, Voz, Reddit).`;
 
 const CURATION_SYSTEM_INSTRUCTION = `You are a Principal SEO & GEO Keyword Strategist for Shopify e-commerce blogs, aligned with Google Search Central (AI Optimization Guide, AI Features, SEO Starter Guide, Helpful Content, Scaled Content Abuse policy) and Princeton GEO research (arXiv:2311.09735).
 Return ONLY valid JSON: {"keywords":[{"keyword":"...","intent":"Informational|Commercial|Transactional|Navigational","from_real_pool":true,"rationale":"<1 concise sentence in Target Language>"}]}.
 
 STRATEGY RULES:
-1. AIM FOR FULL COUNT WITH STRICT QUALITY: Aim to return the requested Target Count distinct, high-value keywords strictly in Target Language whenever Real Candidate Pool has enough clean, non-overlapping matches; ONLY return fewer (minimum 6) if the pool genuinely lacks valid audience-aligned candidates — NEVER pad with off-audience filler or duplicates.
-2. GROUNDING & NOISE FILTER: Keep exact phrasing from Real Candidate Pool ("from_real_pool": true) whenever clean and aligned with suggest_rank/multi_seed signals. Discard third-party forum/social names (voz, reddit, tinhte, facebook, tiktok...), competitor marketplace tags (shopee, lazada, tiki...), and off-topic spam.
+1. AIM FOR FULL COUNT WITH STRICT QUALITY: Aim to return the requested Target Count distinct, high-value keywords (3-100 chars, complete non-dangling phrasing) strictly in Target Language whenever Real Candidate Pool has enough clean, non-overlapping matches; ONLY return fewer (minimum 6) if the pool genuinely lacks valid audience-aligned candidates — NEVER pad with off-audience filler or duplicates.
+2. GROUNDING & NOISE FILTER: Keep exact phrasing from Real Candidate Pool ("from_real_pool": true) whenever clean and aligned with suggest_rank/multi_seed signals. Discard third-party forum/social names (voz, reddit, tinhte, facebook, tiktok...), competitor marketplace tags (shopee, lazada, tiki, sendo...), dangling incomplete stems, and off-topic spam.
 3. FOLLOW TOPIC & CONTEXT DIRECTIVES STRICTLY (provided in user message):
    - Respect the Topic Coverage Directive (single_focus, intersection, comparison, or multi_pillar parity).
    - Respect Context Directive + HARD REJECTION CHECK: NEVER select any query whose rationale would admit it conflicts with Target Customer or Business Description — exclude mismatches completely.
 4. ANTI-DUPLICATION & ANGLE DIVERSITY: Google understands synonyms well, so NEVER waste two slots on near-duplicate queries, multiple size/number permutations (e.g., both "15m2" and "30m2"), or repeating the same sub-angle/template within one Intent. Spread picks across sizing/fit, specs/materials, multiple audience segments, comparisons, troubleshooting, and price tiers.
-5. AI MODE QUERY FAN-OUT & PRINCETON GEO SIGNALS: Include 2-3 natural conversational question queries suitable for direct AI Overviews Answer Blocks ("from_real_pool": true if in pool, or false only when pool lacks questions/underserved target segments), PLUS 1-2 queries covering concrete technical criteria, specs, or honest trade-offs.
-6. INTENT BALANCE & CONSISTENCY: Aim for ~35% Informational ("cách...", "hướng dẫn...", "...là gì", "tại sao...", "có nên...", "how to..."), ~35% Commercial ("tốt nhất", "review", "đánh giá", "so sánh", "hãng nào tốt", "best...", "vs"), ~20% Transactional ("mua", "giá", "bao nhiêu", "giá rẻ", "chính hãng", "ở đâu", "buy", "price"), ~10% Navigational (brand/store lookups if aligned). Rationale MUST match intent; NEVER invent volume/CPC/competition numbers.`;
+5. AI MODE QUERY FAN-OUT & PRINCETON GEO SIGNALS: Include 2-3 natural conversational question queries suitable for direct AI Overviews Answer Blocks and Question Headings ("from_real_pool": true if in pool, or false only when pool lacks questions/underserved target segments), PLUS 1-2 queries covering concrete technical criteria, specs, or transparent comparison trade-offs.
+6. INTENT BALANCE & CONSISTENCY: Aim for ~35% Informational ("cách...", "hướng dẫn...", "...là gì", "tại sao...", "có nên...", "kinh nghiệm mua...", "how to..."), ~35% Commercial ("tốt nhất", "review", "đánh giá", "so sánh", "hãng nào tốt", "best...", "vs"), ~20% Transactional ("mua", "giá", "bao nhiêu", "giá rẻ", "chính hãng", "ở đâu", "buy", "price"), ~10% Navigational (specific brand/official store lookups WITHOUT "chính hãng", e.g., "cửa hàng <brand>", "website <brand>", "showroom <brand>"). Rationale MUST explain concrete SEO/GEO blog value matching the intent; NEVER invent volume/CPC/competition numbers.`;
 
 /**
  * Deterministic intent guardrail preventing obvious misclassifications

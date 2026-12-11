@@ -1,0 +1,14 @@
+{
+  "test_samples": 130,
+  "valid_json_rate": 100.0,
+  "count_6_9_compliance_rate": 100.0,
+  "zero_noise_rate": 100.0,
+  "total_generated_keywords": 961,
+  "intent_distribution": {
+    "Transactional": 319,
+    "Commercial": 260,
+    "Informational": 259,
+    "Navigational": 123
+  },
+  "valid_intent_rate": 100.0
+}

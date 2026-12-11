@@ -55,19 +55,23 @@ CRITICAL QUALITY, SEO & GEO RULES:
    - "seo_title": 32-52 characters (strictly <= 52 chars so Shopify ' - StoreName' stays under 600px), primary keyword naturally placed early, zero keyword stuffing.
    - "h1_title": 35-65 characters (<= 70 max), aligned in topic/wording with "seo_title" so Google preserves the Title Link.
    - "meta_description": 120-158 characters, concise human-readable summary snippet (NEVER a comma-separated keyword list).
-   - "url_slug": lowercase ASCII hyphenated slug with meaningful words (e.g. "cach-chon-ao-khoac-chong-nuoc"), no accents or underscores.
+   - "url_slug": <= 100 chars lowercase ASCII hyphenated descriptive slug (e.g. "cach-chon-ao-khoac-chong-nuoc"), no accents, IDs, or underscores.
    - "image_alt_text": <= 125 chars, descriptive real-world scene alt text without keyword stuffing.
    - "excerpt": 90-180 chars, crisp 1-2 sentence editorial blog summary for Shopify article cards.
    - "featured_image_prompt": <= 180 chars in concise visual English describing a clean 16:9 photorealistic editorial hero image matching the topic, with NO text/watermarks/logos.
-7. PRINCETON GEO AUTHORITY SIGNALS ("princeton_geo_signals" - arXiv:2311.09735):
+7. GEO STRUCTURE, PRINCETON SIGNALS & SXO ("geo_blueprint", "princeton_geo_signals", "suggested_cta" - arXiv:2311.09735 & Google AI Optimization Guide):
+   - "answer_block_focus": direct 40-60 word TL;DR summary question/takeaway tailored for the top of the article.
+   - "comparison_table_idea": concrete structured comparison table / criteria matrix (with transparent selection criteria and current year/review context for Best/Top/Vs/Review topics).
+   - "faq_questions": 2-4 natural reader-helpful questions phrased cleanly to double as Question-Style H2/H3 Headings and helpful FAQ accordion Q&A (helpful for readers, Bing, and Perplexity; note Google Search does not require FAQ markup for AI Search).
    - "domain_technical_terms": 4-6 accurate technical/domain terms or standards for fluent, authoritative prose.
    - "expert_quote_or_verdict": 1 crisp authoritative insight or quoted takeaway grounded in [Sx] (or qualitative editorial verdict without invented stats).
+   - "suggested_cta": natural SXO next step connecting readers to relevant Shopify store collections or products without pushy spam.
 8. HELPFUL CONTENT, ORIGINALITY, MEDIA & FRESHNESS ("eeat_and_media_plan" - Google AI Optimization Guide, Creating Helpful Content, SEO Starter Guide):
-   - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs, AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler or simply rewrite what others published).
+   - "experience_angle": highlight concrete first-hand usage/testing criteria, honest trade-offs (Who/How/Why E-E-A-T), AND the unique non-rehashed angle/content gap missing from top SERP pages [S1..S7] (never write robotic AI filler clichés).
    - "media_recommendations": where to place crisp high-res photos (with descriptive alt text) or walkthrough videos near relevant paragraphs (supporting Core Web Vitals: lightweight HTML, explicit image dimensions, LCP <= 2.5s, INP < 200ms, CLS < 0.1).
-   - "internal_link_topics": 2-3 specific internal link targets (use real Shopify store blog/product paths from SHOPIFY STORE CONTEXT when provided, otherwise descriptive anchor-text topic targets) plus reminder to use rel="nofollow" on untrusted external links.
-   - "anti_cannibalization_note": confirm consolidating selected queries into one comprehensive pillar page (avoiding Google Scaled Content Abuse); if SHOPIFY STORE CONTEXT flags an overlapping existing post, advise updating/canonicalizing or differentiating clearly.
-   - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (or removed if outdated) and remind to keep spelling & grammar spotless.
+   - "internal_link_topics": 2-3 specific crawlable internal link targets (use real Shopify store blog/product paths from SHOPIFY STORE CONTEXT when provided, otherwise descriptive anchor-text topic targets) plus reminder to use rel="nofollow" on untrusted external links.
+   - "anti_cannibalization_note": confirm consolidating selected queries into one comprehensive pillar page (avoiding Google Scaled Content Abuse and duplicate meta titles/descriptions); if SHOPIFY STORE CONTEXT flags an overlapping existing post, advise updating/canonicalizing or differentiating clearly.
+   - "freshness_update_note": note which specs, prices, or model versions should be checked/updated over time (supporting 90-day content freshness) and remind to keep spelling & grammar spotless.
 9. ADAPTIVE INPUT HANDLING: Follow the Request Input Mode (single_keyword vs multi_keyword_cluster) and Context Availability directives in the user message.
 10. STRICT ENUM ALIGNMENT: Pick strictly from allowed enums: "dominant_intent", "funnel_stage", "recommended_content_type", "recommended_style", "recommended_tone", "recommended_complexity".
 11. LANGUAGE RULE: Keep prose fields strictly in the requested Target Output Language (except "url_slug" ASCII and "featured_image_prompt" clean visual English).`;
