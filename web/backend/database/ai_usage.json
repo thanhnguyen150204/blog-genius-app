@@ -1,0 +1,52 @@
+{
+  "default::2026-12": {
+    "shopDomain": "default",
+    "month": "2026-12",
+    "totalTokens": 3904,
+    "byProvider": {
+      "gemini": {
+        "promptTokens": 3157,
+        "completionTokens": 747,
+        "totalTokens": 3904,
+        "requests": 1
+      },
+      "gpt": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      },
+      "qwen": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      }
+    }
+  },
+  "quyenstore-y3i89sov.myshopify.com::2026-12": {
+    "shopDomain": "quyenstore-y3i89sov.myshopify.com",
+    "month": "2026-12",
+    "totalTokens": 960,
+    "byProvider": {
+      "gemini": {
+        "promptTokens": 826,
+        "completionTokens": 134,
+        "totalTokens": 960,
+        "requests": 1
+      },
+      "gpt": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      },
+      "qwen": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      }
+    }
+  }
+}

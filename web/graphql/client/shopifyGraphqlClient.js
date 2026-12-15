@@ -1,4 +1,5 @@
 import * as shopRepo from "../../backend/repo/shop.repo.js";
+import Account from "../../backend/model/account.model.js";
 import { handleDevMockGraphQL } from "../mocks/devMockGraphql.js";
 
 const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || "2025-07";
@@ -11,8 +12,41 @@ const isTokenExpiringSoon = (expiresAt) => {
   return !Number.isNaN(ms) && ms - TOKEN_REFRESH_SAFETY_WINDOW_MS <= Date.now();
 };
 
-export const refreshShopAccessTokenIfNeeded = async (shop) => {
-  if (!shop?.refreshToken || !isTokenExpiringSoon(shop.expiresAt)) {
+const isInvalidTokenError = (status, errText = "") =>
+  status === 401 ||
+  /Invalid API key or access token|Non-expiring access tokens are no longer accepted/i.test(
+    errText
+  );
+
+const clearInvalidShopToken = async (cleanShop) => {
+  try {
+    await shopRepo.upsertShop({
+      shopDomain: cleanShop,
+      accessToken: "dev_mock_access_token",
+      refreshToken: null,
+      expiresAt: null,
+      refreshTokenExpiresAt: null,
+    });
+    await Account.updateMany(
+      { shopDomain: cleanShop },
+      {
+        $set: {
+          shopifyAccessToken: null,
+          shopifyScope: "",
+          shopifyConnectedAt: null,
+        },
+      }
+    );
+    console.warn(
+      `[Shopify GraphQL] Cleared invalid/non-expiring token for ${cleanShop}. Re-open the app in Shopify Admin to issue a new expiring token.`
+    );
+  } catch (clearErr) {
+    console.warn("[Shopify GraphQL] Failed clearing invalid token:", clearErr.message);
+  }
+};
+
+export const refreshShopAccessTokenIfNeeded = async (shop, force = false) => {
+  if (!shop?.refreshToken || (!force && !isTokenExpiringSoon(shop.expiresAt))) {
     return shop?.accessToken || null;
   }
 
@@ -86,9 +120,10 @@ export const executeShopifyGraphQL = async (shopDomain, query, variables = {}) =
     .replace(/\/.*$/, "")
     .trim();
 
+  let shop = null;
   let accessToken = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN || null;
   try {
-    const shop = await shopRepo.findActiveByDomain(cleanShop);
+    shop = await shopRepo.findActiveByDomain(cleanShop);
     if (shop?.accessToken && shop.accessToken !== "dev_mock_access_token") {
       accessToken = await refreshShopAccessTokenIfNeeded(shop);
     }
@@ -96,26 +131,54 @@ export const executeShopifyGraphQL = async (shopDomain, query, variables = {}) =
     // Graceful fallback if database connection is pending
   }
 
+  const runGraphqlFetch = async (token) => {
+    const response = await fetch(
+      `https://${cleanShop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Shopify-Access-Token": token,
+        },
+        body: JSON.stringify({ query, variables }),
+      }
+    );
+    const json = await response.json();
+    return { response, json };
+  };
+
   if (accessToken && accessToken !== "dev_mock_access_token") {
     try {
-      const response = await fetch(
-        `https://${cleanShop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Shopify-Access-Token": accessToken,
-          },
-          body: JSON.stringify({ query, variables }),
-        }
-      );
+      let { response, json } = await runGraphqlFetch(accessToken);
 
-      const json = await response.json();
+      if ((!response.ok || json.errors) && shop?.refreshToken) {
+        const firstErr = json.errors ? JSON.stringify(json.errors) : `HTTP ${response.status}`;
+        if (isInvalidTokenError(response.status, firstErr)) {
+          const refreshed = await refreshShopAccessTokenIfNeeded(shop, true);
+          if (refreshed && refreshed !== accessToken) {
+            accessToken = refreshed;
+            ({ response, json } = await runGraphqlFetch(accessToken));
+          }
+        }
+      }
+
       if (!response.ok || json.errors) {
         const errText = json.errors
           ? JSON.stringify(json.errors)
           : `HTTP ${response.status}`;
         console.warn(`[Shopify GraphQL] ${cleanShop} error:`, errText);
+
+        if (isInvalidTokenError(response.status, errText)) {
+          await clearInvalidShopToken(cleanShop);
+          if (process.env.NODE_ENV !== "production") {
+            return {
+              ...handleDevMockGraphQL(query, variables),
+              _source: "dev_mock",
+              _authWarning: `Cleared invalid Shopify token for ${cleanShop}. Re-open the app in Shopify Admin to re-authenticate.`,
+            };
+          }
+        }
+
         const isThemeQuery = /themeFilesUpsert|\bthemes\s*\(/i.test(query || "");
         const needsThemeExemption = /exemption\s+from\s+shopify/i.test(errText);
         return {

@@ -556,20 +556,6 @@ export default function Keywords() {
           <Text variant="headingLg" as="h1" fontWeight="bold">
             Suggest keywords
           </Text>
-          <div
-            style={{
-              backgroundColor: "#e0f2fe",
-              color: "#0284c7",
-              fontSize: "12.5px",
-              fontWeight: 600,
-              padding: "3px 10px",
-              borderRadius: "12px",
-              display: "inline-flex",
-              alignItems: "center",
-            }}
-          >
-            You have 305 AI Credits
-          </div>
         </div>
       </div>
 

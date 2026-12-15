@@ -1,7 +1,12 @@
 import { Router } from "express";
-import { verifyShopifySession } from "../middleware/shopifyAuth.middleware.js";
+import jwt from "jsonwebtoken";
+import {
+  normalizeShopDomain,
+  verifyShopifySession,
+} from "../middleware/shopifyAuth.middleware.js";
 import * as shopifyGraphqlService from "../services/shopifyGraphql.service.js";
 import * as shopRepo from "../repo/shop.repo.js";
+import Account from "../model/account.model.js";
 
 const router = Router();
 
@@ -45,11 +50,131 @@ router.put("/settings", async (req, res, next) => {
   }
 });
 
-router.get("/info", async (req, res, next) => {
+router.get("/info", async (req, res) => {
+  const fallbackName =
+    req.shop?.shopName ||
+    (req.shopDomain ? req.shopDomain.replace(/\.myshopify\.com$/i, "") : "Shopify Store");
   try {
     const info = await shopifyGraphqlService.getShopInfo(req.shopDomain);
+    return res.status(200).json({
+      success: true,
+      ...info,
+    });
+  } catch (error) {
+    return res.status(200).json({
+      success: true,
+      shop: {
+        name: fallbackName,
+        myshopifyDomain: req.shopDomain || "store.myshopify.com",
+        primaryDomain: { host: req.shopDomain || "store.myshopify.com" },
+      },
+      authWarning: error?.message || "Shopify GraphQL token unavailable",
+    });
+  }
+});
+
+router.post("/sync-store", async (req, res, next) => {
+  try {
+    let targetDomain = normalizeShopDomain(req.body?.shopDomain);
+    if (targetDomain && !targetDomain.includes(".")) {
+      targetDomain = `${targetDomain}.myshopify.com`;
+    }
+    targetDomain = targetDomain || req.shopDomain;
+
+    if (!targetDomain) {
+      return res.status(400).json({
+        success: false,
+        message: "Shop domain is required to sync.",
+      });
+    }
+
+    const targetShopRecord = await shopRepo.findActiveByDomain(targetDomain);
+    const syncedAccessToken =
+      targetShopRecord?.accessToken &&
+      targetShopRecord.accessToken !== "dev_mock_access_token"
+        ? targetShopRecord.accessToken
+        : undefined;
+
+    const accountUpdate = {
+      shopDomain: targetDomain,
+      ...(syncedAccessToken
+        ? {
+            shopifyAccessToken: syncedAccessToken,
+            shopifyScope: targetShopRecord.scope || "",
+            shopifyConnectedAt: new Date(),
+          }
+        : {
+            shopifyAccessToken: null,
+            shopifyScope: "",
+            shopifyConnectedAt: null,
+          }),
+    };
+
+    let accessToken = null;
+    const accountEmail =
+      typeof req.body?.accountEmail === "string"
+        ? req.body.accountEmail.trim().toLowerCase()
+        : "";
+    let updatedAccount = null;
+    if (req.accountId) {
+      updatedAccount = await Account.findByIdAndUpdate(
+        req.accountId,
+        { $set: accountUpdate },
+        { new: true }
+      ).lean();
+    } else if (accountEmail) {
+      updatedAccount = await Account.findOneAndUpdate(
+        { email: accountEmail },
+        { $set: accountUpdate },
+        { new: true }
+      ).lean();
+    }
+
+    if (updatedAccount) {
+      const jwtSecret = process.env.JWT_ACCESS_SECRET || "default_jwt_secret";
+      accessToken = jwt.sign(
+        {
+          account_id: String(updatedAccount._id),
+          email: updatedAccount.email,
+          role: updatedAccount.role || "merchant",
+          shopDomain: targetDomain,
+        },
+        jwtSecret,
+        { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
+      );
+    }
+
+    let info = null;
+    let authWarning = null;
+    try {
+      info = await shopifyGraphqlService.getShopInfo(targetDomain);
+    } catch (err) {
+      authWarning = err?.message || "Shopify GraphQL token unavailable";
+      info = {
+        shop: {
+          name: targetDomain.replace(/\.myshopify\.com$/i, ""),
+          myshopifyDomain: targetDomain,
+          primaryDomain: { host: targetDomain },
+        },
+      };
+    }
+
+    const shopName = info?.shop?.name || "";
+    await shopRepo
+      .updateSettings(targetDomain, {
+        ...(shopName ? { shopName } : {}),
+      })
+      .catch(() => null);
+
+    if (process.env.NODE_ENV !== "production") {
+      process.env.DEV_SHOP_DOMAIN = targetDomain;
+    }
+
     res.status(200).json({
       success: true,
+      shopDomain: targetDomain,
+      accessToken,
+      authWarning,
       ...info,
     });
   } catch (error) {

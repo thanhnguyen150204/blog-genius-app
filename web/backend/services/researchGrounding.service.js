@@ -3,6 +3,7 @@ import {
   generateGeminiContent,
   resolveGeminiModels,
 } from "./geminiClient.service.js";
+import { recordAiUsage } from "./aiUsage.service.js";
 
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -95,10 +96,6 @@ function parseJsonSafely(rawText = "{}") {
   return JSON.parse(match ? match[0] : cleaned);
 }
 
-/**
- * Execute Gemini JSON generation using the shared @google/genai client
- * (tries gemini-4-hydrogen first, then falls back cleanly through Flash models).
- */
 export async function callGeminiJson({
   prompt,
   systemInstruction = "",
@@ -131,10 +128,6 @@ export async function callGeminiJson({
   return { parsed, modelUsed: model, provider: "gemini" };
 }
 
-/**
- * Execute OpenAI GPT JSON generation with optional strict Structured Outputs (json_schema).
- * Falls back cleanly to json_object if a model rejects strict json_schema.
- */
 export async function callOpenAiJson({
   prompt,
   systemInstruction = "",
@@ -225,6 +218,14 @@ export async function callOpenAiJson({
 
         const rawContent = data?.choices?.[0]?.message?.content || "{}";
         const parsed = parseJsonSafely(rawContent);
+        if (data?.usage) {
+          recordAiUsage({
+            provider: "gpt",
+            promptTokens: data.usage.prompt_tokens || 0,
+            completionTokens: data.usage.completion_tokens || 0,
+            totalTokens: data.usage.total_tokens || 0,
+          });
+        }
         return {
           parsed,
           modelUsed: data?.model || model,
@@ -248,9 +249,6 @@ export async function callOpenAiJson({
   throw lastError || new Error("All candidate OpenAI models failed.");
 }
 
-/**
- * Unified Dual-Provider Research LLM router (OpenAI GPT + Gemini SDK fallback).
- */
 export async function callResearchLlmJson({
   prompt,
   systemInstruction = "",
@@ -298,10 +296,6 @@ export async function callResearchLlmJson({
   throw lastError || new Error("All configured research LLM providers failed.");
 }
 
-/**
- * Fetch real search queries from Google Autocomplete (free unlimited Suggest API).
- * Supports single-pass downstream deduplication (dedupe: false default) so multi_seed signals stay intact.
- */
 export async function fetchGoogleAutocomplete(
   seeds = [],
   language = "vi",
@@ -364,10 +358,6 @@ export async function fetchGoogleAutocomplete(
   return Array.from(merged.values());
 }
 
-/**
- * Fetch Page 1 Google Search bundle via Serper.dev (1 credit, cached for 20m).
- * Returns { available, organic, relatedSearches, peopleAlsoAsk }.
- */
 export async function fetchSerperBundle(query, language = "vi", num = 10) {
   const apiKey = (process.env.SERPER_API_KEY || "").trim();
   const cleanQuery = String(query || "").trim();
@@ -450,9 +440,6 @@ export async function fetchSerperBundle(query, language = "vi", num = 10) {
   }
 }
 
-/**
- * Lightweight HTTP reachability & redirect check for source URLs.
- */
 export async function resolveAndVerifyUrl(rawUrl, timeoutMs = 3500) {
   const cleanUrl = String(rawUrl || "").trim();
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
@@ -494,10 +481,6 @@ export async function resolveAndVerifyUrl(rawUrl, timeoutMs = 3500) {
   };
 }
 
-/**
- * Fetch an article page, strip boilerplate via Cheerio, and extract up to 6
- * topic-relevant factual sentences/specs/statistics from the main article body.
- */
 export async function fetchAndExtractArticleEvidence(
   rawUrl,
   topicKeywords = [],
@@ -683,9 +666,6 @@ function decodeOpenAlexAbstract(invertedIdx) {
   return words.filter(Boolean).join(" ").slice(0, 420);
 }
 
-/**
- * Free Academic Grounder (OpenAlex API — no key required).
- */
 export async function fetchOpenAlexStudies(query, limit = 3) {
   const cleanQuery = String(query || "").trim();
   if (!cleanQuery) return [];
@@ -720,9 +700,6 @@ export async function fetchOpenAlexStudies(query, limit = 3) {
   }
 }
 
-/**
- * Free Encyclopedia Grounder (Wikipedia API — no key required).
- */
 export async function fetchWikipediaSources(query, language = "vi", limit = 2) {
   const cleanQuery = String(query || "").trim();
   if (!cleanQuery) return [];
@@ -752,9 +729,6 @@ export async function fetchWikipediaSources(query, language = "vi", limit = 2) {
   }
 }
 
-/**
- * Backup News Grounder (used only when SERPER_API_KEY is not configured).
- */
 export async function fetchGoogleNewsRss(query, language = "vi", limit = 4) {
   const cleanQuery = String(query || "").trim();
   if (!cleanQuery) return [];

@@ -14,7 +14,6 @@ export function DashboardHeader() {
           <Text variant="headingXl" as="h1">
             Dashboard
           </Text>
-          <Badge tone="info">Pro</Badge>
         </InlineStack>
 
         <Button

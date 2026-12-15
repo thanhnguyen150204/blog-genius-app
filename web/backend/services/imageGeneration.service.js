@@ -67,7 +67,7 @@ async function callAiJson(prompt, maxOutputTokens = 240) {
   try {
     const { text, model } = await generateGeminiContent({
       apiKey: geminiKey,
-      models: resolveGeminiModels("gemini-4-hydrogen"),
+      models: resolveGeminiModels(),
       contents: prompt,
       responseMimeType: "application/json",
       temperature: 0.3,

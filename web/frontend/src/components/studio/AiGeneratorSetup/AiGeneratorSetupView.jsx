@@ -875,7 +875,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             <Text variant="headingLg" as="h1" fontWeight="bold">
               Create blog post
             </Text>
-            <Badge tone="info">305 AI credits</Badge>
           </InlineStack>
         </div>
 

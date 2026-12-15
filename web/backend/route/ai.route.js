@@ -5,7 +5,17 @@ import { generateArticleService } from "../services/articleGeneration.service.js
 import { generateFeaturedImageService } from "../services/imageGeneration.service.js";
 import { generateTitleService } from "../services/titleGeneration.service.js";
 import { generateGeoFixSuggestion } from "../services/geoFixAi.service.js";
+import { getAiUsageSummary } from "../services/aiUsage.service.js";
+import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
 const router = Router();
+
+router.get("/usage", optionalShopifySession, (req, res) => {
+  const shopDomain = req.shopDomain || process.env.DEV_SHOP_DOMAIN || "default";
+  res.status(200).json({
+    success: true,
+    usage: getAiUsageSummary(shopDomain),
+  });
+});
 
 router.post("/validate-key", async (req, res, next) => {
   try {

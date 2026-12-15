@@ -603,3 +603,148 @@ body:has(.bg-app-shell) {
     padding-bottom: 56px;
   }
 }
+
+
+// Token Usage Stacked Bar & Provider Grid
+.usage-track-stacked {
+  display: flex;
+  overflow: hidden;
+  gap: 1px;
+  height: 6px;
+  background-color: #e2e8f0;
+  border-radius: 999px;
+
+  .usage-seg {
+    height: 100%;
+    transition: width 0.25s ease;
+
+    &.seg-gemini { background-color: #2563eb; }
+    &.seg-gpt { background-color: #10b981; }
+    &.seg-qwen { background-color: #8b5cf6; }
+  }
+}
+
+.usage-limit {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.usage-providers-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.usage-provider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+
+  .provider-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+
+    &.dot-gemini { background-color: #2563eb; }
+    &.dot-gpt { background-color: #10b981; }
+    &.dot-qwen { background-color: #8b5cf6; }
+  }
+
+  .provider-name {
+    font-size: 10px;
+    color: #64748b;
+    font-weight: 500;
+    line-height: 1.1;
+  }
+
+  .provider-val {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+}
+
+
+// Polaris 3-row Token Usage list
+.usage-polaris-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.usage-polaris-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .usage-row-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+
+  .usage-row-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #334155;
+    font-weight: 500;
+  }
+
+  .usage-row-val {
+    font-weight: 650;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+
+.usage-label-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.usage-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+
+  svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  &:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+
+  &.is-spinning svg {
+    animation: bg-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes bg-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

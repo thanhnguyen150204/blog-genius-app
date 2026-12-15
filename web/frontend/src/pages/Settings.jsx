@@ -4,6 +4,7 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import {
   AiInfoSection,
   KnowledgeBaseSection,
+  StoreSyncSection,
   StorefrontPasswordSection,
   GlobalStylesSection,
   ClaudeApiKeySection,
@@ -37,20 +38,100 @@ export default function Settings() {
   const [storefrontPassword, setStorefrontPassword] = useState("");
   const [savingStorefrontPassword, setSavingStorefrontPassword] = useState(false);
   const [passwordSaveStatus, setPasswordSaveStatus] = useState(null);
+  const [syncShopDomain, setSyncShopDomain] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("shop") || shopify?.config?.shop || "";
+  });
+  const [syncingStore, setSyncingStore] = useState(false);
+  const [storeSyncStatus, setStoreSyncStatus] = useState(null);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/shop/settings")
+    const authToken = localStorage.getItem("bg_auth_token") || "";
+    fetch("/api/shop/settings", {
+      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.success) return;
         setStorefrontPassword(data.settings?.storefrontPassword || "");
+        if (data.settings?.shopDomain) {
+          setSyncShopDomain((prev) => prev || data.settings.shopDomain);
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
+
+  const handleSyncStore = async () => {
+    setSyncingStore(true);
+    setStoreSyncStatus(null);
+    try {
+      const target =
+        syncShopDomain.trim() ||
+        new URLSearchParams(window.location.search).get("shop") ||
+        shopify?.config?.shop ||
+        "";
+      const authToken = localStorage.getItem("bg_auth_token") || "";
+      let accountEmail = "";
+      try {
+        const rawUser = localStorage.getItem("bg_user");
+        if (rawUser) accountEmail = JSON.parse(rawUser)?.email || "";
+      } catch {
+        // ignore
+      }
+      const res = await fetch("/api/shop/sync-store", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ shopDomain: target, accountEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || "Failed to sync store");
+      }
+      if (data.accessToken) {
+        localStorage.setItem("bg_auth_token", data.accessToken);
+        try {
+          const rawUser = localStorage.getItem("bg_user");
+          if (rawUser) {
+            const parsed = JSON.parse(rawUser);
+            parsed.shopDomain = data.shopDomain || parsed.shopDomain;
+            localStorage.setItem("bg_user", JSON.stringify(parsed));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const resolvedDomain =
+        data.shop?.myshopifyDomain || data.shopDomain || target;
+      if (resolvedDomain) {
+        setSyncShopDomain(resolvedDomain);
+      }
+      window.dispatchEvent(
+        new CustomEvent("bloggenius:shop-updated", { detail: data.shop })
+      );
+      setStoreSyncStatus({
+        tone: "success",
+        message: `Synced store: ${data.shop?.name || resolvedDomain}`,
+      });
+      shopify.toast?.show(`Synced store: ${data.shop?.name || resolvedDomain}`);
+    } catch (err) {
+      setStoreSyncStatus({
+        tone: "critical",
+        message: err.message || "Failed to sync store.",
+      });
+      shopify.toast?.show(err.message || "Failed to sync store", {
+        isError: true,
+      });
+    } finally {
+      setSyncingStore(false);
+    }
+  };
 
   const handleSaveStorefrontPassword = async () => {
     setSavingStorefrontPassword(true);
@@ -356,6 +437,18 @@ export default function Settings() {
             <KnowledgeBaseSection
               knowledgeBase={knowledgeBase}
               setKnowledgeBase={setKnowledgeBase}
+            />
+
+            <StoreSyncSection
+              shopDomain={syncShopDomain}
+              setShopDomain={(val) => {
+                setSyncShopDomain(val);
+                if (storeSyncStatus) setStoreSyncStatus(null);
+              }}
+              onSync={handleSyncStore}
+              syncing={syncingStore}
+              syncStatus={storeSyncStatus}
+              onDismissStatus={() => setStoreSyncStatus(null)}
             />
 
             <StorefrontPasswordSection

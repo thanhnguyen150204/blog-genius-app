@@ -4,6 +4,7 @@ import {
   isResearchLlmConfigured,
 } from "./researchGrounding.service.js";
 import { logAiModelUsed } from "./geminiClient.service.js";
+import { recordAiUsage } from "./aiUsage.service.js";
 
 const VALID_INTENTS = ["Informational", "Commercial", "Transactional", "Navigational"];
 const VALID_TOPIC_MODES = ["single_focus", "intersection", "comparison", "multi_pillar"];
@@ -121,6 +122,17 @@ async function callFineTunedKeywordEndpoint({
   )
     .replace(/```(?:json)?|```/gi, "")
     .trim();
+  const usage = data.usage || {};
+  const estPrompt =
+    usage.prompt_tokens ??
+    Math.ceil((FINETUNED_KEYWORD_SYSTEM_PROMPT.length + parts.join("\n").length) / 4);
+  const estComp = usage.completion_tokens ?? Math.ceil(rawContent.length / 4);
+  recordAiUsage({
+    provider: "qwen",
+    promptTokens: estPrompt,
+    completionTokens: estComp,
+    totalTokens: usage.total_tokens ?? estPrompt + estComp,
+  });
   const match = rawContent.match(/\{[\s\S]*\}/);
   const parsed = JSON.parse(match ? match[0] : rawContent);
 

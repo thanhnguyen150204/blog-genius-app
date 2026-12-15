@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 import * as shopRepo from "../repo/shop.repo.js";
 import Account from "../model/account.model.js";
+import { runWithShopContext } from "../services/aiUsage.service.js";
 
 const TOKEN_EXCHANGE_COOLDOWN_MS = 60 * 1000;
 const tokenExchangeCooldowns = new Map();
@@ -21,7 +22,16 @@ export const normalizeShopDomain = (input) => {
     .trim();
 };
 
-export const extractShopDomainFromRequest = (req) => {
+const hasRealShopToken = (s) =>
+  Boolean(s && s.accessToken && s.accessToken !== "dev_mock_access_token");
+
+const needsTokenExchange = (s) => {
+  if (!hasRealShopToken(s)) return true;
+  if (!s.expiresAt) return true; // Upgrade legacy non-expiring token
+  return new Date(s.expiresAt).getTime() <= Date.now() + 60_000;
+};
+
+const extractShopDomainFromRequest = (req) => {
   const authHeader = req.headers?.authorization;
   let shopDomain = null;
   let sessionToken = null;
@@ -104,7 +114,7 @@ export const extractShopDomainFromRequest = (req) => {
   return { shopDomain, sessionToken, appAccountId, tokenInvalid };
 };
 
-export const exchangeSessionTokenForOfflineAccess = async (
+const exchangeSessionTokenForOfflineAccess = async (
   shopDomain,
   sessionToken
 ) => {
@@ -133,6 +143,7 @@ export const exchangeSessionTokenForOfflineAccess = async (
           subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
           requested_token_type:
             "urn:shopify:params:oauth:token-type:offline-access-token",
+          expiring: 1,
         }),
       }
     );
@@ -165,7 +176,7 @@ export const exchangeSessionTokenForOfflineAccess = async (
 
     tokenExchangeCooldowns.delete(shopDomain);
     console.log(
-      `[ShopifyTokenExchange] Obtained real offline access token for ${shopDomain} (scope: ${data.scope || "n/a"})`
+      `[ShopifyTokenExchange] Obtained expiring offline token for ${shopDomain} | hasRefreshToken=${Boolean(data.refresh_token)} | expiresAt=${expiresAt ? expiresAt.toISOString() : "none"} | refreshExpiresAt=${refreshTokenExpiresAt ? refreshTokenExpiresAt.toISOString() : "none"} | scope=${data.scope || "n/a"}`
     );
     return updatedShop;
   } catch (err) {
@@ -196,7 +207,7 @@ export const verifyShopifySession = async (req, res, next) => {
       const accountShop = normalizeShopDomain(linkedAccount?.shopDomain);
       const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
       if (
-        !shopDomain &&
+        !sessionToken &&
         accountShop &&
         !(
           process.env.NODE_ENV !== "production" &&
@@ -218,8 +229,13 @@ export const verifyShopifySession = async (req, res, next) => {
     let shop = await shopRepo.findActiveByDomain(shopDomain);
     const hasRealShopToken = (s) =>
       Boolean(s && s.accessToken && s.accessToken !== "dev_mock_access_token");
+    const needsTokenExchange = (s) => {
+      if (!hasRealShopToken(s)) return true;
+      if (!s.expiresAt) return true; 
+      return new Date(s.expiresAt).getTime() <= Date.now() + 60_000;
+    };
 
-    if (sessionToken && !hasRealShopToken(shop)) {
+    if (sessionToken && needsTokenExchange(shop)) {
       const exchanged = await exchangeSessionTokenForOfflineAccess(
         shopDomain,
         sessionToken
@@ -241,13 +257,18 @@ export const verifyShopifySession = async (req, res, next) => {
 
     if (!hasRealShopToken(shop)) {
       const accountSource =
-        linkedAccount ||
-        (await Account.findOne({
-          shopDomain,
-          shopifyAccessToken: { $nin: [null, "", "dev_mock_access_token"] },
-        }));
+        linkedAccount &&
+        linkedAccount.shopDomain === shopDomain &&
+        linkedAccount.shopifyAccessToken &&
+        linkedAccount.shopifyAccessToken !== "dev_mock_access_token"
+          ? linkedAccount
+          : await Account.findOne({
+              shopDomain,
+              shopifyAccessToken: { $nin: [null, "", "dev_mock_access_token"] },
+            });
 
       if (
+        accountSource?.shopDomain === shopDomain &&
         accountSource?.shopifyAccessToken &&
         accountSource.shopifyAccessToken !== "dev_mock_access_token"
       ) {
@@ -284,7 +305,7 @@ export const verifyShopifySession = async (req, res, next) => {
     req.shop = shop;
     if (linkedAccount) req.account = linkedAccount;
 
-    next();
+    return runWithShopContext(shopDomain, () => next());
   } catch (error) {
     next(error);
   }
@@ -297,12 +318,7 @@ export const optionalShopifySession = async (req, res, next) => {
       req.shopDomain = shopDomain;
       try {
         let shop = await shopRepo.findActiveByDomain(shopDomain);
-        if (
-          sessionToken &&
-          (!shop ||
-            !shop.accessToken ||
-            shop.accessToken === "dev_mock_access_token")
-        ) {
+        if (sessionToken && needsTokenExchange(shop)) {
           const exchanged = await exchangeSessionTokenForOfflineAccess(
             shopDomain,
             sessionToken
@@ -313,6 +329,9 @@ export const optionalShopifySession = async (req, res, next) => {
       } catch {
         // ignore
       }
+    }
+    if (req.shopDomain) {
+      return runWithShopContext(req.shopDomain, () => next());
     }
     next();
   } catch (error) {

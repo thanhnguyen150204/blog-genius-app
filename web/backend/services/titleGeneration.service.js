@@ -10,6 +10,7 @@ import {
   resolveGeminiModels,
   logAiModelUsed,
 } from "./geminiClient.service.js";
+import { recordAiUsage } from "./aiUsage.service.js";
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -152,6 +153,15 @@ async function callFineTunedTitleEndpoint(prompt, temperature = 0.5) {
 
   const data = await response.json();
   const rawContent = data.choices?.[0]?.message?.content || data.response || "";
+  const usage = data.usage || {};
+  const estPrompt = usage.prompt_tokens ?? Math.ceil((TITLE_SYSTEM_PROMPT.length + String(prompt).length) / 4);
+  const estComp = usage.completion_tokens ?? Math.ceil(String(rawContent).length / 4);
+  recordAiUsage({
+    provider: "qwen",
+    promptTokens: estPrompt,
+    completionTokens: estComp,
+    totalTokens: usage.total_tokens ?? estPrompt + estComp,
+  });
   return sanitizeCandidateTitle(rawContent);
 }
 
@@ -188,7 +198,7 @@ async function callCloudTitleFallback(params) {
     try {
       const { text: raw, model: geminiModel } = await generateGeminiContent({
         apiKey: geminiKey,
-        models: resolveGeminiModels("gemini-4-hydrogen"),
+        models: resolveGeminiModels(),
         contents: prompt,
         responseMimeType: "application/json",
         temperature: 0.7,

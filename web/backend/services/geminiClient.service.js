@@ -1,18 +1,19 @@
 
 import dns from "node:dns";
 import { GoogleGenAI } from "@google/genai";
+import { recordAiUsage } from "./aiUsage.service.js";
 
 dns.setDefaultResultOrder("ipv4first");
 
 export const DEFAULT_GEMINI_MODELS = [
-  "gemini-4-hydrogen",
+  "gemini-flash-lite-latest",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
-  "gemini-flash-lite-latest",
+  "gemini-4-hydrogen",
 ];
 
 export const DEFAULT_OPENAI_MODELS = [
-  "gpt-6.2-sol",
+  "gpt-6-luna",
 ];
 
 const RETRYABLE_STATUS_CODES = new Set([429, 503]);
@@ -122,6 +123,8 @@ export async function generateGeminiContent({
 
   for (const model of activeModels) {
     for (let attempt = 1; attempt <= attemptsLimit; attempt++) {
+      const t0 = Date.now();
+      console.log(`[Gemini] Trying model=${model} (attempt ${attempt}/${attemptsLimit}, timeout=${timeoutMs}ms)`);
       try {
         const config = {
           abortSignal: AbortSignal.timeout(timeoutMs),
@@ -142,17 +145,33 @@ export async function generateGeminiContent({
           config,
         });
 
+        const usageMeta = response?.usageMetadata || {};
+        console.log(
+          `[Gemini] SUCCESS model=${model} | ${Date.now() - t0}ms | tokens=${usageMeta.totalTokenCount || 0} (in=${usageMeta.promptTokenCount || 0}, out=${usageMeta.candidatesTokenCount || 0})`
+        );
+        recordAiUsage({
+          provider: "gemini",
+          promptTokens: usageMeta.promptTokenCount || 0,
+          completionTokens: usageMeta.candidatesTokenCount || 0,
+          totalTokens: usageMeta.totalTokenCount || 0,
+        });
+
         return {
           text: response?.text || "",
-          usage: response?.usageMetadata || {},
+          usage: usageMeta,
           model,
         };
       } catch (err) {
         lastError = err;
-        if (isRetryableError(err)) {
+        const status = getErrorStatus(err) || "n/a";
+        const retryable = isRetryableError(err);
+        console.warn(
+          `[Gemini] FAIL model=${model} | ${Date.now() - t0}ms | status=${status} | retryable=${retryable} | ${err?.message || err}`
+        );
+        if (retryable) {
           modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
         }
-        if (attempt < attemptsLimit && isRetryableError(err)) {
+        if (attempt < attemptsLimit && retryable) {
           await new Promise((resolve) => setTimeout(resolve, 600));
           continue;
         }
