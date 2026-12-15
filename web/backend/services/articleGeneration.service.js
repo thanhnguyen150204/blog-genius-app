@@ -733,6 +733,32 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
   let faqStartIndex = -1;
 
   const makeId = () => `b-${blockCounter++}`;
+  const totalSections = chainingPlan.length;
+  const willGenImage = !brief.productImage && brief.generateFeaturedImage !== false;
+  const totalProgressUnits = totalSections + (willGenImage ? 1 : 0) + 1;
+
+  const emitProgress = (completedUnits, step, extra = {}) => {
+    if (typeof onProgress !== "function") return;
+    const percent = Math.max(
+      0,
+      Math.min(95, Math.round((completedUnits / totalProgressUnits) * 100))
+    );
+    onProgress({
+      completed: completedUnits,
+      total: totalProgressUnits,
+      percent,
+      step,
+      ...extra,
+    });
+  };
+
+  emitProgress(
+    0,
+    isVi
+      ? `Chuẩn bị cấu trúc ${totalSections} phần nội dung...`
+      : `Preparing ${totalSections} article sections...`,
+    { phase: "init", totalSections }
+  );
 
   if (useGeminiPrimary && geminiApiKey) {
     const cacheAttempt = await tryCreateGeminiContextCache({
@@ -754,6 +780,15 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
       const section = chainingPlan[i];
       const isIntro = Boolean(section.isIntro);
       const isFaq = Boolean(!isIntro && section.isFaqSection);
+      const shortSecTitle = clampSentenceText(section.title, 48);
+
+      emitProgress(
+        i,
+        isVi
+          ? `Đang viết phần ${i + 1}/${totalSections}: ${shortSecTitle}`
+          : `Writing section ${i + 1}/${totalSections}: ${shortSecTitle}`,
+        { phase: "section", currentSection: i + 1, totalSections, title: section.title }
+      );
 
       const prompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
         usingCache: Boolean(activeCacheName),
@@ -843,8 +878,14 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
       previousSummary =
         plainSummary.length > 280 ? plainSummary.slice(-280).trim() : plainSummary;
 
-      if (onProgress) {
-        onProgress(i + 1, chainingPlan.length, section.title);
+      if (i === chainingPlan.length - 1 && !willGenImage) {
+        emitProgress(
+          totalSections,
+          isVi
+            ? `Đã viết xong ${totalSections}/${totalSections} phần nội dung`
+            : `Completed ${totalSections}/${totalSections} article sections`,
+          { phase: "sections_done", currentSection: totalSections, totalSections }
+        );
       }
     }
   } finally {
@@ -886,6 +927,13 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
   const shouldGenImage = brief.generateFeaturedImage !== false;
 
   if (!featuredImage && shouldGenImage) {
+    emitProgress(
+      totalSections,
+      isVi
+        ? "Đang tìm & xác thực ảnh đại diện HD..."
+        : "Finding & verifying HD featured image...",
+      { phase: "image", totalSections }
+    );
     try {
       const imgData = await generateFeaturedImageService({
         title: brief.title || brief.keyword,
@@ -903,6 +951,13 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     } catch (e) {
       console.error("Auto image generation error:", e);
     }
+    emitProgress(
+      totalSections + 1,
+      isVi
+        ? "Đã hoàn tất nội dung & ảnh đại diện..."
+        : "Article content & featured image ready...",
+      { phase: "generated", totalSections }
+    );
   }
 
   return {

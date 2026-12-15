@@ -400,15 +400,32 @@ const applyShopifySyncResultToBlog = async (blogDoc, shopDomain, syncRes) => {
   return (await blogRepo.updateBlog(blogDoc._id, patch)) || blogDoc;
 };
 
+const ensureUniqueSlug = async (rawSlug, title, excludeId = null) => {
+  const base = String(rawSlug || "").trim() || generateSlug(title || "untitled");
+  const existing = await blogRepo.findBlogBySlug(base).catch(() => null);
+  if (!existing || (excludeId && String(existing._id) === String(excludeId))) {
+    return base;
+  }
+  return `${base}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+};
+
+const normalizeAuthorId = (authorId) =>
+  authorId && mongoose.Types.ObjectId.isValid(String(authorId)) ? authorId : null;
+
 export const createBlog = async (shopDomain, data) => {
-  const slug = data.slug || generateSlug(data.title || "untitled");
-  const normalizedData = await ensureContentWithSchemas(shopDomain, data, {
+  const safeInput = {
+    ...data,
+    ...(data?.authorId !== undefined ? { authorId: normalizeAuthorId(data.authorId) } : {}),
+  };
+  const slug = await ensureUniqueSlug(safeInput.slug, safeInput.title);
+  const normalizedData = await ensureContentWithSchemas(shopDomain, safeInput, {
     forceRefreshSchema: true,
   });
   syncEmbeddedProductsToDb(shopDomain, normalizedData);
 
   return blogRepo.createBlog({
     ...normalizedData,
+    content: normalizedData.content || normalizedData.bodyHtml || "<p></p>",
     slug,
     shopId: shopDomain,
   });
@@ -418,52 +435,63 @@ export const updateBlog = async (shopDomain, id, data) => {
   const existing = await getBlogById(shopDomain, id);
   const existingPlain =
     typeof existing.toObject === "function" ? existing.toObject() : existing;
+  const safeData = {
+    ...data,
+    ...(data?.authorId !== undefined ? { authorId: normalizeAuthorId(data.authorId) } : {}),
+  };
+  if (typeof safeData.slug === "string" && safeData.slug.trim()) {
+    safeData.slug = await ensureUniqueSlug(
+      safeData.slug,
+      safeData.title || existingPlain.title,
+      id
+    );
+  }
   const mergedForSchema = {
     ...existingPlain,
-    ...data,
+    ...safeData,
   };
   const authorOrSchemaChanged =
-    data.author !== undefined ||
-    data.authorId !== undefined ||
-    data.authorProfile !== undefined ||
-    data.sameAs !== undefined ||
-    data.enableArticleSchema !== undefined ||
-    data.enableBreadcrumbSchema !== undefined ||
-    data.enableSiteNameSchema !== undefined ||
-    data.enableOrgSchema !== undefined ||
-    data.hasFaqSchema !== undefined ||
-    data.tableOfContents !== undefined ||
-    data.socialShare !== undefined;
+    safeData.author !== undefined ||
+    safeData.authorId !== undefined ||
+    safeData.authorProfile !== undefined ||
+    safeData.sameAs !== undefined ||
+    safeData.enableArticleSchema !== undefined ||
+    safeData.enableBreadcrumbSchema !== undefined ||
+    safeData.enableSiteNameSchema !== undefined ||
+    safeData.enableOrgSchema !== undefined ||
+    safeData.hasFaqSchema !== undefined ||
+    safeData.tableOfContents !== undefined ||
+    safeData.socialShare !== undefined;
 
   const normalizedData = await ensureContentWithSchemas(
     shopDomain,
     {
-      ...data,
-      content: data.content ?? mergedForSchema.content,
-      title: data.title ?? mergedForSchema.title,
-      metaTitle: data.metaTitle ?? mergedForSchema.metaTitle,
-      metaDescription: data.metaDescription ?? mergedForSchema.metaDescription,
-      excerpt: data.excerpt ?? mergedForSchema.excerpt,
-      handle: data.handle ?? mergedForSchema.handle,
-      slug: data.slug ?? mergedForSchema.slug,
-      blocks: data.blocks ?? mergedForSchema.blocks,
-      tableOfContents: data.tableOfContents ?? mergedForSchema.tableOfContents,
-      socialShare: data.socialShare ?? mergedForSchema.socialShare,
+      ...safeData,
+      content: safeData.content ?? mergedForSchema.content,
+      title: safeData.title ?? mergedForSchema.title,
+      metaTitle: safeData.metaTitle ?? mergedForSchema.metaTitle,
+      metaDescription: safeData.metaDescription ?? mergedForSchema.metaDescription,
+      excerpt: safeData.excerpt ?? mergedForSchema.excerpt,
+      handle: safeData.handle ?? mergedForSchema.handle,
+      slug: safeData.slug ?? mergedForSchema.slug,
+      blocks: safeData.blocks ?? mergedForSchema.blocks,
+      tableOfContents: safeData.tableOfContents ?? mergedForSchema.tableOfContents,
+      socialShare: safeData.socialShare ?? mergedForSchema.socialShare,
       enableArticleSchema:
-        data.enableArticleSchema ?? mergedForSchema.enableArticleSchema,
+        safeData.enableArticleSchema ?? mergedForSchema.enableArticleSchema,
       enableBreadcrumbSchema:
-        data.enableBreadcrumbSchema ?? mergedForSchema.enableBreadcrumbSchema,
+        safeData.enableBreadcrumbSchema ?? mergedForSchema.enableBreadcrumbSchema,
       enableSiteNameSchema:
-        data.enableSiteNameSchema ?? mergedForSchema.enableSiteNameSchema,
-      enableOrgSchema: data.enableOrgSchema ?? mergedForSchema.enableOrgSchema,
-      sameAs: data.sameAs ?? mergedForSchema.sameAs,
-      hasFaqSchema: data.hasFaqSchema ?? mergedForSchema.hasFaqSchema,
-      author: data.author ?? mergedForSchema.author,
-      authorId: data.authorId ?? mergedForSchema.authorId,
-      authorProfile: data.authorProfile ?? mergedForSchema.authorProfile,
-      blogCategory: data.blogCategory ?? mergedForSchema.blogCategory,
-      blogHandle: data.blogHandle ?? mergedForSchema.blogHandle,
-      internalLinks: data.internalLinks ?? mergedForSchema.internalLinks,
+        safeData.enableSiteNameSchema ?? mergedForSchema.enableSiteNameSchema,
+      enableOrgSchema: safeData.enableOrgSchema ?? mergedForSchema.enableOrgSchema,
+      sameAs: safeData.sameAs ?? mergedForSchema.sameAs,
+      hasFaqSchema: safeData.hasFaqSchema ?? mergedForSchema.hasFaqSchema,
+      author: safeData.author ?? mergedForSchema.author,
+      authorId: safeData.authorId ?? mergedForSchema.authorId,
+      authorProfile: safeData.authorProfile ?? mergedForSchema.authorProfile,
+      blogCategory: safeData.blogCategory ?? mergedForSchema.blogCategory,
+      blogHandle: safeData.blogHandle ?? mergedForSchema.blogHandle,
+      internalLinks: safeData.internalLinks ?? mergedForSchema.internalLinks,
     },
     { forceRefreshSchema: authorOrSchemaChanged }
   );

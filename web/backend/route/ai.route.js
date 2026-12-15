@@ -93,34 +93,78 @@ router.post("/generate-outline", async (req, res, next) => {
   }
 });
 
+const buildArticleResponse = (result) => ({
+  success: true,
+  blocks: result.blocks,
+  totalSections: result.totalSections,
+  autoMetaDescription: result.autoMetaDescription || "",
+  featuredImage: result.featuredImage,
+  imageFallbackUrl: result.imageFallbackUrl,
+  imagePrompt: result.imagePrompt,
+  imageAltText: result.imageAltText || "",
+});
+
 router.post("/generate-article", async (req, res, next) => {
-  try {
-    const { brief, outline } = req.body;
-    if (!brief || !brief.keyword) {
-      return res.status(400).json({
-        success: false,
-        error: "Brief with primary keyword is required.",
-      });
-    }
-    if (!outline || !Array.isArray(outline) || outline.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: "Non-empty outline array is required for section chaining.",
-      });
-    }
-    const result = await generateArticleService({ brief, outline });
-    return res.status(200).json({
-      success: true,
-      blocks: result.blocks,
-      totalSections: result.totalSections,
-      autoMetaDescription: result.autoMetaDescription || "",
-      featuredImage: result.featuredImage,
-      imageFallbackUrl: result.imageFallbackUrl,
-      imagePrompt: result.imagePrompt,
-      imageAltText: result.imageAltText || "",
+  const { brief, outline, stream } = req.body || {};
+  if (!brief || !brief.keyword) {
+    return res.status(400).json({
+      success: false,
+      error: "Brief with primary keyword is required.",
     });
+  }
+  if (!outline || !Array.isArray(outline) || outline.length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: "Non-empty outline array is required for section chaining.",
+    });
+  }
+
+  const wantsStream =
+    stream === true ||
+    String(req.headers?.accept || "").includes("application/x-ndjson");
+
+  if (!wantsStream) {
+    try {
+      const result = await generateArticleService({ brief, outline });
+      return res.status(200).json(buildArticleResponse(result));
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  res.status(200);
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") {
+    res.flushHeaders();
+  }
+
+  const writeEvent = (payload) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`${JSON.stringify(payload)}\n`);
+  };
+
+  try {
+    const result = await generateArticleService({
+      brief,
+      outline,
+      onProgress: (progress) => {
+        writeEvent({ type: "progress", ...progress });
+      },
+    });
+    writeEvent({ type: "result", ...buildArticleResponse(result) });
   } catch (error) {
-    next(error);
+    writeEvent({
+      type: "error",
+      success: false,
+      message: error?.message || "Failed to generate article.",
+    });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 

@@ -115,6 +115,48 @@ function buildOutlineHtmlFromBrief(brief) {
   return html;
 }
 
+async function readArticleGenerationStream(response, onProgress) {
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/x-ndjson") || !response.body?.getReader) {
+    return response.json();
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let result = null;
+
+  const parseLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const evt = JSON.parse(trimmed);
+    if (evt.type === "progress") {
+      if (onProgress) onProgress(evt);
+    } else if (evt.type === "result") {
+      result = evt;
+    } else if (evt.type === "error") {
+      throw new Error(evt.message || evt.error || "Failed to generate article from AI.");
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) parseLine(buffer);
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      parseLine(line);
+    }
+  }
+
+  return result;
+}
+
 export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrief }) {
   const [language, setLanguage] = useState("English(US)");
   const [writingStyle, setWritingStyle] = useState("Default");
@@ -315,8 +357,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     setShowKeywordModal(false);
   };
 
-  const [generatingProgress, setGeneratingProgress] = useState(20);
-  const [generatingStep, setGeneratingStep] = useState("Step 1/3: Analyzing topic & outline...");
+  const [generatingProgress, setGeneratingProgress] = useState(0);
+  const [generatingStep, setGeneratingStep] = useState("");
 
   const buildBriefReferenceContext = () => {
     const sections = [];
@@ -485,9 +527,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       return;
     }
 
+    const isViUi = String(language || "").toLowerCase().startsWith("vi");
     setIsGenerating(true);
-    setGeneratingProgress(15);
-    setGeneratingStep("Connecting to AI Section Chaining engine...");
+    setGeneratingProgress(0);
+    setGeneratingStep(
+      isViUi ? "Đang kết nối hệ thống sinh bài..." : "Connecting to article engine..."
+    );
 
     try {
       let parsedSections = [];
@@ -552,10 +597,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             ];
       }
 
-      setGeneratingProgress(40);
-      setGeneratingStep("Writing article sections...");
-
-
       const kwArray = Array.isArray(keywords)
         ? keywords.map((s) => String(s).trim()).filter(Boolean)
         : String(keywords || "")
@@ -566,8 +607,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
 
       const response = await fetch("/api/ai/generate-article", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson, application/json",
+        },
         body: JSON.stringify({
+          stream: true,
           brief: {
             title: title.trim(),
             keyword: primaryKeyword,
@@ -624,13 +669,27 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || data.error || "Failed to generate article from AI.");
+      let latestProgress = 0;
+      const data = await readArticleGenerationStream(response, (evt) => {
+        if (typeof evt.percent === "number") {
+          latestProgress = evt.percent;
+          setGeneratingProgress(evt.percent);
+        }
+        if (evt.step) {
+          setGeneratingStep(evt.step);
+        }
+      });
+
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.message || data?.error || "Failed to generate article from AI.");
       }
 
-      setGeneratingProgress(100);
-      setGeneratingStep("Article generated successfully!");
+      setGeneratingProgress((prev) => Math.max(prev, latestProgress || 90));
+      setGeneratingStep(
+        isViUi
+          ? "Đang lưu nháp vào DB & đồng bộ Shopify (Hidden)..."
+          : "Saving draft to database & syncing to Shopify (Hidden)..."
+      );
 
       const generatedPostTitle = title.trim();
       const kwString = kwArray.join(", ");
@@ -720,6 +779,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         seoScore: 85,
         geoScore: 80,
         status: "Draft",
+        visibility: "hidden",
         keyword: kwString,
         tags: kwArray.slice(0, 5).join(", ") || "SEO, GEO, Blog",
         hasAnswerBlock:
@@ -761,12 +821,19 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         outline: parsedSections,
       };
 
-      onCompleteGeneration(generatedPost);
+      await Promise.resolve(onCompleteGeneration(generatedPost));
+      setGeneratingProgress(100);
+      setGeneratingStep(
+        isViUi
+          ? "Đã lưu nháp & đồng bộ Shopify (Hidden)!"
+          : "Saved draft & synced to Shopify (Hidden)!"
+      );
     } catch (err) {
       alert(err.message);
     } finally {
       setIsGenerating(false);
       setGeneratingProgress(0);
+      setGeneratingStep("");
     }
   };
 

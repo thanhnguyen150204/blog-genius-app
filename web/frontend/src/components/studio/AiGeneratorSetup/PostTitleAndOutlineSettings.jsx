@@ -82,16 +82,13 @@ export function PostTitleAndOutlineSettings({
   onFeaturedImageQualityChange,
   onGenerate,
   isGenerating = false,
-  generatingProgress = 20,
-  generatingStep = "Step 1/3: Analyzing topic & outline...",
+  generatingProgress = 0,
+  generatingStep = "",
   error = false,
   onOutlineValidationError,
 }) {
   const [isOutlineModalOpen, setIsOutlineModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
-  const [isOutlineGenerating, setIsOutlineGenerating] = useState(false);
-  const [outlineGenProgress, setOutlineGenProgress] = useState(10);
-  const [outlineGenStep, setOutlineGenStep] = useState("Step 1/3: Analyzing topic & outline...");
   const formatOutlineProp = (val) => {
     if (typeof val === "string") return val;
     if (Array.isArray(val) && val.length > 0) {
@@ -487,26 +484,18 @@ export function PostTitleAndOutlineSettings({
         )}
       </BlockStack>
 
-      {(isGenerating || isOutlineGenerating) && (
+      {isGenerating && (
         <BlockStack gap="150">
           <InlineStack align="space-between" blockAlign="center">
             <Text variant="bodyXs" fontWeight="medium" tone="base">
-              {isOutlineGenerating
-                ? outlineGenStep
-                : generatingStep || "Step 1/3: Analyzing topic & outline..."}
+              {generatingStep || "Generating article..."}
             </Text>
             <Text variant="bodyXs" tone="subdued">
-              {isOutlineGenerating
-                ? `${outlineGenProgress}%`
-                : `${generatingProgress || 20}%`}
+              {`${generatingProgress ?? 0}%`}
             </Text>
           </InlineStack>
           <ProgressBar
-            progress={
-              isOutlineGenerating
-                ? outlineGenProgress
-                : generatingProgress || 20
-            }
+            progress={generatingProgress ?? 0}
             size="small"
             tone="primary"
           />
@@ -534,21 +523,13 @@ export function PostTitleAndOutlineSettings({
 
       <OutlineModal
         open={isOutlineModalOpen}
-        onClose={() => {
-          setIsOutlineModalOpen(false);
-          setIsOutlineGenerating(false);
-        }}
+        onClose={() => setIsOutlineModalOpen(false)}
         outlineContent={outlineText}
         onSave={handleSaveOutline}
         postTitle={title}
         keywords={Array.isArray(keywords) ? keywords.join(", ") : keywords}
         briefContext={briefContext}
         onValidationError={onOutlineValidationError}
-        onGeneratingProgress={(isGen, prog, step) => {
-          setIsOutlineGenerating(isGen);
-          setOutlineGenProgress(prog);
-          setOutlineGenStep(step);
-        }}
       />
 
       <Modal

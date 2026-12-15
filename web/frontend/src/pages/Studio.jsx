@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Page,
@@ -9,7 +9,6 @@ import {
   Card,
   Modal,
   Select,
-  ProgressBar,
   Banner,
 } from "@shopify/polaris";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -50,15 +49,6 @@ export default function Studio() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  const [activeGeneration, setActiveGeneration] = useState(null);
-  const genTimersRef = useRef([]);
-
-  useEffect(() => {
-    return () => {
-      genTimersRef.current.forEach(clearTimeout);
-    };
-  }, []);
-
   const fetchBlogs = async () => {
     setIsLoading(true);
     setLoadError(null);
@@ -83,6 +73,7 @@ export default function Studio() {
         excerpt: b.excerpt || "",
         tags: b.tags || (Array.isArray(b.keywords) ? b.keywords.join(", ") : ""),
         status: b.status === "published" ? "Published" : "Draft",
+        visibility: b.status === "published" ? "visible" : "hidden",
         language: b.language || "en",
         author: b.author || "Default (Store Default)",
         authorId: b.authorId || null,
@@ -265,194 +256,183 @@ export default function Studio() {
     setSelectedIds([]);
   };
 
-  const handleCompleteAiGeneration = (newPost) => {
-    genTimersRef.current.forEach(clearTimeout);
-    genTimersRef.current = [];
+  const persistBlogPost = async (postToSave) => {
+    const isMongoId = postToSave.id && /^[0-9a-fA-F]{24}$/.test(postToSave.id);
+    const isShopifyGid =
+      postToSave.id && String(postToSave.id).startsWith("gid://shopify/Article/");
+    const url =
+      isMongoId || isShopifyGid
+        ? `/api/blogs/${encodeURIComponent(postToSave.id)}`
+        : "/api/blogs";
+    const method = isMongoId || isShopifyGid ? "PUT" : "POST";
 
-    const initialGeneratingPost = {
-      ...newPost,
-      status: "Generating",
-      progress: 14,
-      isNew: false,
-      seoScore: null,
-      geoScore: null,
+    const normalizedStatus =
+      (postToSave.status || "Draft").toLowerCase() === "published"
+        ? "published"
+        : "draft";
+
+    const payload = {
+      title: postToSave.title || "Untitled Blog Post",
+      content: postToSave.bodyHtml || "<p>Content</p>",
+      bodyHtml: postToSave.bodyHtml || "",
+      keywords: postToSave.keyword ? [postToSave.keyword] : [],
+      tags: postToSave.tags || "",
+      metaTitle: postToSave.seoTitle || postToSave.title,
+      metaDescription: postToSave.metaDescription || "",
+      status: normalizedStatus,
+      language: postToSave.language || "en",
+      seoScore: postToSave.seoScore ?? 85,
+      geoScore: postToSave.geoScore ?? 88,
+      liveUrl: postToSave.liveUrl || null,
+      shopifyArticleId: postToSave.shopifyArticleId || null,
+      shopifyBlogId: postToSave.shopifyBlogId || null,
+      aiGenerated: Boolean(postToSave.isAiGenerated),
+      blocks: postToSave.blocks || [],
+      outline: postToSave.outline || [],
+      author: postToSave.author || "Default (Store Default)",
+      authorId: postToSave.authorId || null,
+      authorProfile: postToSave.authorProfile || null,
+      featuredImage: postToSave.featuredImage || null,
+      imageAlt: postToSave.imageAlt || "",
+      excerpt: postToSave.excerpt || "",
+      handle: postToSave.handle || "",
+      ...(postToSave.handle ? { slug: postToSave.handle } : {}),
+      blogCategory: postToSave.blogCategory || "News",
+      blogHandle: postToSave.blogHandle || "news",
+      internalLinks: postToSave.internalLinks || [],
+      sameAs: postToSave.sameAs || [],
+      enableArticleSchema: postToSave.enableArticleSchema ?? true,
+      enableBreadcrumbSchema: Boolean(postToSave.enableBreadcrumbSchema),
+      enableSiteNameSchema: Boolean(postToSave.enableSiteNameSchema),
+      enableOrgSchema: Boolean(postToSave.enableOrgSchema),
+      enableOgTags: Boolean(postToSave.enableOgTags),
+      hasFaqSchema: Boolean(postToSave.hasFaqSchema),
+      hasAnswerBlock: Boolean(postToSave.hasAnswerBlock),
+      tableOfContents: postToSave.tableOfContents || null,
+      socialShare: postToSave.socialShare || null,
+      createRedirect: Boolean(postToSave.shopifyArticleId),
     };
 
-    setPosts((prev) => [initialGeneratingPost, ...prev]);
-    setViewMode("list");
-    setSelectedStatus("all");
-    setCurrentPage(1);
-
-    setActiveGeneration({
-      id: newPost.id,
-      title: newPost.title,
-      progress: 14,
-      stepText: "Step 1/3: Analyzing topic & outline...",
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
 
-    const t1 = setTimeout(() => {
-      setActiveGeneration((prev) =>
-        prev ? { ...prev, progress: 38, stepText: "Step 2/3: Generating content & headings..." } : null
-      );
-      setPosts((prev) =>
-        prev.map((p) => (p.id === newPost.id ? { ...p, progress: 38 } : p))
-      );
-    }, 1100);
+    const resData = await res.json();
+    if (!res.ok || !resData.blog) {
+      throw new Error(resData.message || "Failed to persist blog to database");
+    }
 
-    const t2 = setTimeout(() => {
-      setActiveGeneration((prev) =>
-        prev ? { ...prev, progress: 72, stepText: "Step 3/3: Optimizing SEO schema & featured image..." } : null
-      );
-      setPosts((prev) =>
-        prev.map((p) => (p.id === newPost.id ? { ...p, progress: 72 } : p))
-      );
-    }, 2300);
+    const nextStatus = resData.blog.status === "published" ? "Published" : "Draft";
+    return {
+      ...postToSave,
+      id: resData.blog._id,
+      shopifyArticleId:
+        resData.blog.shopifyArticleId || postToSave.shopifyArticleId || null,
+      shopifyBlogId:
+        resData.blog.shopifyBlogId || postToSave.shopifyBlogId || null,
+      blogCategory:
+        resData.blog.blogCategory || postToSave.blogCategory || "News",
+      blogHandle: resData.blog.blogHandle || postToSave.blogHandle || "news",
+      handle: resData.blog.handle || postToSave.handle || "",
+      liveUrl: resData.blog.liveUrl || postToSave.liveUrl || "",
+      status: nextStatus,
+      visibility: nextStatus === "Published" ? "visible" : "hidden",
+      bodyHtml:
+        resData.blog.bodyHtml || resData.blog.content || postToSave.bodyHtml || "",
+      blocks:
+        Array.isArray(resData.blog.blocks) && resData.blog.blocks.length > 0
+          ? resData.blog.blocks
+          : postToSave.blocks,
+      isAiGenerated: Boolean(resData.blog.aiGenerated ?? postToSave.isAiGenerated),
+      source:
+        resData.shopifySynced || resData.blog.shopifyArticleId
+          ? "synced"
+          : "database",
+      shopifySynced: Boolean(resData.shopifySynced),
+      shopifyWarning: resData.shopifyWarning || null,
+      lastModified: "Just now",
+    };
+  };
 
-    const t3 = setTimeout(() => {
-      setActiveGeneration((prev) =>
-        prev ? { ...prev, progress: 94, stepText: "Step 3/3: Finalizing article draft..." } : null
-      );
-      setPosts((prev) =>
-        prev.map((p) => (p.id === newPost.id ? { ...p, progress: 94 } : p))
-      );
-    }, 3400);
+  const handleCompleteAiGeneration = async (newPost) => {
+    const draftPost = {
+      ...newPost,
+      status: "Draft",
+      visibility: "hidden",
+      isAiGenerated: true,
+    };
 
-    const t4 = setTimeout(() => {
-      setActiveGeneration((prev) =>
-        prev ? { ...prev, progress: 100, stepText: "Generation complete!" } : null
-      );
-      setPosts((prev) =>
-        prev.map((p) =>
-          p.id === newPost.id
-            ? {
-              ...p,
-              status: "Draft",
-              isNew: true,
-              seoScore: newPost.seoScore || 78,
-              geoScore: newPost.geoScore || 70,
-              progress: 100,
-            }
-            : p
-        )
-      );
-      shopify.toast?.show(`AI generation complete for "${newPost.title}"!`);
+    try {
+      const persistedPost = await persistBlogPost(draftPost);
+      setPosts((prev) => {
+        const remaining = prev.filter(
+          (p) => p.id !== persistedPost.id && p.id !== draftPost.id
+        );
+        return [persistedPost, ...remaining];
+      });
+      setViewMode("list");
+      setSelectedStatus("all");
+      setCurrentPage(1);
 
-      const tDismiss = setTimeout(() => {
-        setActiveGeneration(null);
-      }, 2000);
-      genTimersRef.current.push(tDismiss);
-    }, 4200);
-
-    genTimersRef.current.push(t1, t2, t3, t4);
+      if (persistedPost.shopifySynced) {
+        shopify.toast?.show(
+          `Generated & synced "${persistedPost.title}" to Shopify (Hidden)!`
+        );
+      } else if (persistedPost.shopifyWarning) {
+        shopify.toast?.show(
+          `Saved "${persistedPost.title}" to database (Shopify sync skipped: ${persistedPost.shopifyWarning})`
+        );
+      } else {
+        shopify.toast?.show(`Saved draft "${persistedPost.title}" to database!`);
+      }
+      return persistedPost;
+    } catch (err) {
+      console.error("Failed to save generated AI blog:", err);
+      setPosts((prev) => [draftPost, ...prev]);
+      setViewMode("list");
+      setSelectedStatus("all");
+      setCurrentPage(1);
+      shopify.toast?.show(
+        `Generated "${draftPost.title}" locally — database save failed. Please save in editor.`,
+        { isError: true }
+      );
+      return draftPost;
+    }
   };
 
   const handleCompleteScratchSave = async (savedPost) => {
     try {
-      const isMongoId = savedPost.id && /^[0-9a-fA-F]{24}$/.test(savedPost.id);
-      const isShopifyGid =
-        savedPost.id && String(savedPost.id).startsWith("gid://shopify/Article/");
-      const url =
-        isMongoId || isShopifyGid
-          ? `/api/blogs/${encodeURIComponent(savedPost.id)}`
-          : "/api/blogs";
-      const method = isMongoId || isShopifyGid ? "PUT" : "POST";
+      const persistedPost = await persistBlogPost(savedPost);
 
-      const payload = {
-        title: savedPost.title || "Untitled Blog Post",
-        content: savedPost.bodyHtml || "<p>Content</p>",
-        bodyHtml: savedPost.bodyHtml || "",
-        keywords: savedPost.keyword ? [savedPost.keyword] : [],
-        tags: savedPost.tags || "",
-        metaTitle: savedPost.seoTitle || savedPost.title,
-        metaDescription: savedPost.metaDescription || "",
-        status: (savedPost.status || "Draft").toLowerCase() === "published" ? "published" : "draft",
-        language: savedPost.language || "en",
-        seoScore: savedPost.seoScore ?? 85,
-        geoScore: savedPost.geoScore ?? 88,
-        liveUrl: savedPost.liveUrl || null,
-        shopifyArticleId: savedPost.shopifyArticleId || null,
-        shopifyBlogId: savedPost.shopifyBlogId || null,
-        aiGenerated: Boolean(savedPost.isAiGenerated),
-        blocks: savedPost.blocks || [],
-        outline: savedPost.outline || [],
-        author: savedPost.author || "Default (Store Default)",
-        authorId: savedPost.authorId || null,
-        authorProfile: savedPost.authorProfile || null,
-        featuredImage: savedPost.featuredImage || null,
-        imageAlt: savedPost.imageAlt || "",
-        excerpt: savedPost.excerpt || "",
-        handle: savedPost.handle || "",
-        ...(savedPost.handle ? { slug: savedPost.handle } : {}),
-        blogCategory: savedPost.blogCategory || "News",
-        blogHandle: savedPost.blogHandle || "news",
-        internalLinks: savedPost.internalLinks || [],
-        sameAs: savedPost.sameAs || [],
-        enableArticleSchema: savedPost.enableArticleSchema ?? true,
-        enableBreadcrumbSchema: Boolean(savedPost.enableBreadcrumbSchema),
-        enableSiteNameSchema: Boolean(savedPost.enableSiteNameSchema),
-        enableOrgSchema: Boolean(savedPost.enableOrgSchema),
-        enableOgTags: Boolean(savedPost.enableOgTags),
-        hasFaqSchema: Boolean(savedPost.hasFaqSchema),
-        hasAnswerBlock: Boolean(savedPost.hasAnswerBlock),
-        tableOfContents: savedPost.tableOfContents || null,
-        socialShare: savedPost.socialShare || null,
-        createRedirect: Boolean(savedPost.shopifyArticleId),
-      };
-
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      setPosts((prev) => {
+        const exists = prev.some(
+          (p) => p.id === persistedPost.id || p.id === savedPost.id
+        );
+        if (exists) {
+          return prev.map((p) =>
+            p.id === persistedPost.id || p.id === savedPost.id ? persistedPost : p
+          );
+        }
+        return [persistedPost, ...prev];
       });
 
-      const resData = await res.json();
-      if (res.ok && resData.blog) {
-        const persistedPost = {
-          ...savedPost,
-          id: resData.blog._id,
-          shopifyArticleId: resData.blog.shopifyArticleId || savedPost.shopifyArticleId || null,
-          shopifyBlogId: resData.blog.shopifyBlogId || savedPost.shopifyBlogId || null,
-          blogHandle: resData.blog.blogHandle || savedPost.blogHandle || "news",
-          handle: resData.blog.handle || savedPost.handle || "",
-          liveUrl: resData.blog.liveUrl || savedPost.liveUrl || "",
-          status: resData.blog.status === "published" ? "Published" : "Draft",
-          bodyHtml: resData.blog.bodyHtml || resData.blog.content || savedPost.bodyHtml,
-          blocks: Array.isArray(resData.blog.blocks) && resData.blog.blocks.length > 0
-            ? resData.blog.blocks
-            : savedPost.blocks,
-          source:
-            resData.shopifySynced || resData.blog.shopifyArticleId
-              ? "synced"
-              : "database",
-          shopifySynced: Boolean(resData.shopifySynced),
-          shopifyWarning: resData.shopifyWarning || null,
-          lastModified: "Just now",
-        };
-
-        setPosts((prev) => {
-          const exists = prev.some((p) => p.id === persistedPost.id || p.id === savedPost.id);
-          if (exists) {
-            return prev.map((p) =>
-              p.id === persistedPost.id || p.id === savedPost.id ? persistedPost : p
-            );
-          }
-          return [persistedPost, ...prev];
-        });
-
-        setEditingScratchPost(persistedPost);
-        if (resData.shopifySynced) {
-          shopify.toast?.show(`Saved & synced "${persistedPost.title}" to Shopify!`);
-        } else if (resData.shopifyWarning) {
-          shopify.toast?.show(
-            `Saved to database (Shopify sync skipped: ${resData.shopifyWarning})`
-          );
-        } else {
-          shopify.toast?.show(`Saved blog "${persistedPost.title}"`);
-        }
-        return persistedPost;
+      setEditingScratchPost(persistedPost);
+      if (persistedPost.shopifySynced) {
+        const syncSuffix =
+          persistedPost.status === "Published"
+            ? "to Shopify!"
+            : "to Shopify (Hidden)!";
+        shopify.toast?.show(`Saved & synced "${persistedPost.title}" ${syncSuffix}`);
+      } else if (persistedPost.shopifyWarning) {
+        shopify.toast?.show(
+          `Saved to database (Shopify sync skipped: ${persistedPost.shopifyWarning})`
+        );
       } else {
-        throw new Error(resData.message || "Failed to persist blog to database");
+        shopify.toast?.show(`Saved blog "${persistedPost.title}"`);
       }
+      return persistedPost;
     } catch (err) {
       console.error("Database save error:", err);
       shopify.toast?.show(`Saved blog draft locally`, { isError: true });
@@ -596,63 +576,6 @@ export default function Studio() {
           position: "relative",
         }}
       >
-        {/* Floating AI Generation Progress Widget exactly matching Image 2 */}
-        {activeGeneration && (
-          <div
-            style={{
-              position: "fixed",
-              top: "80px",
-              right: "40px",
-              width: "350px",
-              backgroundColor: "#ffffff",
-              border: "1px solid #e4e4e7",
-              borderRadius: "10px",
-              boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05)",
-              padding: "14px 16px",
-              zIndex: 9999,
-              transition: "all 0.3s ease",
-            }}
-          >
-            <BlockStack gap="150">
-              <InlineStack align="space-between" blockAlign="center">
-                <Text variant="bodySm" fontWeight="medium" tone="base">
-                  {activeGeneration.stepText}
-                </Text>
-                <InlineStack gap="150" align="center">
-                  <Text variant="bodySm" tone="subdued">
-                    {activeGeneration.progress}%
-                  </Text>
-                  <button
-                    type="button"
-                    onClick={() => setActiveGeneration(null)}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "#71717a",
-                      cursor: "pointer",
-                      fontSize: "14px",
-                      lineHeight: "1",
-                      padding: "0 2px",
-                    }}
-                    title="Dismiss"
-                  >
-                    —
-                  </button>
-                </InlineStack>
-              </InlineStack>
-
-              <ProgressBar
-                progress={activeGeneration.progress}
-                size="small"
-                tone="primary"
-              />
-
-              <Text variant="bodyXs" tone="subdued">
-                {activeGeneration.title}
-              </Text>
-            </BlockStack>
-          </div>
-        )}
         <BlockStack gap="400">
           <StudioHeader
             onCreateContent={() => setIsTypeModalOpen(true)}

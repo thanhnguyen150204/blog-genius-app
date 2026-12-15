@@ -52,14 +52,19 @@ export function ScratchBuilderView({
     };
   }, [shopify]);
 
+  const initialStatus = initialPost?.status || "Draft";
+  const initialVisibility =
+    initialPost?.visibility ||
+    (String(initialStatus).toLowerCase() === "published" ? "visible" : "hidden");
+
   const initialPostData = {
     id: initialPost?.id || `post-${Date.now()}`,
     shopifyArticleId: initialPost?.shopifyArticleId || null,
     shopifyBlogId: initialPost?.shopifyBlogId || null,
     title: initialPost?.title || "This is the blog post title 4",
-    status: initialPost?.status || "Draft",
-    visibility: initialPost?.visibility || "visible",
-    setVisibilityDate: initialPost?.setVisibilityDate ?? true,
+    status: initialStatus,
+    visibility: initialVisibility,
+    setVisibilityDate: initialPost?.setVisibilityDate ?? false,
     visibilityDate: initialPost?.visibilityDate || "October 8, 2026",
     visibilityTime: initialPost?.visibilityTime || "12:00 PM",
     visibilityTimezone: initialPost?.visibilityTimezone || "GMT+7",
@@ -479,11 +484,27 @@ export function ScratchBuilderView({
   };
 
   const handlePostDataChange = (patch) => {
-    const hasActualDiff = Object.keys(patch || {}).some(
-      (k) => JSON.stringify(postData[k]) !== JSON.stringify(patch[k])
+    const normalizedPatch = { ...(patch || {}) };
+    if (
+      normalizedPatch.visibility !== undefined &&
+      normalizedPatch.status === undefined
+    ) {
+      normalizedPatch.status =
+        normalizedPatch.visibility === "hidden" ? "Draft" : "Published";
+    } else if (
+      normalizedPatch.status !== undefined &&
+      normalizedPatch.visibility === undefined
+    ) {
+      normalizedPatch.visibility =
+        String(normalizedPatch.status).toLowerCase() === "published"
+          ? "visible"
+          : "hidden";
+    }
+    const hasActualDiff = Object.keys(normalizedPatch).some(
+      (k) => JSON.stringify(postData[k]) !== JSON.stringify(normalizedPatch[k])
     );
     if (!hasActualDiff) return;
-    const updated = { ...postData, ...patch };
+    const updated = { ...postData, ...normalizedPatch };
     setPostData(updated);
     pushHistory(updated, blocks);
   };
@@ -715,7 +736,10 @@ export function ScratchBuilderView({
 
   const handleToggleStatus = () => {
     const nextStatus = postData.status === "Published" ? "Draft" : "Published";
-    handlePostDataChange({ status: nextStatus });
+    handlePostDataChange({
+      status: nextStatus,
+      visibility: nextStatus === "Published" ? "visible" : "hidden",
+    });
   };
 
   const handleSave = async (overridePatch = null) => {
@@ -903,7 +927,15 @@ export function ScratchBuilderView({
             ...(persisted.blogHandle ? { blogHandle: persisted.blogHandle } : {}),
             ...(persisted.handle ? { handle: persisted.handle } : {}),
             ...(persisted.liveUrl ? { liveUrl: persisted.liveUrl } : {}),
-            ...(persisted.status ? { status: persisted.status } : {}),
+            ...(persisted.status
+              ? {
+                  status: persisted.status,
+                  visibility:
+                    String(persisted.status).toLowerCase() === "published"
+                      ? "visible"
+                      : "hidden",
+                }
+              : {}),
             ...(persisted.bodyHtml ? { bodyHtml: persisted.bodyHtml } : {}),
           }
         : {};
@@ -921,7 +953,9 @@ export function ScratchBuilderView({
       setHistoryIndex(0);
       setIsDirty(false);
       const feedbackMsg = persisted?.shopifySynced
-        ? "Saved & synced to Shopify"
+        ? nextPostData.status === "Published"
+          ? "Saved & synced to Shopify"
+          : "Saved & synced to Shopify (Hidden)"
         : "Saved successfully";
       setSaveFeedback(feedbackMsg);
       setTimeout(() => {
@@ -933,7 +967,7 @@ export function ScratchBuilderView({
     }
   };
 
-  const handlePublish = () => handleSave({ status: "Published" });
+  const handlePublish = () => handleSave({ status: "Published", visibility: "visible" });
 
   const handlePublishPublic = async () => {
     if (isPublishingPublic || isSaving) return;

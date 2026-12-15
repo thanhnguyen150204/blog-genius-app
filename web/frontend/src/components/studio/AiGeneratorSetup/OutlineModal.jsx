@@ -107,14 +107,12 @@ export function OutlineModal({
   postTitle = "",
   keywords = "",
   briefContext = null,
-  onGeneratingProgress,
   onValidationError,
 }) {
   const editorContainerRef = useRef(null);
   const quillInstanceRef = useRef(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [validationError, setValidationError] = useState("");
-  const [outlineProgress, setOutlineProgress] = useState(0);
 
   useEffect(() => {
     if (!open) {
@@ -170,8 +168,6 @@ export function OutlineModal({
     }
     setValidationError("");
     setIsGenerating(true);
-    setOutlineProgress(15);
-    if (onGeneratingProgress) onGeneratingProgress(true, 15, "Connecting to AI outline engine...");
 
     try {
       const secondaryKws = kwList.filter(
@@ -208,9 +204,6 @@ export function OutlineModal({
         }),
       });
 
-      setOutlineProgress(75);
-      if (onGeneratingProgress) onGeneratingProgress(true, 75, "Structuring H1/H2/H3 SEO hierarchy...");
-
       const text = await response.text();
       let data = {};
       try {
@@ -243,15 +236,10 @@ export function OutlineModal({
       if (onSave) {
         onSave(cleanHtml);
       }
-
-      setOutlineProgress(100);
-      if (onGeneratingProgress) onGeneratingProgress(true, 100, "Outline generated successfully!");
     } catch (err) {
       setValidationError(err.message);
     } finally {
       setIsGenerating(false);
-      setOutlineProgress(0);
-      if (onGeneratingProgress) onGeneratingProgress(false, 0, "");
     }
   };
 
@@ -307,7 +295,7 @@ export function OutlineModal({
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <Spinner size="small" />
                 <Text variant="bodyXs" tone="subdued">
-                  {outlineProgress > 0 ? `${outlineProgress}%` : "Generating..."}
+                  Generating outline...
                 </Text>
               </div>
             ) : (

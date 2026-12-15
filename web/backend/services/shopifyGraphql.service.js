@@ -752,13 +752,36 @@ export const syncArticleWithShopify = async (
       );
     }
 
-    const shopifyArticle = isUpdate
-      ? await updateArticleOnShopify(
-          shopDomain,
-          articleData.shopifyArticleId,
-          articleInput
-        )
-      : await publishArticleToShopify(shopDomain, articleInput);
+    let shopifyArticle = null;
+    try {
+      shopifyArticle = isUpdate
+        ? await updateArticleOnShopify(
+            shopDomain,
+            articleData.shopifyArticleId,
+            articleInput
+          )
+        : await publishArticleToShopify(shopDomain, articleInput);
+    } catch (syncErr) {
+      if (
+        !syncErr?.isAuthOrMock &&
+        articleInput.image &&
+        /image/i.test(syncErr.message || "")
+      ) {
+        console.warn(
+          `[ShopifySync] Retrying without featured image: ${syncErr.message}`
+        );
+        const { image: _droppedImage, ...inputWithoutImage } = articleInput;
+        shopifyArticle = isUpdate
+          ? await updateArticleOnShopify(
+              shopDomain,
+              articleData.shopifyArticleId,
+              inputWithoutImage
+            )
+          : await publishArticleToShopify(shopDomain, inputWithoutImage);
+      } else {
+        throw syncErr;
+      }
+    }
 
     if (shopifyArticle?.id) {
       const seoTitle =
