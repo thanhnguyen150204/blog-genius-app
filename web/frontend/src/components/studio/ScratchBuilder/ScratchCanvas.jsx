@@ -1,4 +1,3 @@
-/* eslint-disable jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */
 import { useState, useRef, useEffect } from "react";
 import { Button, Icon } from "@shopify/polaris";
 import {
@@ -19,6 +18,11 @@ import { ScratchProductCardBlock } from "./ScratchProductCardBlock";
 import { RichEditableText } from "./ScratchSocialIcons";
 import { MediaAndCommerceBlock } from "./ScratchMediaAndCommerceBlocks";
 import { StructureAndCompanyBlock } from "./ScratchStructureAndCompanyBlocks";
+import {
+  SOCIAL_ICON_MAP,
+  SOCIAL_BRAND_META,
+  DEFAULT_SOCIAL_PLATFORM_IDS,
+} from "../../../utils/socialIcons";
 import "./ScratchCanvas.css";
 
 const TEXT_TOOLBAR_TYPES = new Set([
@@ -284,95 +288,220 @@ export function ScratchCanvas({
   const [isTocCollapsed, setIsTocCollapsed] = useState(false);
   const [insertMenuTargetIndex, setInsertMenuTargetIndex] = useState(null);
   const [draggingIndex, setDraggingIndex] = useState(null);
-  const [dropTarget, setDropTarget] = useState(null);
   const draggingIndexRef = useRef(null);
-  const dropTargetRef = useRef(null);
   const mainColRef = useRef(null);
+  const sortableRef = useRef(null);
+  const dragCleanupRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  const computeFinalDropIndex = (fromIndex, targetIndex, position) => {
-    const rawSlot = position === "before" ? targetIndex : targetIndex + 1;
-    return fromIndex < rawSlot ? rawSlot - 1 : rawSlot;
-  };
-
   const resetDragState = () => {
-    draggingIndexRef.current = null;
-    dropTargetRef.current = null;
-    setDraggingIndex(null);
-    setDropTarget(null);
-  };
-
-  const handleAutoScroll = (clientY) => {
-    const container = mainColRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const edgeThreshold = 75;
-    if (clientY < rect.top + edgeThreshold) {
-      container.scrollTop -= 16;
-    } else if (clientY > rect.bottom - edgeThreshold) {
-      container.scrollTop += 16;
+    if (dragCleanupRef.current) {
+      const cleanup = dragCleanupRef.current;
+      dragCleanupRef.current = null;
+      cleanup();
     }
+    draggingIndexRef.current = null;
+    setDraggingIndex(null);
   };
 
-  const handleDragStartBlock = (e, index) => {
-    draggingIndexRef.current = index;
-    dropTargetRef.current = null;
-    setInsertMenuTargetIndex(null);
-    setEditingBlockId(null);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", String(index));
+  useEffect(() => {
+    return () => {
+      if (dragCleanupRef.current) {
+        dragCleanupRef.current();
+        dragCleanupRef.current = null;
+      }
+    };
+  }, []);
+
+  const handlePointerDownDrag = (e, index) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    resetDragState();
 
     const wrapperEl = e.currentTarget.closest(".ba-sortitem-wrapper");
-    if (wrapperEl && e.dataTransfer.setDragImage) {
-      const rect = wrapperEl.getBoundingClientRect();
-      const offsetX = Math.min(36, Math.max(12, e.clientX - rect.left));
-      const offsetY = Math.min(28, Math.max(12, e.clientY - rect.top));
-      e.dataTransfer.setDragImage(wrapperEl, offsetX, offsetY);
-    }
+    const listEl = sortableRef.current;
+    const container = mainColRef.current;
+    if (!wrapperEl || !listEl) return;
 
-    requestAnimationFrame(() => {
-      if (draggingIndexRef.current === index) {
-        setDraggingIndex(index);
+    const startY = e.clientY;
+    let lastClientY = e.clientY;
+    let hasMoved = false;
+    let ghostEl = null;
+    let autoScrollRaf = null;
+    let snapshot = [];
+    let fromPos = -1;
+    let toPos = -1;
+    let listGap = 14;
+    let dragSlotHeight = 0;
+
+    const rect = wrapperEl.getBoundingClientRect();
+
+    const buildSnapshot = () => {
+      const scrollTop = container ? container.scrollTop : 0;
+      const computedGap = parseFloat(window.getComputedStyle(listEl).rowGap || "14");
+      listGap = Number.isNaN(computedGap) ? 14 : computedGap;
+      dragSlotHeight = rect.height + listGap;
+
+      const els = Array.from(
+        listEl.querySelectorAll(":scope > .ba-sortitem-wrapper[data-block-index]")
+      );
+      snapshot = els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          el,
+          blockIndex: Number(el.getAttribute("data-block-index")),
+          height: r.height,
+          midDocY: r.top + scrollTop + r.height / 2,
+        };
+      });
+      fromPos = snapshot.findIndex((item) => item.blockIndex === index);
+      toPos = fromPos;
+    };
+
+    const applyLiveDisplacement = (clientY) => {
+      if (fromPos === -1 || snapshot.length === 0) return;
+      const scrollTop = container ? container.scrollTop : 0;
+      const pointerDocY = clientY + scrollTop;
+
+      let rawPos = snapshot.length;
+      for (let p = 0; p < snapshot.length; p++) {
+        if (pointerDocY < snapshot[p].midDocY) {
+          rawPos = p;
+          break;
+        }
       }
-    });
-  };
+      const nextToPos = fromPos < rawPos ? rawPos - 1 : rawPos;
+      if (nextToPos === toPos) return;
+      toPos = nextToPos;
 
-  const handleDragOverBlock = (e, targetIndex) => {
-    const fromIndex = draggingIndexRef.current;
-    if (fromIndex === null) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    handleAutoScroll(e.clientY);
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    const position = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    const finalIndex = computeFinalDropIndex(fromIndex, targetIndex, position);
-
-    if (finalIndex === fromIndex) {
-      if (dropTargetRef.current !== null) {
-        dropTargetRef.current = null;
-        setDropTarget(null);
+      let placeholderShift = 0;
+      for (let p = 0; p < snapshot.length; p++) {
+        if (p === fromPos) continue;
+        if (toPos > fromPos && p > fromPos && p <= toPos) {
+          snapshot[p].el.style.transform = `translate3d(0, ${-dragSlotHeight}px, 0)`;
+          placeholderShift += snapshot[p].height + listGap;
+        } else if (toPos < fromPos && p >= toPos && p < fromPos) {
+          snapshot[p].el.style.transform = `translate3d(0, ${dragSlotHeight}px, 0)`;
+          placeholderShift -= snapshot[p].height + listGap;
+        } else {
+          snapshot[p].el.style.transform = "";
+        }
       }
-      return;
-    }
 
-    const prev = dropTargetRef.current;
-    if (!prev || prev.index !== targetIndex || prev.position !== position) {
-      const nextTarget = { index: targetIndex, position };
-      dropTargetRef.current = nextTarget;
-      setDropTarget(nextTarget);
-    }
-  };
+      snapshot[fromPos].el.style.transform =
+        placeholderShift !== 0 ? `translate3d(0, ${placeholderShift}px, 0)` : "";
+    };
 
-  const commitBlockDrop = (e) => {
-    const fromIndex = draggingIndexRef.current;
-    const target = dropTargetRef.current;
-    if (fromIndex === null) return;
-    e.preventDefault();
+    const createGhost = () => {
+      const clone = wrapperEl.cloneNode(true);
+      clone.classList.remove("is-selected", "is-text-editing", "is-menu-open", "is-dragging");
+      clone.classList.add("ba-drag-ghost");
+      clone.removeAttribute("id");
+      clone.removeAttribute("data-block-index");
+      clone.querySelectorAll(".drag-and-add, .ba-formatting-toolbar").forEach((node) => node.remove());
+      clone.style.position = "fixed";
+      clone.style.left = `${rect.left}px`;
+      clone.style.top = `${rect.top}px`;
+      clone.style.width = `${rect.width}px`;
+      clone.style.height = `${Math.min(rect.height, 260)}px`;
+      clone.style.margin = "0";
+      clone.style.overflow = "hidden";
+      clone.style.pointerEvents = "none";
+      clone.style.zIndex = "9999";
+      clone.style.transform = "translate3d(0, 0, 0) scale(1.015)";
+      document.body.appendChild(clone);
+      return clone;
+    };
 
-    if (target) {
-      const finalIndex = computeFinalDropIndex(fromIndex, target.index, target.position);
-      if (finalIndex !== fromIndex) {
+    const stopAutoScroll = () => {
+      if (autoScrollRaf !== null) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+    };
+
+    const tickAutoScroll = () => {
+      if (!container || draggingIndexRef.current === null) {
+        autoScrollRaf = null;
+        return;
+      }
+      const cRect = container.getBoundingClientRect();
+      const edgeThreshold = 80;
+      let delta = 0;
+      if (lastClientY < cRect.top + edgeThreshold) {
+        const ratio = Math.min(1, (cRect.top + edgeThreshold - lastClientY) / edgeThreshold);
+        delta = -Math.ceil(4 + ratio * 18);
+      } else if (lastClientY > cRect.bottom - edgeThreshold) {
+        const ratio = Math.min(1, (lastClientY - (cRect.bottom - edgeThreshold)) / edgeThreshold);
+        delta = Math.ceil(4 + ratio * 18);
+      }
+      if (delta !== 0) {
+        container.scrollTop += delta;
+        applyLiveDisplacement(lastClientY);
+      }
+      autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+    };
+
+    const clearTransforms = () => {
+      for (const item of snapshot) {
+        item.el.style.transform = "";
+      }
+    };
+
+    const cleanup = () => {
+      stopAutoScroll();
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.body.classList.remove("is-ba-block-dragging");
+      clearTransforms();
+      if (ghostEl && ghostEl.parentNode) {
+        ghostEl.parentNode.removeChild(ghostEl);
+        ghostEl = null;
+      }
+    };
+
+    const activateDrag = () => {
+      hasMoved = true;
+      buildSnapshot();
+      draggingIndexRef.current = index;
+      setInsertMenuTargetIndex(null);
+      setEditingBlockId(null);
+      setDraggingIndex(index);
+      document.body.classList.add("is-ba-block-dragging");
+      ghostEl = createGhost();
+      autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+    };
+
+    const onPointerMove = (moveEvent) => {
+      lastClientY = moveEvent.clientY;
+      const dy = moveEvent.clientY - startY;
+
+      if (!hasMoved) {
+        if (Math.abs(dy) < 4) return;
+        activateDrag();
+      }
+
+      moveEvent.preventDefault();
+      if (ghostEl) {
+        ghostEl.style.transform = `translate3d(0, ${dy}px, 0) scale(1.015)`;
+      }
+      applyLiveDisplacement(moveEvent.clientY);
+    };
+
+    const onPointerUp = () => {
+      const fromIndex = draggingIndexRef.current;
+      const finalIndex =
+        toPos >= 0 && snapshot[toPos] ? snapshot[toPos].blockIndex : fromIndex;
+      cleanup();
+      dragCleanupRef.current = null;
+      draggingIndexRef.current = null;
+      setDraggingIndex(null);
+
+      if (hasMoved && fromIndex !== null && finalIndex !== null && finalIndex !== fromIndex) {
         if (onReorderBlock) {
           onReorderBlock(fromIndex, finalIndex);
         } else if (finalIndex < fromIndex && onMoveUp) {
@@ -381,8 +510,23 @@ export function ScratchCanvas({
           onMoveDown(fromIndex);
         }
       }
-    }
-    resetDragState();
+    };
+
+    const onPointerCancel = () => {
+      resetDragState();
+    };
+
+    const onKeyDown = (keyEvent) => {
+      if (keyEvent.key === "Escape") {
+        resetDragState();
+      }
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+    window.addEventListener("keydown", onKeyDown, true);
   };
 
   const toRoman = (num) => {
@@ -833,15 +977,8 @@ export function ScratchCanvas({
         })()}
 
         <div
+          ref={sortableRef}
           className={`ba-sortable ${draggingIndex !== null ? "is-dragging-active" : ""}`}
-          onDragOver={(e) => {
-            if (draggingIndexRef.current !== null) {
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-              handleAutoScroll(e.clientY);
-            }
-          }}
-          onDrop={commitBlockDrop}
         >
           {blocks.map((block, index) => {
             if (!block || block.type === "answer-block") return null;
@@ -850,10 +987,6 @@ export function ScratchCanvas({
             const isSelected = selectedBlockIndex === index;
             const isMenuOpen = insertMenuTargetIndex === index;
             const isDragging = draggingIndex === index;
-            const isDropBefore =
-              dropTarget?.index === index && dropTarget?.position === "before";
-            const isDropAfter =
-              dropTarget?.index === index && dropTarget?.position === "after";
             const isHiddenOnCurrentViewport =
               (block.hideDesktop && viewport === "desktop") ||
               (block.hideTablet && viewport === "tablet") ||
@@ -865,14 +998,11 @@ export function ScratchCanvas({
               <div
                 key={blockKey}
                 id={block.id || `b-${index}`}
+                data-block-index={index}
                 className={`ba-sortitem-wrapper ${isSelected ? "is-selected" : ""} ${
                   isEditing ? "is-text-editing" : ""
-                } ${isMenuOpen ? "is-menu-open" : ""} ${isDragging ? "is-dragging" : ""} ${
-                  isDropBefore ? "is-drop-before" : ""
-                } ${isDropAfter ? "is-drop-after" : ""}`}
+                } ${isMenuOpen ? "is-menu-open" : ""} ${isDragging ? "is-dragging" : ""}`}
                 style={{ opacity: isHiddenOnCurrentViewport ? 0.4 : 1 }}
-                onDragOver={(e) => handleDragOverBlock(e, index)}
-                onDrop={commitBlockDrop}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsEditingTitle(false);
@@ -884,13 +1014,10 @@ export function ScratchCanvas({
                 <div className="drag-and-add" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    draggable
                     className="ba-gutter-btn ba-drag-handle"
                     title="Drag to reorder"
                     aria-label="Drag to reorder section"
-                    onDragStart={(e) => handleDragStartBlock(e, index)}
-                    onDragEnd={resetDragState}
-                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => handlePointerDownDrag(e, index)}
                   >
                     <Icon source={DragHandleIcon} />
                   </button>
@@ -1485,67 +1612,128 @@ export function ScratchCanvas({
         </div>
 
         {/* Social Share Storefront Preview */}
-        {postData.socialShare?.appEmbedEnabled && postData.socialShare?.showShareButtons && (
-          <div
-            style={{
-              marginTop: "24px",
-              paddingTop: "20px",
-              borderTop: "1px solid #f1f2f4",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px",
-            }}
-          >
-            <div style={{ fontSize: "13px", fontWeight: 700, color: "#475569" }}>
-              Share this article:
+        {postData.socialShare?.showShareButtons && (() => {
+          const shareAlignment = postData.socialShare.alignment || "left";
+          const shareStyle = postData.socialShare.style || "rounded";
+          const isOutline = shareStyle === "outline";
+          const isCircle = shareStyle === "circle";
+          const alignItems =
+            shareAlignment === "center"
+              ? "center"
+              : shareAlignment === "right"
+              ? "flex-end"
+              : "flex-start";
+          const justifyContent =
+            shareAlignment === "center"
+              ? "center"
+              : shareAlignment === "right"
+              ? "flex-end"
+              : "flex-start";
+          const btnRadius =
+            shareStyle === "square"
+              ? "4px"
+              : shareStyle === "rounded" || isCircle || shareStyle === "pill"
+              ? "9999px"
+              : "8px";
+          const btnPadding = isCircle ? "6px 10px" : "6px 14px";
+
+          return (
+            <div
+              style={{
+                marginTop: "24px",
+                paddingTop: "20px",
+                borderTop: "1px solid #f1f2f4",
+                display: "flex",
+                flexDirection: "column",
+                alignItems,
+                gap: "10px",
+                transition: "align-items 180ms ease",
+              }}
+            >
+              <div style={{ fontSize: "13px", fontWeight: 700, color: "#475569" }}>
+                Share this article:
+              </div>
+              <div
+                className="bg-social-share-row"
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent,
+                  gap: "8px",
+                  width: "100%",
+                }}
+              >
+                {(
+                  (postData.socialShare.platforms || DEFAULT_SOCIAL_PLATFORM_IDS).filter(
+                    (plat) => plat !== "copylink" && Boolean(SOCIAL_ICON_MAP[plat])
+                  )
+                ).map((plat) => {
+                  const info = SOCIAL_BRAND_META[plat] || {
+                    name: plat,
+                    bg: "#475569",
+                    glow: "rgba(71, 85, 105, 0.3)",
+                    tint: "#f1f5f9",
+                  };
+                  const iconSrc = SOCIAL_ICON_MAP[plat];
+                  return (
+                    <div
+                      key={plat}
+                      title={info.name}
+                      className={`bg-social-share-btn${isCircle ? " is-circle" : ""}`}
+                      style={{
+                        "--brand-color": info.bg,
+                        "--brand-glow": info.glow,
+                        padding: isCircle ? 0 : btnPadding,
+                        width: isCircle ? "40px" : undefined,
+                        height: isCircle ? "40px" : undefined,
+                        borderRadius: btnRadius,
+                        backgroundColor: isOutline ? "transparent" : "#ffffff",
+                        color: isOutline ? info.bg : "#0f172a",
+                        border: isOutline
+                          ? `1.5px solid ${info.bg}`
+                          : "none",
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        boxShadow: isOutline
+                          ? "none"
+                          : "0 1px 4px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.05)",
+                      }}
+                    >
+                      <span
+                        className="bg-social-share-btn__icon-wrap"
+                        style={{
+                          width: isCircle ? "24px" : "20px",
+                          height: isCircle ? "24px" : "20px",
+                          borderRadius: isCircle ? "9999px" : "5px",
+                          overflow: "hidden",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <img
+                          src={iconSrc}
+                          alt={info.name}
+                          className="bg-social-share-btn__icon"
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "cover",
+                            display: "block",
+                            mixBlendMode: "multiply",
+                            transform: "scale(1.12)",
+                          }}
+                        />
+                      </span>
+                      {!isCircle && <span className="bg-social-share-btn__label">{info.name}</span>}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-              {(
-                postData.socialShare.platforms || [
-                  "facebook",
-                  "twitter",
-                  "pinterest",
-                  "linkedin",
-                  "copylink",
-                ]
-              ).map((plat) => {
-                const labels = {
-                  facebook: { name: "Facebook", bg: "#1877f2", color: "#ffffff" },
-                  twitter: { name: "X (Twitter)", bg: "#000000", color: "#ffffff" },
-                  pinterest: { name: "Pinterest", bg: "#e60023", color: "#ffffff" },
-                  linkedin: { name: "LinkedIn", bg: "#0a66c2", color: "#ffffff" },
-                  copylink: {
-                    name: "Copy Link",
-                    bg: "#f1f5f9",
-                    color: "#334155",
-                    border: "1px solid #cbd5e1",
-                  },
-                };
-                const info = labels[plat] || { name: plat, bg: "#f1f5f9", color: "#334155" };
-                return (
-                  <div
-                    key={plat}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "6px 14px",
-                      borderRadius: postData.socialShare.style === "circle" ? "20px" : "8px",
-                      backgroundColor: info.bg,
-                      color: info.color,
-                      border: info.border || "none",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                    }}
-                  >
-                    <span>{info.name}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

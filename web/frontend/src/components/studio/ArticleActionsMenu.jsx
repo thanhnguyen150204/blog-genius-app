@@ -8,6 +8,7 @@ import {
   DuplicateIcon,
   DeleteIcon,
 } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export function ArticleActionsMenu({
   post,
@@ -16,6 +17,7 @@ export function ArticleActionsMenu({
   onDuplicate,
   onDelete,
 }) {
+  const { t } = useI18n();
   const [popoverActive, setPopoverActive] = useState(false);
 
   const togglePopoverActive = useCallback(
@@ -80,7 +82,7 @@ export function ArticleActionsMenu({
 
   const menuItems = [
     {
-      label: isPublished ? "View" : "Preview",
+      label: isPublished ? t("studio.actions.view") : t("studio.actions.preview"),
       icon: isPublished ? ExternalIcon : ViewIcon,
       action: () => handleAction(onView),
       color: "#27272a",
@@ -88,7 +90,7 @@ export function ArticleActionsMenu({
       destructive: false,
     },
     {
-      label: "Edit",
+      label: t("studio.actions.edit"),
       icon: EditIcon,
       action: () => handleAction(onEdit),
       color: "#27272a",
@@ -96,7 +98,7 @@ export function ArticleActionsMenu({
       destructive: false,
     },
     {
-      label: "Duplicate",
+      label: t("studio.actions.duplicate"),
       icon: DuplicateIcon,
       action: () => handleAction(onDuplicate),
       color: "#27272a",
@@ -104,7 +106,7 @@ export function ArticleActionsMenu({
       destructive: false,
     },
     {
-      label: "Delete",
+      label: t("studio.actions.delete"),
       icon: DeleteIcon,
       action: () => handleAction(onDelete),
       color: "#b91c1c",

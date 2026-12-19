@@ -67,18 +67,13 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
 
 export const isAutoFixableRule = (key) => AUTO_FIXABLE_RULE_KEYS.has(key);
 
-export const INLINE_FIXABLE_RULE_KEYS = new Set([
-  ...AUTO_FIXABLE_RULE_KEYS,
-  "page_heading",
-  "image_technical",
-  "duplicate_article_schema",
+export const MANUAL_ONLY_RULE_KEYS = new Set([
   "aiCrawlers",
   "robots_txt",
   "ai_meta_directives",
   "page_meta_robot",
   "http_status",
   "page_redirect",
-  "https_ssl",
   "page_viewport",
   "favicon",
   "hreflang",
@@ -89,7 +84,17 @@ export const INLINE_FIXABLE_RULE_KEYS = new Set([
   "core_web_vitals",
 ]);
 
-export const isInlineFixableRule = (key) => INLINE_FIXABLE_RULE_KEYS.has(key);
+export const isManualOnlyRule = (key) => MANUAL_ONLY_RULE_KEYS.has(key);
+
+export const INLINE_FIXABLE_RULE_KEYS = new Set([
+  ...AUTO_FIXABLE_RULE_KEYS,
+  "page_heading",
+  "image_technical",
+  "duplicate_article_schema",
+]);
+
+export const isInlineFixableRule = (key) =>
+  !MANUAL_ONLY_RULE_KEYS.has(key) && INLINE_FIXABLE_RULE_KEYS.has(key);
 
 export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
   const title = postData.title || "Complete Store Guide";

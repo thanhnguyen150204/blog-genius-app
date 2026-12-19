@@ -14,9 +14,9 @@ export const findActiveByDomain = async (shopDomain) => {
 export const upsertShop = async ({
   shopDomain,
   accessToken,
-  refreshToken = null,
-  expiresAt = null,
-  refreshTokenExpiresAt = null,
+  refreshToken = undefined,
+  expiresAt = undefined,
+  refreshTokenExpiresAt = undefined,
   scope = "",
   email,
   shopName,
@@ -32,9 +32,9 @@ export const upsertShop = async ({
         scope,
         isActive: true,
         uninstalledAt: null,
-        ...(refreshToken !== null && { refreshToken }),
-        ...(expiresAt !== null && { expiresAt }),
-        ...(refreshTokenExpiresAt !== null && { refreshTokenExpiresAt }),
+        ...(refreshToken !== undefined && { refreshToken }),
+        ...(expiresAt !== undefined && { expiresAt }),
+        ...(refreshTokenExpiresAt !== undefined && { refreshTokenExpiresAt }),
         ...(email && { email }),
         ...(shopName && { shopName }),
         ...(currency && { currency }),
@@ -65,7 +65,10 @@ export const updatePlan = async (shopDomain, plan) => {
   );
 };
 
-export const updateSettings = async (shopDomain, { storefrontPassword } = {}) => {
+export const updateSettings = async (
+  shopDomain,
+  { storefrontPassword, appLanguage } = {}
+) => {
   return Shop.findOneAndUpdate(
     { shopDomain: shopDomain.toLowerCase() },
     {
@@ -73,6 +76,9 @@ export const updateSettings = async (shopDomain, { storefrontPassword } = {}) =>
         ...(storefrontPassword !== undefined && {
           storefrontPassword: String(storefrontPassword),
         }),
+        ...(appLanguage === "en" || appLanguage === "vi"
+          ? { appLanguage }
+          : {}),
       },
     },
     { new: true }

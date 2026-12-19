@@ -253,6 +253,28 @@ export const verifyShopifySession = async (req, res, next) => {
           }
         );
       }
+    } else if (sessionToken && hasRealShopToken(shop)) {
+      await Account.updateMany(
+        { shopDomain, shopifyAccessToken: { $ne: shop.accessToken } },
+        {
+          $set: {
+            shopifyAccessToken: shop.accessToken,
+            shopifyScope: shop.scope || "",
+            shopifyConnectedAt: new Date(),
+          },
+        }
+      );
+    } else if (sessionToken && hasRealShopToken(shop)) {
+      await Account.updateMany(
+        { shopDomain, shopifyAccessToken: { $ne: shop.accessToken } },
+        {
+          $set: {
+            shopifyAccessToken: shop.accessToken,
+            shopifyScope: shop.scope || "",
+            shopifyConnectedAt: new Date(),
+          },
+        }
+      );
     }
 
     if (!hasRealShopToken(shop)) {

@@ -17,7 +17,10 @@ import {
   ChevronUpIcon,
   MagicIcon,
 } from "@shopify/polaris-icons";
-import { isAutoFixableRule } from "../../utils/seoQuickFixer";
+import { isAutoFixableRule, isManualOnlyRule } from "../../utils/seoQuickFixer";
+import { getManualFixGuide } from "../../utils/manualFixGuides";
+import { translateAuditMessage } from "../../utils/auditMessageI18n";
+import { useI18n } from "../../i18n/I18nContext";
 
 const CHECKLIST_DONE_CSS = `
   @keyframes bgDonePop {
@@ -71,6 +74,63 @@ const CHECKLIST_DONE_CSS = `
   .bg-done-card {
     animation: bgDoneCardEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
+  .bg-detail-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-4px);
+    transition:
+      grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 220ms ease,
+      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      margin-top 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    margin-top: 0;
+    pointer-events: none;
+  }
+  .bg-detail-collapse.is-open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: translateY(0);
+    margin-top: 6px;
+    pointer-events: auto;
+  }
+  .bg-detail-collapse__inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+  .bg-detail-panel {
+    padding: 10px 12px;
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #334155;
+  }
+  .bg-show-more-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #005bd3;
+    cursor: pointer;
+    transition: color 160ms ease, opacity 160ms ease;
+  }
+  .bg-show-more-btn:hover {
+    color: #004299;
+    text-decoration: underline;
+  }
+  .bg-show-more-btn__chevron {
+    display: inline-flex;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bg-show-more-btn[aria-expanded="true"] .bg-show-more-btn__chevron {
+    transform: rotate(180deg);
+  }
   @media (prefers-reduced-motion: reduce) {
     .bg-done-halo,
     .bg-done-circle,
@@ -80,6 +140,10 @@ const CHECKLIST_DONE_CSS = `
       stroke-dashoffset: 0 !important;
       opacity: 1 !important;
       transform: none !important;
+    }
+    .bg-detail-collapse,
+    .bg-show-more-btn__chevron {
+      transition: none !important;
     }
   }
 `;
@@ -388,10 +452,24 @@ function ChecklistBucket({
   renderInlineFix = null,
   canInlineFix = null,
 }) {
+  const { locale, t, tHint } = useI18n();
   const [isOpen, setIsOpen] = useState(defaultOpen && items.length > 0);
   const [expandedDetails, setExpandedDetails] = useState({});
   const [openFixKey, setOpenFixKey] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(null);
   const collapsibleId = useId();
+
+  const handleCopySnippet = (key, text) => {
+    try {
+      navigator.clipboard?.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? null : cur));
+      }, 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   useEffect(() => {
     setIsOpen(defaultOpen && items.length > 0);
@@ -476,7 +554,7 @@ function ChecklistBucket({
                 lineHeight: 1.4,
               }}
             >
-              No issues
+              {t("seoPanel.noIssues", "No issues")}
             </span>
           )}
         </InlineStack>
@@ -517,8 +595,8 @@ function ChecklistBucket({
                     }}
                   >
                     {tone === "critical"
-                      ? "All clear — no common errors here"
-                      : "All clear — no other issues here"}
+                      ? t("seoPanel.allClearCommon", "All clear — no common errors here")
+                      : t("seoPanel.allClearOther", "All clear — no other issues here")}
                   </div>
                   <div
                     style={{
@@ -528,13 +606,13 @@ function ChecklistBucket({
                       marginTop: "2px",
                     }}
                   >
-                    Every check in this section passed cleanly.
+                    {t("seoPanel.allClearSub", "Every check in this section passed cleanly.")}
                   </div>
                 </div>
               </div>
             ) : (
               <Text variant="bodySm" tone="subdued">
-                No passed checks yet.
+                {t("seoPanel.noPassedYet", "No passed checks yet.")}
               </Text>
             )
           ) : (
@@ -543,11 +621,16 @@ function ChecklistBucket({
                 const itemKey = item.key || item.id || `${title}-${idx}`;
                 const badge = TARGET_BADGE_STYLES[item.targetType];
                 const evidenceBadge = EVIDENCE_TIER_STYLES[item.evidenceTier];
-                const hasDetails = Boolean(item.hint || item.detail || item.data?.value);
-                const msg = item.message || item.summary || "";
+                const manualGuide = tone !== "success" ? getManualFixGuide(itemKey, locale) : null;
+                const isManualOnly = tone !== "success" && isManualOnlyRule(itemKey);
+                const hasDetails = Boolean(
+                  item.hint || item.detail || item.data?.value || manualGuide
+                );
+                const rawMsg = item.message || item.summary || "";
+                const msg = translateAuditMessage(rawMsg, locale);
                 const label = item.label || item.title || "";
                 const isSameText =
-                  label && msg && label.toLowerCase() === msg.toLowerCase();
+                  label && rawMsg && label.toLowerCase() === rawMsg.toLowerCase();
 
                 return (
                   <div
@@ -617,7 +700,7 @@ function ChecklistBucket({
                               flexShrink: 0,
                             }}
                           >
-                            Applied
+                            {t("seoPanel.applied", "Applied")}
                           </span>
                         )}
                       </div>
@@ -678,20 +761,54 @@ function ChecklistBucket({
 
                     {(hasDetails ||
                       (tone !== "success" &&
+                        !isManualOnly &&
                         ((renderInlineFix && (!canInlineFix || canInlineFix(itemKey))) ||
                           (onQuickFix && isAutoFixableRule(itemKey))))) && (
                       <div style={{ paddingLeft: "14px", marginTop: "2px" }}>
                         <InlineStack gap="300" blockAlign="center">
                           {hasDetails && (
-                            <Button
-                              variant="plain"
-                              size="slim"
+                            <button
+                              type="button"
+                              className="bg-show-more-btn"
+                              aria-expanded={Boolean(expandedDetails[itemKey])}
+                              aria-controls={`detail-${collapsibleId}-${idx}`}
                               onClick={() => toggleDetail(itemKey)}
                             >
-                              {expandedDetails[itemKey] ? "Show less" : "Show more"}
-                            </Button>
+                              <span>
+                                {expandedDetails[itemKey]
+                                  ? t("common.showLess")
+                                  : t("common.showMore")}
+                              </span>
+                              <span className="bg-show-more-btn__chevron" aria-hidden="true">
+                                <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
+                                  <path
+                                    d="M6 8l4 4 4-4"
+                                    stroke="currentColor"
+                                    strokeWidth="1.9"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              </span>
+                            </button>
                           )}
-                          {tone !== "success" &&
+                          {isManualOnly ? (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "1px 7px",
+                                borderRadius: "999px",
+                                fontSize: "10.5px",
+                                fontWeight: 500,
+                                backgroundColor: "#f1f5f9",
+                                color: "#475569",
+                                border: "1px solid #e2e8f0",
+                              }}
+                            >
+                              {t("seoPanel.manualFixBadge", "Manual fix")}
+                            </span>
+                          ) : tone !== "success" &&
                             renderInlineFix &&
                             (!canInlineFix || canInlineFix(itemKey)) ? (
                             <Button
@@ -701,7 +818,7 @@ function ChecklistBucket({
                               loading={fixingKey === itemKey}
                               onClick={() => toggleInlineFix(itemKey)}
                             >
-                              {openFixKey === itemKey ? "Close fix" : "Fix"}
+                              {openFixKey === itemKey ? t("common.closeFix") : t("common.fix")}
                             </Button>
                           ) : (
                             tone !== "success" &&
@@ -713,7 +830,7 @@ function ChecklistBucket({
                                 loading={fixingKey === itemKey}
                                 onClick={() => onQuickFix(item)}
                               >
-                                Quick fix
+                                {t("common.quickFix")}
                               </Button>
                             )
                           )}
@@ -722,6 +839,7 @@ function ChecklistBucket({
                     )}
 
                     {tone !== "success" &&
+                      !isManualOnly &&
                       renderInlineFix &&
                       (!canInlineFix || canInlineFix(itemKey)) && (
                         <Collapsible
@@ -747,23 +865,118 @@ function ChecklistBucket({
                         </Collapsible>
                       )}
 
-                    {expandedDetails[itemKey] && (
+                    {hasDetails && (
                       <div
-                        style={{
-                          marginTop: "6px",
-                          padding: "10px 12px",
-                          backgroundColor: "#f8fafc",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "10px",
-                          fontSize: "12px",
-                          lineHeight: 1.5,
-                          color: "#334155",
-                        }}
+                        id={`detail-${collapsibleId}-${idx}`}
+                        className={`bg-detail-collapse${expandedDetails[itemKey] ? " is-open" : ""}`}
+                        aria-hidden={!expandedDetails[itemKey]}
                       >
-                        {(item.hint || item.detail) && (
-                          <div>{item.hint || item.detail}</div>
-                        )}
-                        {renderEvidenceItems(item.data)}
+                        <div className="bg-detail-collapse__inner">
+                          <div className="bg-detail-panel">
+                            {(item.hint || item.detail) && (
+                              <div>{tHint(itemKey, item.hint || item.detail)}</div>
+                            )}
+                            {renderEvidenceItems(item.data)}
+                            {manualGuide && (
+                              <div
+                                style={{
+                                  marginTop: item.hint || item.detail || item.data?.value ? "10px" : 0,
+                                  paddingTop: item.hint || item.detail || item.data?.value ? "9px" : 0,
+                                  borderTop:
+                                    item.hint || item.detail || item.data?.value
+                                      ? "1px dashed #cbd5e1"
+                                      : "none",
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: "6px",
+                                }}
+                              >
+                                <div style={{ fontSize: "12px", fontWeight: 600, color: "#0f172a" }}>
+                                  {t("seoPanel.manualFixTitle", "How to fix manually (outside app)")}
+                                </div>
+                                {manualGuide.adminPath && (
+                                  <div
+                                    style={{
+                                      fontSize: "11px",
+                                      color: "#334155",
+                                      backgroundColor: "#ffffff",
+                                      border: "1px solid #e2e8f0",
+                                      borderRadius: "6px",
+                                      padding: "5px 8px",
+                                      wordBreak: "break-word",
+                                    }}
+                                  >
+                                    <strong>{t("seoPanel.adminPathLabel", "Location:")}</strong>{" "}
+                                    {manualGuide.adminPath}
+                                  </div>
+                                )}
+                                {Array.isArray(manualGuide.steps) && manualGuide.steps.length > 0 && (
+                                  <ol
+                                    style={{
+                                      margin: 0,
+                                      paddingLeft: "18px",
+                                      display: "flex",
+                                      flexDirection: "column",
+                                      gap: "3px",
+                                      fontSize: "11.5px",
+                                      color: "#334155",
+                                      lineHeight: 1.45,
+                                    }}
+                                  >
+                                    {manualGuide.steps.map((step, sIdx) => (
+                                      <li key={sIdx}>{step}</li>
+                                    ))}
+                                  </ol>
+                                )}
+                                {manualGuide.snippet && (
+                                  <div style={{ position: "relative", marginTop: "2px" }}>
+                                    <pre
+                                      style={{
+                                        margin: 0,
+                                        padding: "8px 10px",
+                                        paddingRight: "78px",
+                                        backgroundColor: "#0f172a",
+                                        color: "#e2e8f0",
+                                        borderRadius: "6px",
+                                        fontSize: "10.5px",
+                                        lineHeight: 1.45,
+                                        overflowX: "auto",
+                                        whiteSpace: "pre-wrap",
+                                        wordBreak: "break-word",
+                                        fontFamily:
+                                          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                      }}
+                                    >
+                                      {manualGuide.snippet}
+                                    </pre>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopySnippet(itemKey, manualGuide.snippet)}
+                                      style={{
+                                        position: "absolute",
+                                        top: "6px",
+                                        right: "6px",
+                                        fontSize: "10.5px",
+                                        fontWeight: 600,
+                                        color: copiedKey === itemKey ? "#15803d" : "#f8fafc",
+                                        backgroundColor:
+                                          copiedKey === itemKey ? "#dcfce7" : "rgba(255,255,255,0.16)",
+                                        border: "none",
+                                        borderRadius: "4px",
+                                        padding: "3px 7px",
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      {copiedKey === itemKey
+                                        ? t("seoPanel.copiedSnippet", "Copied!")
+                                        : t("seoPanel.copySnippet", "Copy code")}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -786,6 +999,7 @@ export function AuditChecklistView({
   renderInlineFix = null,
   canInlineFix = null,
 }) {
+  const { t } = useI18n();
   const common = checklist?.common || [];
   const other = checklist?.other || [];
   const good = checklist?.good || [];
@@ -794,7 +1008,7 @@ export function AuditChecklistView({
     <BlockStack gap="300">
       <style>{CHECKLIST_DONE_CSS}</style>
       <ChecklistBucket
-        title="Common errors"
+        title={t("seoPanel.commonErrors")}
         items={common}
         tone="critical"
         defaultOpen={common.length > 0}
@@ -806,7 +1020,7 @@ export function AuditChecklistView({
         canInlineFix={canInlineFix}
       />
       <ChecklistBucket
-        title="Other errors"
+        title={t("seoPanel.otherErrors")}
         items={other}
         tone="warning"
         defaultOpen={common.length === 0 && other.length > 0}
@@ -818,7 +1032,7 @@ export function AuditChecklistView({
         canInlineFix={canInlineFix}
       />
       <ChecklistBucket
-        title="Good"
+        title={t("seoPanel.goodResults")}
         items={good}
         tone="success"
         defaultOpen={common.length === 0 && other.length === 0}

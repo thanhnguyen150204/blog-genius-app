@@ -10,6 +10,7 @@ import {
   Banner,
 } from "@shopify/polaris";
 import { ViewIcon, HideIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export default function StorefrontPasswordSection({
   storefrontPassword,
@@ -19,22 +20,23 @@ export default function StorefrontPasswordSection({
   saveStatus = null,
   onDismissStatus,
 }) {
+  const { t } = useI18n();
   const [showPassword, setShowPassword] = useState(false);
 
   return (
     <Layout.AnnotatedSection
       id="storefront-password"
-      title="Storefront Password"
-      description="Used to scan live storefront pages for SEO & GEO audit when your Online Store has password protection enabled."
+      title={t("settings.storefrontPassword.title")}
+      description={t("settings.storefrontPassword.description")}
     >
       <Card>
         <BlockStack gap="300">
           <BlockStack gap="100">
             <Text variant="headingSm" as="h3">
-              Online Store password
+              {t("settings.storefrontPassword.fieldLabel")}
             </Text>
             <Text variant="bodySm" tone="subdued">
-              Find this in Shopify Admin → Online Store → Preferences → Password protection.
+              {t("settings.storefrontPassword.helper")}
             </Text>
           </BlockStack>
 
@@ -45,12 +47,12 @@ export default function StorefrontPasswordSection({
           )}
 
           <TextField
-            label="Storefront password"
+            label={t("settings.storefrontPassword.fieldLabel")}
             labelHidden
             type={showPassword ? "text" : "password"}
             value={storefrontPassword}
             onChange={setStorefrontPassword}
-            placeholder="Enter your Shopify storefront password..."
+            placeholder={t("settings.storefrontPassword.placeholder")}
             autoComplete="off"
             connectedRight={
               <Button
@@ -67,7 +69,7 @@ export default function StorefrontPasswordSection({
               loading={saving}
               onClick={() => onSave && onSave()}
             >
-              Save password
+              {t("settings.storefrontPassword.button")}
             </Button>
           </InlineStack>
         </BlockStack>

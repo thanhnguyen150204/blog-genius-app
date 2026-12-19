@@ -334,18 +334,18 @@
   animation: baBlockEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Left-margin drag & add controls (bridge flush to block edge so hover never drops across gap) */
 .ba-sortitem-wrapper > .drag-and-add {
   position: absolute;
-  top: 2px;
-  left: -116px;
-  width: 116px;
+  top: -4px;
+  bottom: -4px;
+  left: -120px;
+  width: 120px;
   z-index: 45;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 2px;
-  padding: 5px 16px 5px 4px;
+  padding: 6px 14px 6px 4px;
   box-sizing: border-box;
   border-radius: 8px;
   opacity: 0;
@@ -359,7 +359,7 @@
 .ba-sortitem-wrapper > .drag-and-add::before {
   content: "";
   position: absolute;
-  inset: -8px 0 -8px -6px;
+  inset: -6px 0 -6px -8px;
   z-index: -1;
 }
 
@@ -372,10 +372,10 @@
   transform: translateX(0);
 }
 
-/* Hide gutter bar inside narrow mobile / tablet preview where left padding < 90px; show pill inside top-right */
 .device_f_t_ .ba-sortitem-wrapper > .drag-and-add,
 .device_f_m_ .ba-sortitem-wrapper > .drag-and-add {
   left: auto;
+  bottom: auto;
   right: 8px;
   top: -16px;
   width: auto;
@@ -445,14 +445,43 @@
   color: #2563eb;
 }
 
+body.is-ba-block-dragging,
+body.is-ba-block-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.ba-drag-ghost {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border-radius: 10px;
+  box-shadow:
+    0 20px 44px -12px rgba(15, 23, 42, 0.22),
+    0 0 0 1.5px rgba(37, 99, 235, 0.45);
+  opacity: 0.72;
+  will-change: transform;
+  pointer-events: none;
+  transition: opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ba-sortable.is-dragging-active > .ba-sortitem-wrapper {
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.18s ease;
+  will-change: transform;
+}
+
 .ba-sortitem-wrapper.is-dragging {
-  opacity: 0.32 !important;
+  opacity: 0.22 !important;
+  z-index: 1;
 }
 
 .ba-sortitem-wrapper.is-dragging .spb-item {
-  outline: 1.5px dashed #93c5fd;
-  outline-offset: -1.5px;
-  background-color: #f8fafc;
+  outline: 2px dashed #3b82f6;
+  outline-offset: -2px;
+  background-color: rgba(239, 246, 255, 0.75);
+  border-radius: 8px;
 }
 
 .ba-sortable.is-dragging-active .spb-item:not(.editing-item):hover {
@@ -473,9 +502,21 @@
   height: 3px;
   background-color: #2563eb;
   border-radius: 999px;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
   z-index: 90;
   pointer-events: none;
+  animation: baDropLineIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes baDropLineIn {
+  from {
+    opacity: 0;
+    transform: scaleX(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
 }
 
 .ba-sortitem-wrapper.is-drop-before::before {
@@ -492,7 +533,6 @@
   position: relative;
 }
 
-/* Signature spb-item focus / editing animation matching articleCanvas.scss */
 .spb-item {
   position: relative;
   width: 100%;
@@ -1139,4 +1179,108 @@
 .simi-item-button:active {
   transform: translateY(0) scale(0.98);
 }
+
+/* Social Share Preview Buttons — GPU-only radial ink bloom + sibling spotlight (zero layout shift) */
+.bg-social-share-row:hover .bg-social-share-btn:not(:hover) {
+  opacity: 0.48;
+}
+
+.bg-social-share-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  isolation: isolate;
+  transform: translateZ(0);
+  transition:
+    opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bg-social-share-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--brand-color, #111827);
+  clip-path: circle(0% at 22px 50%);
+  transition: clip-path 0.46s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.bg-social-share-btn:hover::before {
+  clip-path: circle(155% at 22px 50%);
+}
+
+.bg-social-share-btn:hover {
+  color: #ffffff !important;
+  border-color: var(--brand-color, #111827) !important;
+}
+
+.bg-social-share-btn:active::before {
+  filter: brightness(0.92);
+}
+
+.bg-social-share-btn__label {
+  position: relative;
+  z-index: 1;
+  transition: color 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bg-social-share-btn__icon-wrap {
+  position: relative;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: #ffffff;
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bg-social-share-btn:hover .bg-social-share-btn__icon-wrap {
+  transform: scale(1.08);
+}
+
+.bg-social-share-btn__icon {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bg-social-share-btn.is-circle {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 9999px;
+}
+
+.bg-social-share-btn.is-circle::before {
+  clip-path: circle(0% at 50% 50%);
+}
+
+.bg-social-share-btn.is-circle:hover::before {
+  clip-path: circle(100% at 50% 50%);
+}
+
+.bg-social-share-btn.is-circle .bg-social-share-btn__icon-wrap {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+}
+
+.bg-social-share-btn.is-circle:hover .bg-social-share-btn__icon-wrap {
+  transform: scale(1.08);
+}
+
 

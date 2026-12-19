@@ -48,9 +48,21 @@ const makeSeoItem = ({
   };
 };
 
+const SOCIAL_SHARE_HOST_REGEX =
+  /(?:^|\.)(?:linkedin\.com\/(?:feed|sharing)|facebook\.com\/sharer|twitter\.com\/intent|x\.com\/intent|pinterest\.com\/pin\/create|t\.me\/share|instagram\.com\/?$|tiktok\.com\/?$)/i;
+
+const isSocialShareIntentUrl = (url = "") => {
+  const clean = String(url || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "");
+  return SOCIAL_SHARE_HOST_REGEX.test(clean);
+};
+
 const checkBrokenLinks = async (links = [], { maxLinks = 25, concurrency = 6, timeoutMs = 3500 } = {}) => {
   const uniqueUrls = Array.from(
-    new Set(links.map((l) => l.resolvedUrl).filter(Boolean))
+    new Set(
+      links
+        .map((l) => l.resolvedUrl)
+        .filter((u) => Boolean(u) && !isSocialShareIntentUrl(u))
+    )
   ).slice(0, maxLinks);
 
   if (uniqueUrls.length === 0) return { checked: 0, broken: [] };
@@ -434,10 +446,10 @@ export const evaluateSeoCriteria = async ({
     !cleanKw || titleVal.toLowerCase().indexOf(cleanKw) <= 35;
   const titleLengthPass = hasBrandSuffix
     ? coreTitleLen >= 25 &&
-      coreTitleLen <= 55 &&
-      (titleLen <= 64 || titlePixelWidth <= 600)
-    : (titleLen >= 30 && titleLen <= 60) ||
-      (titleLen >= 30 && titleLen <= 64 && titlePixelWidth <= 600);
+      coreTitleLen <= 70 &&
+      (titleLen <= 85 || titlePixelWidth <= 720)
+    : (titleLen >= 30 && titleLen <= 70) ||
+      (titleLen >= 30 && titleLen <= 72 && titlePixelWidth <= 680);
   const titleTooShort = hasBrandSuffix ? coreTitleLen < 25 : titleLen < 30;
   const titlePass = titleCount === 1 && titleLengthPass && hasKwInTitle;
   criteria.push(
@@ -463,9 +475,9 @@ export const evaluateSeoCriteria = async ({
           : titleTooShort
           ? `Too short meta title (${hasBrandSuffix ? coreTitleLen : titleLen} chars, min 30)`
           : !titleLengthPass
-          ? `Too long meta title (${titleLen} chars, ~${titlePixelWidth}px, max 60 / ~600px)`
+          ? `Too long meta title (${hasBrandSuffix ? coreTitleLen : titleLen} chars, ~${titlePixelWidth}px, max 70)`
           : `Focus keyword "${focusKeyword}" missing from meta title`,
-      hint: "Keep one <title> tag between 30–60 chars (~600px max). When Shopify appends ' - StoreName', aim for <= 52 chars in SEO Title.",
+      hint: "Keep one <title> tag with SEO Title between 30–70 chars.",
       data: titleCount
         ? { dataType: "array", tagType: "title", value: signals.titles }
         : null,
@@ -752,9 +764,21 @@ export const evaluateSeoCriteria = async ({
     );
   }
 
-  const missingAltImages = signals.images.filter(
-    (img) => !img.hasAltAttr || img.alt === ""
-  );
+  const missingAltImages = signals.images.filter((img) => {
+    if (img.isDecorative) return false;
+    if (!img.hasAltAttr) return true;
+    return img.location === "article" && img.alt === "";
+  });
+  const missingAltArticleCount = missingAltImages.filter((i) => i.location === "article").length;
+  const missingAltThemeCount = missingAltImages.length - missingAltArticleCount;
+  const altWhereText =
+    missingAltThemeCount > 0 && missingAltArticleCount > 0
+      ? ` (${missingAltArticleCount} in article, ${missingAltThemeCount} in theme)`
+      : missingAltThemeCount > 0
+      ? " (in Shopify theme)"
+      : missingAltArticleCount > 0
+      ? " (in article)"
+      : "";
   criteria.push(
     makeSeoItem({
       key: "page_image",
@@ -766,7 +790,7 @@ export const evaluateSeoCriteria = async ({
         signals.images.length > 0
           ? `All ${signals.images.length} images have alt text`
           : "No missing image alt attributes",
-      msgFail: `${missingAltImages.length} image(s) missing alt text`,
+      msgFail: `${missingAltImages.length} image(s) missing alt text${altWhereText}`,
       hint: "Add descriptive alt attributes to all content images for accessibility and image SEO.",
       data: missingAltImages.length
         ? {

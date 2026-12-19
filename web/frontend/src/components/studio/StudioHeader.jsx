@@ -1,5 +1,6 @@
 import { BlockStack, InlineStack, Text, Button, Badge } from "@shopify/polaris";
 import { RefreshIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export function StudioHeader({
   onCreateContent,
@@ -7,6 +8,7 @@ export function StudioHeader({
   isRefreshing = false,
   dataSource = "",
 }) {
+  const { t } = useI18n();
   return (
     <div
       style={{
@@ -20,14 +22,14 @@ export function StudioHeader({
       <BlockStack gap="100">
         <InlineStack gap="200" blockAlign="center">
           <Text variant="headingLg" as="h1" fontWeight="bold">
-            Content Studio
+            {t("studio.title")}
           </Text>
           {dataSource === "shopify_graphql" && (
-            <Badge tone="success">Shopify Live</Badge>
+            <Badge tone="success">{t("studio.shopifyLive")}</Badge>
           )}
         </InlineStack>
         <Text variant="bodyMd" tone="subdued">
-          Everything you&apos;ve created, newest first — no need to know where it &ldquo;lives&rdquo;.
+          {t("studio.subtitle")}
         </Text>
       </BlockStack>
 
@@ -38,11 +40,11 @@ export function StudioHeader({
             loading={isRefreshing}
             onClick={onRefresh}
           >
-            Sync Shopify
+            {t("studio.syncShopify")}
           </Button>
         )}
         <Button variant="primary" onClick={onCreateContent}>
-          Create content
+          {t("studio.createContent")}
         </Button>
       </InlineStack>
     </div>

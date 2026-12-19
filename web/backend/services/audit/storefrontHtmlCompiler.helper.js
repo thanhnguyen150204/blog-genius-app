@@ -62,14 +62,175 @@ const getAspectRatioCss = (val = "") => {
   return "1 / 1";
 };
 
+const TOC_STYLES = `<style>
+.tpt-toc {
+  background-color: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
+  padding: 18px 22px;
+  margin: 16px 0 20px;
+  box-sizing: border-box;
+}
+.tpt-toc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 12px 2px;
+  margin-bottom: 10px;
+  min-height: 28px;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: padding-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), margin-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease;
+}
+.tpt-toc-header.is-collapsible {
+  cursor: pointer;
+  user-select: none;
+}
+.tpt-toc.is-collapsed .tpt-toc-header {
+  padding-bottom: 2px;
+  margin-bottom: 0;
+  border-bottom-color: transparent;
+}
+.tpt-toc-chevron {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #374151;
+  flex-shrink: 0;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tpt-toc.is-collapsed .tpt-toc-chevron {
+  transform: rotate(-180deg);
+}
+.tpt-toc-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+}
+.tpt-toc.is-collapsed .tpt-toc-collapse {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.tpt-toc-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.tpt-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 !important;
+  padding: 0;
+}
+.tpt-toc-list.is-numbered,
+.tpt-toc-list.is-bulleted,
+.tpt-toc-list.is-roman {
+  padding-left: 20px;
+}
+.tpt-toc-list.toc-columns-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  row-gap: 4px;
+}
+.tpt-toc-list.toc-columns-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 18px;
+  row-gap: 4px;
+}
+@media (max-width: 640px) {
+  .tpt-toc {
+    padding: 14px 16px;
+  }
+  .tpt-toc-list.toc-columns-2,
+  .tpt-toc-list.toc-columns-3 {
+    grid-template-columns: 1fr;
+  }
+}
+.tpt-toc-link {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  text-decoration: none !important;
+  font-size: 14.5px;
+  line-height: 1.5;
+  font-weight: 400;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.tpt-toc-link:hover {
+  background-color: rgba(17, 24, 39, 0.05);
+  text-decoration: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tpt-toc-header,
+  .tpt-toc-chevron,
+  .tpt-toc-collapse {
+    transition: none !important;
+  }
+}
+</style>`;
+
+const TOC_SCRIPT = `<script>
+(function(){
+  if (window.__tptTocBound) return;
+  window.__tptTocBound = true;
+  document.addEventListener('click', function(e) {
+    var header = e.target && e.target.closest ? e.target.closest('.tpt-toc-header.is-collapsible') : null;
+    if (!header) return;
+    var nav = header.closest('.tpt-toc');
+    if (!nav) return;
+    var collapsed = nav.classList.toggle('is-collapsed');
+    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var header = e.target && e.target.closest ? e.target.closest('.tpt-toc-header.is-collapsible') : null;
+    if (!header) return;
+    e.preventDefault();
+    var nav = header.closest('.tpt-toc');
+    if (!nav) return;
+    var collapsed = nav.classList.toggle('is-collapsed');
+    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  });
+})();
+</script>`;
+
 const compileTableOfContentsHtml = (toc = {}, headings = []) => {
   if (!toc?.enabled || headings.length === 0) return "";
 
   const tocTitle = toc.title || "Table of Contents";
   const textColor = toc.textColor || "#111827";
-  const listStyle =
-    toc.listStyle === "disc" || toc.listStyle === "decimal" ? toc.listStyle : "none";
-  const is2Col = toc.layout === "2-col";
+  const rawListStyle = toc.listStyle || "none";
+  const listStyleType =
+    rawListStyle === "numbered" || rawListStyle === "decimal"
+      ? "decimal"
+      : rawListStyle === "bulleted" || rawListStyle === "disc"
+      ? "disc"
+      : rawListStyle === "roman"
+      ? "upper-roman"
+      : "none";
+  const listStyleClass =
+    listStyleType === "decimal"
+      ? "is-numbered"
+      : listStyleType === "disc"
+      ? "is-bulleted"
+      : listStyleType === "upper-roman"
+      ? "is-roman"
+      : "";
+  const layoutClass =
+    toc.layout === "3-col"
+      ? "toc-columns-3"
+      : toc.layout === "2-col"
+      ? "toc-columns-2"
+      : "";
   const isHierarchical = toc.indentation !== "flat";
   const isCollapsible = Boolean(toc.collapsible);
 
@@ -78,53 +239,288 @@ const compileTableOfContentsHtml = (toc = {}, headings = []) => {
       const lvl = (h.level || "h2").toLowerCase();
       const indentPx =
         isHierarchical && lvl === "h3" ? 18 : isHierarchical && lvl === "h4" ? 32 : 0;
-      const weight = lvl === "h2" ? 600 : 400;
-      return `<li style="margin:6px 0;padding-left:${indentPx}px;list-style-type:${escapeHtml(
-        listStyle
-      )};font-weight:${weight};"><a href="#${escapeHtml(
+      return `<li style="margin:0;padding-left:${indentPx}px;list-style-type:${escapeHtml(
+        listStyleType
+      )};"><a class="tpt-toc-link" href="#${escapeHtml(
         h.anchorId
-      )}" style="color:${escapeHtml(textColor)};text-decoration:none;">${escapeHtml(
-        h.text
-      )}</a></li>`;
+      )}" style="color:${escapeHtml(textColor)};">${escapeHtml(h.text)}</a></li>`;
     })
     .join("");
 
-  const listStyles = is2Col
-    ? `display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px 20px;margin:0;padding:${
-        listStyle === "none" ? "0" : "0 0 0 18px"
-      };`
-    : `margin:0;padding:${listStyle === "none" ? "0" : "0 0 0 18px"};`;
+  const chevronSvg = `<span class="tpt-toc-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M5.5 7.5L10 12l4.5-4.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
 
-  return `<nav class="spb-item type_toc tpt-toc" id="tpt-toc" aria-label="Table of Contents" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;margin:18px 0;">
-  <div class="tpt-toc-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
-    <span class="tpt-toc-title" style="font-size:16px;font-weight:700;color:${escapeHtml(
-      textColor
-    )};">${escapeHtml(tocTitle)}</span>
-    ${
-      isCollapsible
-        ? `<button type="button" onclick="var l=document.getElementById('tpt-toc-list');if(l){var h=l.style.display==='none';l.style.display=h?'':'none';this.textContent=h?'Hide':'Show';}" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:2px 10px;font-size:12px;cursor:pointer;color:#334155;">Hide</button>`
-        : ""
-    }
+  return `${TOC_STYLES}
+<nav class="spb-item type_toc tpt-toc" id="tpt-toc" aria-label="${escapeHtml(tocTitle)}">
+  <div class="tpt-toc-header${isCollapsible ? " is-collapsible" : ""}"${
+    isCollapsible ? ' role="button" tabindex="0" aria-expanded="true"' : ""
+  }>
+    <span class="tpt-toc-title" style="color:${escapeHtml(textColor)};">${escapeHtml(
+    tocTitle
+  )}</span>
+    ${isCollapsible ? chevronSvg : ""}
   </div>
-  <ul id="tpt-toc-list" style="${listStyles}">${itemsHtml}</ul>
-</nav>`;
+  <div class="tpt-toc-collapse">
+    <div class="tpt-toc-collapse-inner">
+      <ul id="tpt-toc-list" class="tpt-toc-list ${listStyleClass} ${layoutClass}">${itemsHtml}</ul>
+    </div>
+  </div>
+</nav>
+${isCollapsible ? TOC_SCRIPT : ""}`;
 };
 
-const compileSocialShareHtml = (socialShare = {}, articleUrl = "", title = "") => {
-  if (!socialShare?.showShareButtons || !socialShare?.appEmbedEnabled) return "";
-  const platforms = Array.isArray(socialShare.platforms)
-    ? socialShare.platforms
-    : ["facebook", "twitter", "linkedin", "pinterest"];
+const SOCIAL_SHARE_STYLES = `<style>
+.spb-social-row:hover .spb-social-btn:not(:hover) {
+  opacity: 0.48;
+}
+.spb-social-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  isolation: isolate;
+  text-decoration: none !important;
+  outline: none !important;
+  line-height: 1.2 !important;
+  box-sizing: border-box;
+  font-family: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  transform: translateZ(0);
+  transition:
+    opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.spb-social-btn:focus-visible {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--brand-color, #111827) !important;
+}
+.spb-social-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--brand-color, #111827);
+  clip-path: circle(0% at 22px 50%);
+  transition: clip-path 0.46s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+.spb-social-btn:hover::before {
+  clip-path: circle(155% at 22px 50%);
+}
+.spb-social-btn:hover {
+  color: #ffffff !important;
+  border-color: var(--brand-color, #111827) !important;
+}
+.spb-social-btn:active::before {
+  filter: brightness(0.92);
+}
+.spb-social-btn__label {
+  position: relative;
+  z-index: 1;
+  transition: color 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.spb-social-btn__icon-wrap {
+  position: relative;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: #ffffff;
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.spb-social-btn:hover .spb-social-btn__icon-wrap {
+  transform: scale(1.08);
+}
+.spb-social-btn__icon-wrap svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.spb-social-btn.is-circle {
+  width: 40px !important;
+  height: 40px !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+}
+.spb-social-btn.is-circle::before {
+  clip-path: circle(0% at 50% 50%);
+}
+.spb-social-btn.is-circle:hover::before {
+  clip-path: circle(100% at 50% 50%);
+}
+.spb-social-btn.is-circle .spb-social-btn__icon-wrap {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+}
+.spb-social-btn.is-circle .spb-social-btn__icon-wrap svg {
+  width: 16px;
+  height: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spb-social-btn,
+  .spb-social-btn::before,
+  .spb-social-btn__icon-wrap,
+  .spb-social-btn__label {
+    transition: none !important;
+  }
+}
+</style>`;
+
+const SOCIAL_SHARE_SVGS = {
+  facebook: `<svg viewBox="0 0 24 24" fill="#1877f2" aria-hidden="true"><path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9v-2.89h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56v1.87h2.78l-.44 2.89h-2.34v6.99C18.34 21.12 22 16.99 22 12z"/></svg>`,
+  twitter: `<svg viewBox="0 0 24 24" fill="#111827" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>`,
+  instagram: `<svg viewBox="0 0 24 24" fill="#e1306c" aria-hidden="true"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 1.366.062 2.633.334 3.608 1.308.975.975 1.246 2.242 1.308 3.608.058 1.266.07 1.646.07 4.85s-.012 3.584-.07 4.85c-.062 1.366-.334 2.633-1.308 3.608-.975.975-2.242 1.246-3.608 1.308-1.266.058-1.646.07-4.85.07s-3.584-.012-4.85-.07c-1.366-.062-2.633-.334-3.608-1.308-.975-.975-1.246-2.242-1.308-3.608C2.175 15.584 2.163 15.204 2.163 12s.012-3.584.07-4.85c.062-1.366.334-2.633 1.308-3.608C4.516 2.567 5.783 2.296 7.15 2.233 8.416 2.175 8.796 2.163 12 2.163zm0-2.163C8.741 0 8.332.014 7.052.072 5.775.13 4.602.333 3.635.99a6.008 6.008 0 0 0-2.645 2.645C.333 4.602.13 5.775.072 7.052.014 8.332 0 8.741 0 12c0 3.259.014 3.668.072 4.948.058 1.277.261 2.45.918 3.417a6.008 6.008 0 0 0 2.645 2.645c.967.657 2.14.86 3.417.918C8.332 23.986 8.741 24 12 24s3.668-.014 4.948-.072c1.277-.058 2.45-.261 3.417-.918a6.008 6.008 0 0 0 2.645-2.645c.657-.967.86-2.14.918-3.417.058-1.28.072-1.689.072-4.948 0-3.259-.014-3.668-.072-4.948-.058-1.277-.261-2.45-.918-3.417a6.008 6.008 0 0 0-2.645-2.645C19.398.333 18.225.13 16.948.072 15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881z"/></svg>`,
+  pinterest: `<svg viewBox="0 0 24 24" fill="#e60023" aria-hidden="true"><path d="M12 0C5.373 0 0 5.372 0 12c0 5.084 3.163 9.426 7.627 11.174-.105-.949-.2-2.405.042-3.441.218-.937 1.407-5.965 1.407-5.965s-.359-.719-.359-1.782c0-1.668.967-2.914 2.171-2.914 1.023 0 1.518.769 1.518 1.69 0 1.029-.655 2.568-.994 3.995-.283 1.194.599 2.169 1.777 2.169 2.133 0 3.772-2.249 3.772-5.495 0-2.873-2.064-4.882-5.012-4.882-3.414 0-5.418 2.561-5.418 5.207 0 1.031.397 2.138.893 2.738a.36.36 0 0 1 .083.345l-.333 1.36c-.053.22-.174.267-.402.161-1.499-.698-2.436-2.889-2.436-4.649 0-3.785 2.75-7.262 7.929-7.262 4.163 0 7.398 2.967 7.398 6.931 0 4.136-2.607 7.464-6.227 7.464-1.216 0-2.359-.632-2.75-1.378l-.748 2.853c-.271 1.043-1.002 2.35-1.492 3.146C9.57 23.812 10.763 24 12 24c6.627 0 12-5.373 12-12S18.627 0 12 0z"/></svg>`,
+  linkedin: `<svg viewBox="0 0 24 24" fill="#0a66c2" aria-hidden="true"><path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z"/></svg>`,
+  telegram: `<svg viewBox="0 0 24 24" fill="#229ed9" aria-hidden="true"><path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.562 8.161c-.18 1.897-.962 6.502-1.359 8.627-.168.9-.5 1.201-.82 1.23-.697.064-1.226-.461-1.901-.903-1.056-.692-1.653-1.123-2.678-1.799-1.185-.781-.417-1.21.258-1.911.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.139-5.062 3.345-.479.329-.913.489-1.302.481-.428-.009-1.252-.242-1.865-.442-.752-.244-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.831-2.529 6.998-3.015 3.333-1.386 4.025-1.627 4.477-1.635.099-.002.321.023.465.141.121.099.154.232.17.326.015.094.035.308.02.475z"/></svg>`,
+  tiktok: `<svg viewBox="0 0 24 24" fill="#111827" aria-hidden="true"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>`,
+};
+
+const SOCIAL_SHARE_SCRIPT = `<script>
+(function(){
+  if (window.__spbSocialBound) return;
+  window.__spbSocialBound = true;
+  function showToast(msg, anchor) {
+    var old = document.getElementById('spb-share-toast');
+    if (old) old.remove();
+    var t = document.createElement('div');
+    t.id = 'spb-share-toast';
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;box-shadow:0 10px 28px rgba(15,23,42,0.28);z-index:99999;pointer-events:none;transition:opacity 0.25s ease;';
+    document.body.appendChild(t);
+    setTimeout(function(){ t.style.opacity = '0'; setTimeout(function(){ t.remove(); }, 280); }, 2400);
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function(){});
+    }
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    } catch (e) {}
+    return Promise.resolve();
+  }
+  function openPopup(url) {
+    var w = 620, h = 540;
+    var left = Math.max(0, (window.screen.width - w) / 2);
+    var top = Math.max(0, (window.screen.height - h) / 2);
+    window.open(url, 'spb_share_popup', 'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top + ',menubar=no,toolbar=no,resizable=yes,scrollbars=yes');
+  }
+  document.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.spb-social-btn[data-share-platform]') : null;
+    if (!btn) return;
+    var platform = btn.getAttribute('data-share-platform');
+    var canonEl = document.querySelector('link[rel="canonical"]');
+    var ogUrlEl = document.querySelector('meta[property="og:url"]');
+    var rawUrl = (canonEl && canonEl.href) || (ogUrlEl && ogUrlEl.content) || window.location.href || btn.getAttribute('data-share-url') || '';
+    var pageUrl = rawUrl.split('#')[0];
+    var ogTitleEl = document.querySelector('meta[property="og:title"]');
+    var pageTitle = btn.getAttribute('data-share-title') || (ogTitleEl && ogTitleEl.content) || document.title || '';
+    var ogDescEl = document.querySelector('meta[property="og:description"]');
+    var metaDescEl = document.querySelector('meta[name="description"]');
+    var pageDesc = btn.getAttribute('data-share-description') || (ogDescEl && ogDescEl.content) || (metaDescEl && metaDescEl.content) || '';
+    var ogImgEl = document.querySelector('meta[property="og:image"]');
+    var firstImgEl = document.querySelector('article img, .article-template__content img, .spb-item img, main img');
+    var imgCandidates = [
+      ogImgEl && ogImgEl.content,
+      firstImgEl && firstImgEl.currentSrc,
+      firstImgEl && firstImgEl.src,
+      btn.getAttribute('data-share-image'),
+    ];
+    var pageImg = '';
+    for (var i = 0; i < imgCandidates.length; i++) {
+      var cand = String(imgCandidates[i] || '').trim();
+      if (!cand || cand.indexOf('data:') === 0) continue;
+      if (cand.indexOf('//') === 0) cand = 'https:' + cand;
+      else if (cand.indexOf('/') === 0) cand = window.location.origin + cand;
+      if (/^https?:\/\//i.test(cand)) {
+        pageImg = cand;
+        break;
+      }
+    }
+    var shortDesc = pageDesc ? pageDesc.trim().slice(0, 180) : '';
+    var shareText = shortDesc ? (pageTitle + ' — ' + shortDesc) : pageTitle;
+    var encUrl = encodeURIComponent(pageUrl);
+    var encText = encodeURIComponent(shareText);
+    var encDesc = encodeURIComponent(shortDesc || pageTitle);
+    var encFull = encodeURIComponent(shareText ? (shareText + '\n' + pageUrl) : pageUrl);
+    var target = null;
+    if (platform === 'facebook') {
+      target = 'https://www.facebook.com/sharer/sharer.php?u=' + encUrl + (shareText ? '&quote=' + encText : '');
+    } else if (platform === 'twitter') {
+      target = 'https://x.com/intent/post?url=' + encUrl + '&text=' + encText;
+    } else if (platform === 'linkedin') {
+      target = 'https://www.linkedin.com/feed/?shareActive=true&text=' + encFull;
+    } else if (platform === 'pinterest') {
+      var media = pageImg ? '&media=' + encodeURIComponent(pageImg) : '';
+      target = 'https://www.pinterest.com/pin/create/button/?url=' + encUrl + media + '&description=' + encDesc;
+    } else if (platform === 'telegram') {
+      target = 'https://t.me/share/url?url=' + encUrl + '&text=' + encText;
+    }
+    if (target) {
+      e.preventDefault();
+      openPopup(target);
+      return;
+    }
+    if (platform === 'instagram' || platform === 'tiktok') {
+      e.preventDefault();
+      var appName = platform === 'instagram' ? 'Instagram' : 'TikTok';
+      if (navigator.share) {
+        navigator.share({ title: pageTitle, text: shortDesc || pageTitle, url: pageUrl }).catch(function(){});
+      } else {
+        var copyPayload = shareText ? (shareText + '\n' + pageUrl) : pageUrl;
+        copyText(copyPayload).then(function() {
+          showToast('Đã sao chép tiêu đề & link — dán lên ' + appName + ' để chia sẻ!', btn);
+        });
+      }
+    }
+  });
+})();
+</script>`;
+
+const compileSocialShareHtml = (
+  socialShare = {},
+  articleUrl = "",
+  title = "",
+  description = "",
+  imageUrl = ""
+) => {
+  if (!socialShare?.showShareButtons) return "";
+  const platforms = (
+    Array.isArray(socialShare.platforms)
+      ? socialShare.platforms
+      : ["facebook", "twitter", "instagram", "pinterest", "linkedin", "telegram", "tiktok"]
+  ).filter((pid) => pid !== "copylink");
   if (platforms.length === 0) return "";
 
   const encUrl = encodeURIComponent(articleUrl || "");
   const encTitle = encodeURIComponent(title || "");
+  const styleMode = socialShare.style || "rounded";
+  const isOutline = styleMode === "outline";
+  const isCircle = styleMode === "circle";
   const btnRadius =
-    socialShare.style === "square"
+    styleMode === "square"
       ? "4px"
-      : socialShare.style === "pill"
+      : styleMode === "pill" || styleMode === "rounded" || isCircle
       ? "9999px"
       : "8px";
+  const btnPadding = isCircle ? "0" : "6px 14px";
 
   const linkConfigs = {
     facebook: {
@@ -133,58 +529,167 @@ const compileSocialShareHtml = (socialShare = {}, articleUrl = "", title = "") =
       bg: "#1877f2",
     },
     twitter: {
-      label: "X",
-      href: `https://twitter.com/intent/tweet?url=${encUrl}&text=${encTitle}`,
+      label: "X (Twitter)",
+      href: `https://x.com/intent/post?url=${encUrl}&text=${encTitle}`,
       bg: "#111827",
+    },
+    instagram: {
+      label: "Instagram",
+      href: `https://www.instagram.com/`,
+      bg: "#e1306c",
     },
     linkedin: {
       label: "LinkedIn",
-      href: `https://www.linkedin.com/sharing/share-offsite/?url=${encUrl}`,
+      href: `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(`${title || ""}\n${articleUrl || ""}`.trim())}`,
       bg: "#0a66c2",
     },
     pinterest: {
       label: "Pinterest",
-      href: `https://pinterest.com/pin/create/button/?url=${encUrl}&description=${encTitle}`,
+      href: `https://www.pinterest.com/pin/create/button/?url=${encUrl}&description=${encTitle}`,
       bg: "#e60023",
+    },
+    telegram: {
+      label: "Telegram",
+      href: `https://t.me/share/url?url=${encUrl}&text=${encTitle}`,
+      bg: "#229ed9",
+    },
+    tiktok: {
+      label: "TikTok",
+      href: `https://www.tiktok.com/`,
+      bg: "#111827",
     },
   };
 
   const linksHtml = platforms
     .map((pid) => {
-      if (pid === "copylink") {
-        return `<button type="button" onclick="if(navigator.clipboard){navigator.clipboard.writeText(window.location.href);this.textContent='Copied!';}" style="display:inline-flex;align-items:center;padding:7px 13px;border-radius:${btnRadius};background:#475569;color:#ffffff;border:none;font-size:13px;font-weight:600;cursor:pointer;">Copy Link</button>`;
-      }
       const cfg = linkConfigs[pid];
       if (!cfg) return "";
-      return `<a href="${cfg.href}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;padding:7px 13px;border-radius:${btnRadius};background:${cfg.bg};color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;">${cfg.label}</a>`;
+      const svgIcon = SOCIAL_SHARE_SVGS[pid] || "";
+      const surfaceStyle = isOutline
+        ? `background-color:transparent;color:${cfg.bg};border:1.5px solid ${cfg.bg};box-shadow:none;`
+        : `background-color:#ffffff;color:#0f172a;border:none;box-shadow:0 1px 4px rgba(15,23,42,0.08),0 0 0 1px rgba(15,23,42,0.05);`;
+      return `<button type="button" data-share-platform="${pid}" data-share-url="${escapeHtml(articleUrl || "")}" data-share-title="${escapeHtml(title || "")}" data-share-description="${escapeHtml(description || "")}" data-share-image="${escapeHtml(imageUrl || "")}" title="${cfg.label}" class="spb-social-btn${isCircle ? " is-circle" : ""}" style="--brand-color:${cfg.bg};padding:${btnPadding};border-radius:${btnRadius};font-size:12.5px;font-weight:600;${surfaceStyle}">
+    <span class="spb-social-btn__icon-wrap">${svgIcon}</span>
+    ${!isCircle ? `<span class="spb-social-btn__label">${cfg.label}</span>` : ""}
+  </button>`;
     })
     .filter(Boolean)
-    .join("");
+    .join("\n  ");
 
   if (!linksHtml) return "";
 
-  return `<div class="spb-item type_social_share" style="margin:24px 0 8px;padding-top:16px;border-top:1px solid #e5e7eb;display:flex;align-items:center;flex-wrap:wrap;gap:10px;">
-  <span style="font-size:13.5px;font-weight:600;color:#374151;margin-right:4px;">Share:</span>
+  const alignItems =
+    socialShare.alignment === "center"
+      ? "center"
+      : socialShare.alignment === "right"
+      ? "flex-end"
+      : "flex-start";
+  const justifyContent =
+    socialShare.alignment === "center"
+      ? "center"
+      : socialShare.alignment === "right"
+      ? "flex-end"
+      : "flex-start";
+
+  return `${SOCIAL_SHARE_STYLES}
+<div class="spb-item type_social_share" style="margin:24px 0 8px;padding-top:20px;border-top:1px solid #f1f2f4;display:flex;flex-direction:column;align-items:${alignItems};gap:10px;">
+  <div style="font-size:13px;font-weight:700;color:#475569;">Share this article:</div>
+  <div class="spb-social-row" style="display:flex;flex-wrap:wrap;justify-content:${justifyContent};gap:8px;width:100%;">
   ${linksHtml}
-</div>`;
+  </div>
+</div>
+${SOCIAL_SHARE_SCRIPT}`;
 };
+
+const parseNumericPrice = (val = "") => {
+  const num = parseFloat(String(val || "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(num) ? num : 0;
+};
+
+const PRODUCT_CARD_STYLES = `<style>
+.tptb-product-card{display:flex;width:100%;max-width:850px;align-items:stretch;margin:22px auto;border:1px solid rgba(0,0,0,.08);border-radius:16px;overflow:hidden;background-color:#fff;box-shadow:0 4px 20px -4px rgba(0,0,0,.08),0 2px 6px -2px rgba(0,0,0,.03);line-height:1.4;box-sizing:border-box}
+.tptb-product-card.is-transparent{background-color:transparent;box-shadow:none}
+.tptb-product-image{flex:0 0 50%;width:50%;max-width:50%;min-width:0;padding:16px;box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;position:relative}
+.tptb-product-card .tptb-main-image-wrapper{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background-color:#f8fafc}
+.tptb-product-card .tptb-main-image-wrapper img.tptb-product-main-img{position:absolute;top:0;left:0;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important;object-fit:cover !important;display:block;margin:0 !important;border-radius:12px;background-color:#f8fafc;opacity:0;transition:opacity .25s ease;pointer-events:none}
+.tptb-product-card .tptb-main-image-wrapper img.tptb-product-main-img.is-active{opacity:1;pointer-events:auto;z-index:1}
+.tptb-sale-badge{position:absolute;top:10px;left:10px;z-index:3;background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;letter-spacing:.02em}
+.tptb-img-nav-btn{position:absolute;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.92);border:1px solid rgba(0,0,0,.08);color:#0f172a;font-size:17px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0 0 2px;box-shadow:0 2px 8px rgba(0,0,0,.12);opacity:0;transition:opacity .2s ease;z-index:2}
+.tptb-main-image-wrapper:hover .tptb-img-nav-btn{opacity:1}
+.tptb-img-nav-btn.tptb-prev-btn{left:8px}
+.tptb-img-nav-btn.tptb-next-btn{right:8px}
+.tptb-image-thumbnails{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin-top:10px;width:100%;box-sizing:border-box}
+.tptb-thumb-item{width:52px;height:52px;flex-shrink:0;border-radius:10px;overflow:hidden;padding:0;margin:0;cursor:pointer;border:2px solid #e2e8f0;background:#f8fafc;box-sizing:border-box}
+.tptb-thumb-item.is-active{border-color:#0f172a;box-shadow:0 2px 8px rgba(15,23,42,.14)}
+.tptb-thumb-item img{width:100%;height:100%;object-fit:cover;display:block}
+.tptb-product-details{flex:0 0 50%;width:50%;max-width:50%;padding:24px 28px 24px 12px;display:flex;justify-content:center;flex-direction:column;box-sizing:border-box;min-width:0}
+.tptb-product-vendor{align-self:flex-start;margin:0 0 8px;padding:3px 10px;border-radius:999px;background:rgba(0,0,0,.05);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#475569}
+.tptb-product-title{font-size:20px;font-weight:700;line-height:1.3;margin:0 0 8px;color:#0f172a}
+.tptb-product-title a{color:inherit;text-decoration:none}
+.tptb-product-title a:hover{text-decoration:underline}
+.tptb-product-price{font-size:24px;font-weight:800;line-height:1.1;letter-spacing:-.01em;margin:0 0 12px;display:flex;align-items:baseline;flex-wrap:wrap;color:#0f172a}
+.tptb-compare-price{text-decoration:line-through;margin-left:10px;font-size:15px;font-weight:400;color:#94a3b8}
+.tptb-product-description{margin:0 0 10px;font-size:13.5px;line-height:1.5;color:#475569;width:100%}
+.tptb-product-description p{margin:0 0 6px}
+.tptb-product-description p:last-child{margin-bottom:0}
+.tptb-product-controls{padding-top:14px;border-top:1px solid rgba(0,0,0,.06);display:flex;align-items:flex-end;justify-content:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.tptb-options-group{display:flex;align-items:flex-end;gap:10px;flex:1 1 160px;min-width:140px}
+.tptb-option-selector{display:flex;flex-direction:column;align-items:flex-start;gap:5px;margin:0;width:100%;min-width:0}
+.tptb-control-label{display:block;margin:0;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;line-height:1.2;color:#64748b}
+.tptb-variant-selector{display:block;width:100%;height:40px;padding:0 34px 0 14px;border:1.5px solid #dcdfe3;border-radius:10px;font-size:13.5px;font-weight:600;background-color:#f8fafc;color:#0f172a;cursor:pointer;min-width:120px;max-width:100%;box-sizing:border-box;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+.tptb-quantity-selector{display:inline-flex;align-items:center;margin:0;flex-shrink:0;height:40px;border:1.5px solid #dcdfe3;border-radius:10px;overflow:hidden;background-color:#f8fafc;color:#0f172a}
+.tptb-quantity-btn{width:34px;height:100%;background:transparent;border:none;font-size:16px;font-weight:500;line-height:1;color:#64748b;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.tptb-quantity-btn:hover{background:#f1f5f9;color:#0f172a}
+.tptb-quantity-value{width:36px;text-align:center;font-size:13.5px;font-weight:700;color:#0f172a}
+.tptb-product-actions{display:flex;flex-direction:row;width:100%;margin-top:4px}
+.tptb-add-to-cart{width:100%;min-height:44px;padding:0 18px;border:none;border-radius:10px;font-size:14.5px;font-weight:600;line-height:1.2;cursor:pointer;display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;background-color:#111827;color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.08);text-decoration:none;transition:opacity .2s ease,transform .15s ease}
+.tptb-add-to-cart:hover{opacity:.92;transform:translateY(-1px)}
+@media (max-width:680px){.tptb-product-card{flex-direction:column}.tptb-product-image,.tptb-product-details{flex:none;width:100%;max-width:100%}.tptb-product-image{padding:14px 14px 8px}.tptb-product-details{padding:12px 16px 20px}}
+</style>`;
+
+const PRODUCT_CARD_SCRIPT = `<script>(function(){if(window.__tptbProductCardBound)return;window.__tptbProductCardBound=true;function setImg(card,idx){var imgs=card.querySelectorAll('.tptb-product-main-img');if(!imgs.length)return;var n=(idx+imgs.length)%imgs.length;imgs.forEach(function(im,i){im.classList.toggle('is-active',i===n);});card.querySelectorAll('.tptb-thumb-item').forEach(function(th,i){th.classList.toggle('is-active',i===n);});card.setAttribute('data-active-img',String(n));}document.addEventListener('click',function(e){var th=e.target.closest&&e.target.closest('.tptb-thumb-item');if(th){var c=th.closest('.tptb-product-card');if(c)setImg(c,Number(th.getAttribute('data-img-idx')||0));return;}var nav=e.target.closest&&e.target.closest('.tptb-img-nav-btn');if(nav){var c2=nav.closest('.tptb-product-card');if(c2){var cur=Number(c2.getAttribute('data-active-img')||0);setImg(c2,nav.classList.contains('tptb-prev-btn')?cur-1:cur+1);}return;}var qb=e.target.closest&&e.target.closest('.tptb-quantity-btn');if(qb){var c3=qb.closest('.tptb-product-card');if(!c3)return;var valEl=c3.querySelector('.tptb-quantity-value');var inp=c3.querySelector('input[name="quantity"]');var q=Number(valEl&&valEl.textContent||1);q=qb.getAttribute('data-dir')==='dec'?Math.max(1,q-1):Math.min(99,q+1);if(valEl)valEl.textContent=String(q);if(inp)inp.value=String(q);}});document.addEventListener('change',function(e){var sel=e.target.closest&&e.target.closest('.tptb-variant-selector');if(!sel)return;var c=sel.closest('.tptb-product-card');if(!c)return;var opt=sel.options[sel.selectedIndex];if(!opt)return;var idInp=c.querySelector('input[name="id"]');if(idInp&&opt.value)idInp.value=opt.value;var p=opt.getAttribute('data-price');var cp=opt.getAttribute('data-compare-price');var priceEl=c.querySelector('.tptb-main-price');var cpEl=c.querySelector('.tptb-compare-price');if(priceEl&&p)priceEl.textContent=p;if(cpEl){if(cp&&cp!==p){cpEl.textContent=cp;cpEl.style.display='';}else{cpEl.style.display='none';}}var imgIdx=opt.getAttribute('data-img-idx');if(imgIdx!==null&&imgIdx!=='')setImg(c,Number(imgIdx));});})();</script>`;
 
 const compileProductCardHtml = (b, cleanHost = "example.myshopify.com") => {
   const handle = String(b.productHandle || "").trim();
   const containerId = `tptb-pc-${String(b.id || "item").replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const productUrl = handle ? `/products/${encodeURIComponent(handle)}` : "#";
   const title = b.title || "Featured Product";
-  const vendor = b.vendor || "";
-  const imgUrl =
-    b.imageUrl || (Array.isArray(b.images) && b.images[0]) || "";
-  const price = b.price || "";
-  const compareAtPrice = b.compareAtPrice || "";
+  const badgeText = b.vendor || b.badge || "FEATURED";
+
+  const rawImages = [];
+  if (b.imageUrl) rawImages.push(b.imageUrl);
+  if (Array.isArray(b.images)) {
+    for (const u of b.images) {
+      if (u && !rawImages.includes(u)) rawImages.push(u);
+    }
+  }
+  const variants = Array.isArray(b.variants) ? b.variants : [];
+  for (const v of variants) {
+    if (v?.imageUrl && !rawImages.includes(v.imageUrl)) rawImages.push(v.imageUrl);
+  }
+  const imgUrl = rawImages[0] || "";
+
+  const firstVariant = variants[0] || null;
+  const price = firstVariant?.price || b.price || "";
+  const compareAtPrice = firstVariant?.compareAtPrice || b.compareAtPrice || "";
+  const rawP = parseNumericPrice(price);
+  const rawCp = parseNumericPrice(compareAtPrice);
+  const salePercent = rawCp > rawP && rawP > 0 ? Math.round((1 - rawP / rawCp) * 100) : 0;
+
   const desc = b.descriptionHtml || b.subtitle || "";
-  const buttonLabel = b.buttonLabel || "View Product";
-  const buttonBg = b.buttonBg || "#111827";
+  const buttonLabel = b.buttonLabel || "Add to Cart";
+  const buttonBg =
+    b.buttonBg && b.buttonBg.toLowerCase() !== "#4a4af4"
+      ? b.buttonBg
+      : "#111827";
   const buttonColor = b.buttonTextColor || "#ffffff";
-  const bgColor = b.transparentBg ? "transparent" : b.bgColor || "#ffffff";
-  const firstVariantGid = Array.isArray(b.variants) && b.variants[0]?.id ? String(b.variants[0].id) : "";
+  const cardBgStyle = b.transparentBg
+    ? "background-color:transparent;box-shadow:none;"
+    : b.bgColor
+    ? `background-color:${escapeHtml(b.bgColor)};`
+    : "";
+
+  const firstVariantGid = firstVariant?.id ? String(firstVariant.id) : "";
   const numericVariantId = firstVariantGid.match(/(\d+)$/)?.[1] || "";
 
   const initPayload = {
@@ -194,105 +699,152 @@ const compileProductCardHtml = (b, cleanHost = "example.myshopify.com") => {
     showProductDescription: b.showDescription !== false,
     showVariantSelector: b.showVariantSelector !== false,
     showQuantitySelector: b.showQuantitySelector !== false,
-    atcLabel: b.buttonLabel || "Add to Cart",
+    atcLabel: buttonLabel,
     atcButtonColor: buttonBg,
     atcTextColor: buttonColor,
     bgColor: b.bgColor || "#ffffff",
     product: {
       title,
-      vendor,
+      vendor: b.vendor || "",
       handle,
       price,
       compareAtPrice,
       featured_image: imgUrl,
       imageUrl: imgUrl,
-      images: Array.isArray(b.images) ? b.images : imgUrl ? [imgUrl] : [],
-      variants: Array.isArray(b.variants) ? b.variants : [],
+      images: rawImages,
+      variants,
       description: stripHtmlTags(desc),
       descriptionHtml: desc,
     },
   };
 
-  const atcActionHtml = numericVariantId
-    ? `<form method="post" action="/cart/add" style="display:inline-flex;align-items:center;gap:8px;margin:0;">
-        <input type="hidden" name="id" value="${escapeHtml(numericVariantId)}" />
-        <button type="submit" style="background:${escapeHtml(buttonBg)};color:${escapeHtml(
-        buttonColor
-      )};border:none;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;">${escapeHtml(
-        b.buttonLabel || "Add to Cart"
-      )}</button>
-      </form>`
-    : "";
+  const mainImgsHtml = rawImages
+    .map(
+      (u, i) =>
+        `<img src="${escapeHtml(u)}" alt="${escapeHtml(title)}${
+          rawImages.length > 1 ? ` ${i + 1}` : ""
+        }" width="600" height="600" class="tptb-product-main-img${
+          i === 0 ? " is-active" : ""
+        }" loading="lazy" />`
+    )
+    .join("");
 
-  const viewProductLinkHtml = `<a href="${escapeHtml(
-    productUrl
-  )}" style="display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:8px;background:${
-    numericVariantId ? "#f8fafc" : escapeHtml(buttonBg)
-  };color:${
-    numericVariantId ? "#111827" : escapeHtml(buttonColor)
-  };border:${
-    numericVariantId ? "1px solid #cbd5e1" : "none"
-  };font-size:14px;font-weight:600;text-decoration:none;">${escapeHtml(
-    numericVariantId ? "View Product" : buttonLabel
-  )}</a>`;
+  const imgNavHtml =
+    rawImages.length > 1
+      ? `<button type="button" class="tptb-img-nav-btn tptb-prev-btn" aria-label="Previous image">&#8249;</button><button type="button" class="tptb-img-nav-btn tptb-next-btn" aria-label="Next image">&#8250;</button>`
+      : "";
+
+  const thumbsHtml =
+    rawImages.length > 1
+      ? `<div class="tptb-image-thumbnails">${rawImages
+          .slice(0, 6)
+          .map(
+            (u, i) =>
+              `<button type="button" class="tptb-thumb-item${
+                i === 0 ? " is-active" : ""
+              }" data-img-idx="${i}" aria-label="View image ${i + 1}"><img src="${escapeHtml(
+                u
+              )}" alt="${escapeHtml(title)} thumbnail ${i + 1}" loading="lazy" /></button>`
+          )
+          .join("")}</div>`
+      : "";
+
+  const showVariant = b.showVariantSelector !== false;
+  const showQty = b.showQuantitySelector !== false;
+  const variantOptionsHtml =
+    variants.length > 0
+      ? variants
+          .map((v, vi) => {
+            const vNumId = String(v?.id || "").match(/(\d+)$/)?.[1] || "";
+            const vTitle =
+              v?.title === "Default Title" ? "Default" : v?.title || `Option ${vi + 1}`;
+            const imgIdx = v?.imageUrl ? rawImages.indexOf(v.imageUrl) : -1;
+            return `<option value="${escapeHtml(
+              vNumId || vTitle
+            )}" data-price="${escapeHtml(v?.price || price)}" data-compare-price="${escapeHtml(
+              v?.compareAtPrice || ""
+            )}"${imgIdx >= 0 ? ` data-img-idx="${imgIdx}"` : ""}${
+              v?.availableForSale === false && vi > 0 ? " disabled" : ""
+            }>${escapeHtml(vTitle)}${
+              v?.availableForSale === false ? " (Sold out)" : ""
+            }</option>`;
+          })
+          .join("")
+      : `<option value="${escapeHtml(numericVariantId)}">Default</option>`;
+
+  const controlsHtml =
+    showVariant || showQty
+      ? `<div class="tptb-product-controls">${
+          showVariant
+            ? `<div class="tptb-options-group"><div class="tptb-option-selector"><label class="tptb-control-label" for="${escapeHtml(
+                containerId
+              )}-variant">Variant</label><select id="${escapeHtml(
+                containerId
+              )}-variant" class="tptb-variant-selector">${variantOptionsHtml}</select></div></div>`
+            : ""
+        }${
+          showQty
+            ? `<div class="tptb-quantity-selector"><button type="button" class="tptb-quantity-btn" data-dir="dec" aria-label="Decrease quantity">&#8722;</button><span class="tptb-quantity-value">1</span><button type="button" class="tptb-quantity-btn" data-dir="inc" aria-label="Increase quantity">+</button></div>`
+            : ""
+        }</div>`
+      : "";
+
+  const actionHtml = numericVariantId
+    ? `<form method="post" action="/cart/add" style="width:100%;margin:0;"><input type="hidden" name="id" value="${escapeHtml(
+        numericVariantId
+      )}" /><input type="hidden" name="quantity" value="1" /><button type="submit" class="tptb-add-to-cart" style="background-color:${escapeHtml(
+        buttonBg
+      )};color:${escapeHtml(buttonColor)};">${escapeHtml(buttonLabel)}</button></form>`
+    : `<a href="${escapeHtml(
+        productUrl
+      )}" class="tptb-add-to-cart" style="background-color:${escapeHtml(
+        buttonBg
+      )};color:${escapeHtml(buttonColor)};">${escapeHtml(buttonLabel)}</a>`;
 
   return `<div class="spb-item type_product_card tptb-product-card-container" id="${escapeHtml(
     containerId
-  )}" data-product-handle="${escapeHtml(
-    handle
-  )}" style="margin:22px 0;padding:18px;border:1px solid #e5e7eb;border-radius:12px;background:${escapeHtml(
-    bgColor
-  )};display:flex;flex-wrap:wrap;gap:20px;align-items:center;">
-  ${
-    imgUrl
-      ? `<a href="${escapeHtml(
-          productUrl
-        )}" style="flex:0 0 180px;max-width:100%;display:block;overflow:hidden;border-radius:10px;border:1px solid #f1f5f9;">
-          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(
-          title
-        )}" width="360" height="360" style="width:100%;height:auto;display:block;object-fit:cover;" loading="lazy" />
-        </a>`
-      : ""
-  }
-  <div style="flex:1 1 240px;min-width:0;">
+  )}" data-product-handle="${escapeHtml(handle)}">
+  <div class="tptb-product-card${
+    b.transparentBg ? " is-transparent" : ""
+  }" data-active-img="0"${cardBgStyle ? ` style="${cardBgStyle}"` : ""}>
     ${
-      vendor
-        ? `<div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:4px;">${escapeHtml(
-            vendor
-          )}</div>`
+      rawImages.length > 0
+        ? `<div class="tptb-product-image"><div class="tptb-main-image-wrapper">${
+            salePercent > 0
+              ? `<span class="tptb-sale-badge">-${salePercent}%</span>`
+              : ""
+          }${mainImgsHtml}${imgNavHtml}</div>${thumbsHtml}</div>`
         : ""
     }
-    <h3 style="margin:0 0 8px 0;font-size:19px;font-weight:700;line-height:1.3;">
-      <a href="${escapeHtml(
+    <div class="tptb-product-details">
+      ${
+        badgeText
+          ? `<p class="tptb-product-vendor">${escapeHtml(badgeText)}</p>`
+          : ""
+      }
+      <h2 class="tptb-product-title"><a href="${escapeHtml(
         productUrl
-      )}" style="color:#111827;text-decoration:none;">${escapeHtml(title)}</a>
-    </h3>
-    ${
-      price
-        ? `<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px;">
-            <span style="font-size:17px;font-weight:700;color:#111827;">${escapeHtml(
+      )}">${escapeHtml(title)}</a></h2>
+      ${
+        price
+          ? `<div class="tptb-product-price"><span class="tptb-main-price">${escapeHtml(
               price
-            )}</span>
-            ${
+            )}</span>${
               compareAtPrice && compareAtPrice !== price
-                ? `<span style="font-size:14px;color:#94a3b8;text-decoration:line-through;">${escapeHtml(
+                ? `<span class="tptb-compare-price">${escapeHtml(
                     compareAtPrice
                   )}</span>`
-                : ""
-            }
-          </div>`
-        : ""
-    }
-    ${
-      b.showDescription !== false && desc
-        ? `<div style="font-size:14px;line-height:1.55;color:#475569;margin-bottom:14px;">${sanitizeRichHtml(
-            desc
-          )}</div>`
-        : ""
-    }
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-      ${atcActionHtml}
-      ${viewProductLinkHtml}
+                : `<span class="tptb-compare-price" style="display:none;"></span>`
+            }</div>`
+          : ""
+      }
+      ${
+        b.showDescription !== false && desc
+          ? `<div class="tptb-product-description">${sanitizeRichHtml(desc)}</div>`
+          : ""
+      }
+      ${controlsHtml}
+      <div class="tptb-product-actions">${actionHtml}</div>
     </div>
   </div>
   <script>try{window.__tptbInitProductCard&&window.__tptbInitProductCard(${JSON.stringify(
@@ -301,11 +853,6 @@ const compileProductCardHtml = (b, cleanHost = "example.myshopify.com") => {
 </div>`;
 };
 
-/**
- * Compiles Studio blocks + postData into rich Shopify Storefront HTML,
- * keeping round-trip compatibility with htmlToBlocksParser.js and generating
- * structured metadata lists (faqItems, headings) for JSON-LD and ToC.
- */
 export const compileBlocksForStorefront = ({
   postData = {},
   blocks = [],
@@ -321,6 +868,7 @@ export const compileBlocksForStorefront = ({
   const tocHeadings = [];
   const answerChunks = [];
   const bodyChunks = [];
+  let hasProductCard = false;
 
   for (let idx = 0; idx < blocks.length; idx++) {
     const b = blocks[idx];
@@ -369,13 +917,15 @@ export const compileBlocksForStorefront = ({
 
       case "quote": {
         const inner = sanitizeRichHtml(b.html || escapeHtml(b.text || ""));
+        const borderColor = escapeHtml(b.borderColor || b.accentColor || "#18181b");
+        const quoteColor = escapeHtml(b.textColor || "#1f2937");
         const citeHtml = b.author
-          ? `<footer style="margin-top:8px;font-size:13px;font-weight:600;color:#64748b;">— <cite>${escapeHtml(
+          ? `<footer style="display:block !important;margin:8px 0 0 0 !important;padding:0 !important;font-size:13px !important;font-weight:600 !important;font-style:normal !important;color:#64748b !important;line-height:1.4 !important;">— <cite style="font-style:normal !important;">${escapeHtml(
               b.author
             )}</cite></footer>`
           : "";
         bodyChunks.push(
-          `<blockquote style="border-left:3px solid #cbd5e1;padding:10px 16px;margin:18px 0;color:#475569;font-style:italic;"><p style="margin:0;">${inner}</p>${citeHtml}</blockquote>`
+          `<blockquote class="spb-item type_quote" style="display:block !important;border:none !important;border-left:3px solid ${borderColor} !important;padding:6px 0 6px 18px !important;margin:18px 0 !important;background:transparent !important;color:${quoteColor} !important;font-style:italic !important;font-size:15.5px !important;line-height:1.6 !important;"><p style="display:block !important;margin:0 !important;color:${quoteColor} !important;font-style:italic !important;">${inner}</p>${citeHtml}</blockquote>`
         );
         break;
       }
@@ -861,6 +1411,7 @@ export const compileBlocksForStorefront = ({
 
       case "product":
       case "product-card":
+        hasProductCard = true;
         bodyChunks.push(compileProductCardHtml(b, cleanHost));
         break;
 
@@ -977,16 +1528,20 @@ export const compileBlocksForStorefront = ({
   const shareHtml = compileSocialShareHtml(
     postData.socialShare,
     syntheticUrl,
-    postData.title || ""
+    postData.title || "",
+    postData.metaDescription || postData.excerpt || "",
+    postData.featuredImage || ""
   );
   const sharePos = postData.socialShare?.position || "bottom";
 
   const combinedParts = [
+    ...(hasProductCard ? [PRODUCT_CARD_STYLES] : []),
     ...answerChunks,
     ...(tocHtml ? [tocHtml] : []),
     ...(shareHtml && (sharePos === "top" || sharePos === "both") ? [shareHtml] : []),
     ...bodyChunks,
     ...(shareHtml && sharePos !== "top" ? [shareHtml] : []),
+    ...(hasProductCard ? [PRODUCT_CARD_SCRIPT] : []),
   ];
 
   return {

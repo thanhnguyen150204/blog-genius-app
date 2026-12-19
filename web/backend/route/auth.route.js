@@ -104,17 +104,18 @@ async function syncAccountShopifyToken(account, requestedShopDomain) {
         };
     }
 
-    let tokenToUse = isRealShopifyToken(account.shopifyAccessToken)
-        ? account.shopifyAccessToken
-        : null;
+    const existingShop = await shopRepo.findActiveByDomain(targetDomain);
+    let tokenToUse = null;
     let scopeToUse = account.shopifyScope || "";
 
-    if (!tokenToUse) {
-        const existingShop = await shopRepo.findActiveByDomain(targetDomain);
-        if (existingShop && isRealShopifyToken(existingShop.accessToken)) {
-            tokenToUse = existingShop.accessToken;
-            scopeToUse = existingShop.scope || scopeToUse;
-        }
+    if (existingShop && isRealShopifyToken(existingShop.accessToken)) {
+        tokenToUse = existingShop.accessToken;
+        scopeToUse = existingShop.scope || scopeToUse;
+    } else if (
+        hasRealAccountToken &&
+        normalizedAccount === targetDomain
+    ) {
+        tokenToUse = account.shopifyAccessToken;
     }
 
     if (
@@ -491,7 +492,6 @@ router.get("/shopify/callback", async (req, res) => {
             return res.status(400).send("Shop domain mismatch.");
         }
 
-        // Exchange authorization code for permanent offline access token
         const tokenRes = await fetch(
             `https://${shopDomain}/admin/oauth/access_token`,
             {
@@ -501,6 +501,7 @@ router.get("/shopify/callback", async (req, res) => {
                     client_id: clientId,
                     client_secret: clientSecret,
                     code: String(code),
+                    expiring: 1,
                 }),
             }
         );
@@ -516,14 +517,22 @@ router.get("/shopify/callback", async (req, res) => {
                 );
         }
 
-        // 1. Save to Shop collection
+        const expiresAt = tokenData.expires_in
+            ? new Date(Date.now() + Number(tokenData.expires_in) * 1000)
+            : null;
+        const refreshTokenExpiresAt = tokenData.refresh_token_expires_in
+            ? new Date(Date.now() + Number(tokenData.refresh_token_expires_in) * 1000)
+            : null;
+
         await shopRepo.upsertShop({
             shopDomain,
             accessToken: tokenData.access_token,
+            refreshToken: tokenData.refresh_token || null,
+            expiresAt,
+            refreshTokenExpiresAt,
             scope: tokenData.scope || "",
         });
 
-        // 2. Save to Account collection (by accountId from state or matching shopDomain)
         const updatePayload = {
             shopDomain,
             shopifyAccessToken: tokenData.access_token,

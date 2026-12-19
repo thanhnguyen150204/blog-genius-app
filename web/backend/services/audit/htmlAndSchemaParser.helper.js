@@ -652,10 +652,10 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     .filter(
       (txt) =>
         txt.includes("?") ||
-        /^(how|what|why|when|where|which|who|can|should|is|are|do|does|cách|tại sao|khi nào|làm sao|bao nhiêu)\b/i.test(
+        /^(how|what|why|when|where|which|who|can|should|is|are|do|does|cách|tại sao|vì sao|khi nào|làm sao|làm thế nào|như thế nào|bao nhiêu|có nên|nên chọn)\b/i.test(
           txt
         ) ||
-        /\blà gì\b/i.test(txt)
+        /\b(là gì|thế nào|ở đâu|bao lâu)\b/i.test(txt)
     );
 
   // Images
@@ -667,6 +667,13 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     const hasAltAttr = alt !== undefined;
     const width = ($(el).attr("width") || "").trim();
     const height = ($(el).attr("height") || "").trim();
+    const ariaHidden = ($(el).attr("aria-hidden") || "").trim().toLowerCase() === "true";
+    const roleAttr = ($(el).attr("role") || "").trim().toLowerCase();
+    const isTinyPixel =
+      (width === "1" && height === "1") || /1x1|pixel/i.test(src);
+    const isDecorative =
+      ariaHidden || roleAttr === "presentation" || roleAttr === "none" || isTinyPixel;
+    if (isTinyPixel) return;
     const className = ($(el).attr("class") || "").trim();
     const id = ($(el).attr("id") || "").trim();
     const loading = ($(el).attr("loading") || "").trim();
@@ -699,6 +706,7 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
       resolvedSrc,
       alt: alt === undefined ? null : alt.trim(),
       hasAltAttr,
+      isDecorative,
       width,
       height,
       className,
@@ -874,17 +882,18 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
 
   const aiFillerMatches =
     mainText.match(
-      /\b(in today's fast-paced|hyper-competitive digital|in conclusion|delve into|testament to|game-changer|unlock the power|without further ado|rapidly evolving landscape|navigating the complexities)\b/gi
+      /\b(in today's fast-paced|hyper-competitive digital|in conclusion|delve into|testament to|game-changer|unlock the power|without further ado|rapidly evolving landscape|navigating the complexities|trong thế giới hiện đại ngày nay|trong bối cảnh hiện nay|không thể phủ nhận rằng|đóng vai trò vô cùng quan trọng)\b/gi
     ) || [];
 
   const hasProductCta =
     contentContainer.find(
-      '.product-card, .collection-card, .product-grid, .tp-btn, a[href*="/products/"], a[href*="/collections/"]'
+      '.product-card, .tptb-product-card, .tptb-product-card-container, .type_product_card, .collection-card, .type_collection_card, .product-grid, .type_product_grid, .tp-btn, .tpt-btn, .spb-button, .tptb-add-to-cart, a[href*="/products/"], a[href*="/collections/"]'
     ).length > 0;
 
   const numericFacts =
-    mainText.match(/\b\d+(?:\.\d+)?%|\b20[12]\d\b|\$\d+|\d+\s?(?:kg|km|ms|hours|days|minutes)\b/gi) ||
-    [];
+    mainText.match(
+      /\b\d+(?:[.,]\d+)?%|\b20[12]\d\b|\$\d+|\d+(?:[.,]\d+)?\s?(?:₫|vnđ|vnd|triệu|nghìn|kg|g|mg|ml|l|cm|mm|km|ms|hours|days|minutes|giờ|ngày|phút|tuần|tháng|năm|°c|spf)\b/gi
+    ) || [];
   const articleOutboundCitations = contentContainer
     .find("a[href]")
     .get()
@@ -939,9 +948,11 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     .map((_, el) => ($(el).attr("href") || "").toLowerCase() + " " + $(el).text().toLowerCase())
     .get();
   const hasBlogLink = navAndFooterText.some((s) => s.includes("/blogs") || s.includes("/blog"));
-  const hasPrivacyPolicy = navAndFooterText.some((s) => s.includes("privacy"));
+  const hasPrivacyPolicy = navAndFooterText.some(
+    (s) => s.includes("privacy") || s.includes("bảo mật") || s.includes("riêng tư")
+  );
   const hasTermsPolicy = navAndFooterText.some(
-    (s) => s.includes("terms") || s.includes("tos")
+    (s) => s.includes("terms") || s.includes("tos") || s.includes("điều khoản")
   );
 
   const hasSameAs = Boolean(

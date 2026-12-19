@@ -1,4 +1,36 @@
+import mongoose from "mongoose";
+import Blog from "../model/blog.model.js";
 import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
+
+const SUPPORTED_LANGUAGE_CODES = new Set(["en", "vi", "fr", "de", "es"]);
+const VI_DIACRITICS_REGEX =
+  /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+const normalizeLangCode = (raw = "") => {
+  const val = String(raw || "").trim().toLowerCase();
+  if (SUPPORTED_LANGUAGE_CODES.has(val)) return val;
+  if (/^(vi|vietnamese|tiếng việt)/.test(val)) return "vi";
+  if (/^(fr|french|français)/.test(val)) return "fr";
+  if (/^(de|german|deutsch)/.test(val)) return "de";
+  if (/^(es|spanish|español)/.test(val)) return "es";
+  return "en";
+};
+
+const getLanguageDisplayName = (code = "en") => {
+  const normalized = normalizeLangCode(code);
+  switch (normalized) {
+    case "vi":
+      return "Vietnamese";
+    case "fr":
+      return "French";
+    case "de":
+      return "German";
+    case "es":
+      return "Spanish";
+    default:
+      return "English";
+  }
+};
 
 const stripHtml = (str = "") =>
   String(str || "")
@@ -127,10 +159,30 @@ const buildFallbackResult = ({ ruleKey, title, keyword, headings = [] }) => {
     case "page_title": {
       const baseTitle = String(title || topic || "").trim();
       const shortSeo =
-        baseTitle.length <= 50
+        baseTitle.length <= 68
           ? baseTitle
-          : baseTitle.slice(0, 48).replace(/\s+\S*$/, "").trim() || baseTitle.slice(0, 48);
+          : baseTitle.slice(0, 65).replace(/\s+\S*$/, "").trim() || baseTitle.slice(0, 65);
       return { seoTitle: shortSeo };
+    }
+    case "page_description": {
+      const baseDesc = String(title || topic || "Article summary").trim();
+      return {
+        metaDescription: `${baseDesc} — practical guide, key takeaways, and actionable steps.`.slice(0, 155),
+      };
+    }
+    case "excerpt": {
+      const baseExcerpt = String(title || topic || "this topic").trim();
+      return {
+        excerpt: `Explore ${baseExcerpt} with clear takeaways, comparison criteria, and practical tips.`,
+      };
+    }
+    case "tags": {
+      const kw = String(keyword || topic || "")
+        .split(",")[0]
+        .trim();
+      return {
+        tags: [kw, "guide", "tips", "review"].filter(Boolean),
+      };
     }
     default:
       return {};
@@ -148,10 +200,16 @@ export const generateGeoFixSuggestion = async ({
 } = {}) => {
   const startedAt = Date.now();
   const hasAiKey = Boolean(
-    process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim()
+    process.env.OPENAI_API_KEY?.trim() ||
+      process.env.OPEN_AI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim()
   );
   const contextText = extractArticleContext(blocks, content);
-  const langLabel = language === "vi" ? "Vietnamese" : "English";
+  const rawLang = String(language || "").trim().toLowerCase();
+  const inferredVi =
+    (!rawLang || rawLang === "en" || rawLang === "english") &&
+    VI_DIACRITICS_REGEX.test(`${title || ""}\n${contextText || ""}`);
+  const langLabel = inferredVi ? "Vietnamese" : getLanguageDisplayName(language);
 
   if (!hasAiKey) {
     logAiModelUsed("GeoFix", {
@@ -173,8 +231,19 @@ export const generateGeoFixSuggestion = async ({
         Return STRICT JSON: {"items": [{"question": "...", "answer": "..."}]}`;
       break;
     case "summaryBlock":
-      taskPrompt = `Write a concise, authoritative 2-3 sentence Direct Answer / TL;DR summary block positioned at the top of this article for AI citation readiness. Do not use fluff.
-        Return STRICT JSON: {"title": "Direct Answer Summary", "summary": "..."}`;
+      taskPrompt = `You are a senior GEO (Generative Engine Optimization) editor writing a high-citability Direct Answer / TL;DR summary box placed right under the featured image of an article.
+
+Target language: ${langLabel} (write 100% in ${langLabel}; do NOT mix English words unless they are proper nouns/technical terms already in the article).
+
+Follow these strict GEO rules:
+1. Answer-First (Inverted Pyramid): Start Sentence 1 immediately with the direct, self-contained answer or core conclusion to the article's topic. NEVER use meta-intro filler such as "In this article", "This guide explains", "Discover", "Bài viết này sẽ", "Hướng dẫn này giúp bạn", or "Hãy cùng tìm hiểu".
+2. Grounded Concrete Synthesis: Sentence 2 must summarize the 2–4 specific criteria, steps, comparisons, or key takeaways actually present in the article's headings and body content below.
+3. Actionable Takeaway (optional Sentence 3): End with one concise, practical recommendation helping the reader decide or act immediately.
+4. Optimal Extraction Length: Write 2–3 tight sentences, roughly 45–80 words total (standalone so Google AI Overviews, Perplexity, and ChatGPT Search can quote it verbatim).
+5. Zero Hallucination: Do NOT invent any statistics, percentages, prices, dates, or claims not grounded in the provided article context.
+6. Natural Title: Return a concise, natural box title in ${langLabel} (e.g., "Tóm tắt nhanh" for Vietnamese, "Direct Answer Summary" for English).
+
+Return STRICT JSON only: {"title": "...", "summary": "..."}`;
       break;
     case "geoContentTypes":
       taskPrompt = `Extract or synthesize the key takeaways from this article into BOTH a concise structured bullet list (3-5 items) AND a 3-column comparison/breakdown table (headers + 3 rows) specifically tailored to the article's real topic (no unrelated industries).
@@ -205,8 +274,20 @@ export const generateGeoFixSuggestion = async ({
         Return STRICT JSON: {"h1Title": "..."}`;
       break;
     case "page_title":
-      taskPrompt = `Rewrite the article's SEO Meta Title so it includes the focus keyword early and is STRICTLY between 32 and 50 characters long (leaving room for Shopify's automatic ' - StoreName' suffix under 60 chars / 600px).
+      taskPrompt = `Rewrite the article's SEO Meta Title in ${langLabel} so it includes the focus keyword early and is STRICTLY between 35 and 68 characters long (<= 70 characters max).
         Return STRICT JSON: {"seoTitle": "..."}`;
+      break;
+    case "page_description":
+      taskPrompt = `Write a compelling, natural SEO Meta Description in ${langLabel} strictly between 120 and 155 characters long, summarizing the article and including the focus keyword naturally. Avoid generic clichés.
+        Return STRICT JSON: {"metaDescription": "..."}`;
+      break;
+    case "excerpt":
+      taskPrompt = `Write a concise, engaging 1-2 sentence article excerpt/summary in ${langLabel} (~140-220 characters) grounded in the article.
+        Return STRICT JSON: {"excerpt": "..."}`;
+      break;
+    case "tags":
+      taskPrompt = `Suggest 4-6 relevant, concise blog tags in ${langLabel} matching the article topic.
+        Return STRICT JSON: {"tags": ["...", "..."]}`;
       break;
     default:
       return {
@@ -256,4 +337,60 @@ export const generateGeoFixSuggestion = async ({
       data: buildFallbackResult({ ruleKey, title, keyword, headings }),
     };
   }
+};
+
+export const detectArticleLanguage = async ({
+  blogId = null,
+  title = "",
+  sampleText = "",
+  blocks = [],
+  content = "",
+} = {}) => {
+  const startedAt = Date.now();
+  const bodySnippet = stripHtml(sampleText) || extractArticleContext(blocks, content);
+  const combined = `${stripHtml(title)}\n${bodySnippet}`.trim().slice(0, 900);
+
+  if (!combined) {
+    return { language: "en", source: "default" };
+  }
+
+  let detected = VI_DIACRITICS_REGEX.test(combined) ? "vi" : "en";
+  let source = "heuristic";
+
+  try {
+    const res = await generateAiContent({
+      contents: `Detect the primary language of this blog article from its title and opening paragraphs.
+Allowed codes: "en" (English), "vi" (Vietnamese), "fr" (French), "de" (German), "es" (Spanish).
+Return STRICT JSON: {"language": "vi"}
+
+Text:
+${combined}`,
+      systemInstruction:
+        "You are a precise language identification classifier. Return valid JSON only with key 'language' set to one of: en, vi, fr, de, es.",
+      temperature: 0,
+      maxOutputTokens: 60,
+      responseMimeType: "application/json",
+      timeoutMs: 12000,
+    });
+
+    const parsed = safeParseJson(res.text);
+    if (parsed?.language) {
+      detected = normalizeLangCode(parsed.language);
+      source = res.provider || "openai";
+      logAiModelUsed("DetectLanguage", {
+        provider: source,
+        model: res.model,
+        elapsedMs: Date.now() - startedAt,
+        extra: `lang=${detected}`,
+      });
+    }
+  } catch {
+    // Keep heuristic fallback if AI call fails
+  }
+
+  if (blogId && mongoose.Types.ObjectId.isValid(String(blogId))) {
+    await Blog.findByIdAndUpdate(blogId, { $set: { language: detected } }).catch(() => {});
+  }
+
+  return { language: detected, source };
 };

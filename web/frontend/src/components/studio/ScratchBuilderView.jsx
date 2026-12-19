@@ -96,7 +96,16 @@ export function ScratchBuilderView({
     seoTitle: initialPost?.seoTitle || initialPost?.title || "This is the blog post title 4",
     metaDescription: initialPost?.metaDescription || "Blog information",
     handle: initialPost?.handle || "this-is-the-blog-post-title-4",
-    language: initialPost?.language || "en",
+    language: initialPost?.language || "",
+    isAiGenerated: Boolean(
+      initialPost?.isAiGenerated || initialPost?.aiGenerated || initialPost?.mode === "ai"
+    ),
+    languageDetected: Boolean(
+      initialPost?.language ||
+        initialPost?.isAiGenerated ||
+        initialPost?.aiGenerated ||
+        initialPost?.mode === "ai"
+    ),
     seoScore: initialPost?.seoScore ?? 85,
     geoScore: initialPost?.geoScore ?? 88,
     lastAudit: initialPost?.lastAudit || null,
@@ -532,6 +541,83 @@ export function ScratchBuilderView({
       )
     );
   };
+
+  useEffect(() => {
+    const rawTitle = String(initialPost?.title || "").trim();
+    const firstBlocksText = (Array.isArray(initialPost?.blocks) ? initialPost.blocks : [])
+      .filter((b) => b && (b.type === "heading" || b.type === "paragraph" || b.type === "quote"))
+      .slice(0, 4)
+      .map((b) => String(b.text || b.html || "").replace(/<[^>]+>/g, " ").trim())
+      .filter(Boolean)
+      .join(" ");
+    const rawBody = String(initialPost?.bodyHtml || initialPost?.content || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 600);
+    const sampleText = firstBlocksText || rawBody;
+
+    const dbLang = String(initialPost?.language || "").trim().toLowerCase();
+    const hasViText = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+      `${rawTitle} ${sampleText}`
+    );
+    const hasValidDbLanguage = Boolean(dbLang) && !(dbLang === "en" && hasViText);
+    const isAi = Boolean(
+      initialPost?.isAiGenerated || initialPost?.aiGenerated || initialPost?.mode === "ai"
+    );
+    if (hasValidDbLanguage || isAi) return;
+
+    if (!rawTitle && !sampleText) return;
+
+    let cancelled = false;
+    fetch("/api/ai/detect-language", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        blogId: initialPost?.id || null,
+        title: rawTitle,
+        sampleText,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.language) return;
+        const detected = data.language;
+        setPostData((prev) => {
+          if (prev.languageManuallySet) return prev;
+          return { ...prev, language: detected, languageDetected: true };
+        });
+        if (savedStateRef.current?.postData) {
+          savedStateRef.current = {
+            ...savedStateRef.current,
+            postData: {
+              ...savedStateRef.current.postData,
+              language: detected,
+              languageDetected: true,
+            },
+          };
+        }
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 && entry?.postData
+              ? {
+                  ...entry,
+                  postData: {
+                    ...entry.postData,
+                    language: detected,
+                    languageDetected: true,
+                  },
+                }
+              : entry
+          )
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPost?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleAuditPersisted = (auditPatch) => {
     if (!auditPatch) return;
@@ -1061,7 +1147,7 @@ export function ScratchBuilderView({
         width: "100vw",
         height: "100vh",
         backgroundColor: "#ffffff",
-        zIndex: 999999,
+        zIndex: 350,
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
@@ -1075,7 +1161,7 @@ export function ScratchBuilderView({
             top: "8px",
             left: "50%",
             transform: "translateX(-50%)",
-            zIndex: 1000001,
+            zIndex: 360,
             backgroundColor: isDirty ? "#000000" : "#15803d",
             color: "#ffffff",
             padding: isDirty ? "4px 6px 4px 16px" : "6px 16px",
@@ -1167,6 +1253,8 @@ export function ScratchBuilderView({
           selectedBlockIndex !== null && blocks[selectedBlockIndex] ? (
             <ElementInspectorSidebar
               block={blocks[selectedBlockIndex]}
+              postData={postData}
+              blocks={blocks}
               onUpdateBlock={(updated) => handleUpdateBlock(selectedBlockIndex, updated)}
               onBack={() => setSelectedBlockIndex(null)}
               onDeleteBlock={() => handleDeleteBlock(selectedBlockIndex)}

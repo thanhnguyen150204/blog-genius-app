@@ -56,6 +56,17 @@ export function ScratchProductCardBlock({
     });
   };
 
+  // Reset local gallery/variant selection when the user switches to a different product
+  useEffect(() => {
+    setActiveImageIndex(0);
+    setSelectedVariantId("");
+    setQuantity(1);
+    setThumbsExpanded(false);
+    setDescExpanded(false);
+    const cached = block.productHandle ? productByHandleCache.get(block.productHandle) || null : null;
+    setHydratedProduct(cached);
+  }, [block.productHandle]);
+
   // Fetch real Shopify product when block has a productHandle and lacks hydrated details
   useEffect(() => {
     const handle = block.productHandle?.trim();

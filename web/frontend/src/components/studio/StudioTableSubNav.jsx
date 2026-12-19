@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Icon, TextField } from "@shopify/polaris";
 import { SearchIcon } from "@shopify/polaris-icons";
 import { STATUS_TABS } from "../../mock/studioData";
+import { useI18n } from "../../i18n/I18nContext";
 
 export function StudioTableSubNav({
   selectedStatus = "all",
@@ -10,6 +11,7 @@ export function StudioTableSubNav({
   onSearchChange,
   posts = [],
 }) {
+  const { t } = useI18n();
   const [showSearchInput, setShowSearchInput] = useState(false);
 
   const getStatusCount = (statusKey) => {
@@ -36,7 +38,7 @@ export function StudioTableSubNav({
           <TextField
             value={searchQuery}
             onChange={onSearchChange}
-            placeholder="Search"
+            placeholder={t("common.search")}
             autoFocus
             suffix={<Icon source={SearchIcon} tone="subdued" />}
             autoComplete="off"
@@ -59,7 +61,7 @@ export function StudioTableSubNav({
             whiteSpace: "nowrap",
           }}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     );
@@ -90,7 +92,7 @@ export function StudioTableSubNav({
               onClick={() => onSelectStatus(tab.key)}
               className={`studio-tab-btn ${isSelected ? "active" : ""}`}
             >
-              <span>{tab.label}</span>
+              <span>{t(`studio.tabs.${tab.key}`, tab.label)}</span>
               {count > 0 && (
                 <span className="studio-tab-badge">
                   {count}

@@ -198,7 +198,7 @@ export const evaluateGeoCriteria = ({
   const isComparisonPost =
     /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
       titleAndKw
-    );
+    ) || /(so\s+sánh|tốt\s+nhất|đánh\s+giá|nên\s+chọn|top\s+\d+)/i.test(titleAndKw);
   const hasComparisonTransparency =
     hasGeoTypes && (mode === "draft" ? true : isFresh);
 

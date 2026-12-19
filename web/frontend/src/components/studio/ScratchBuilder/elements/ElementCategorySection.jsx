@@ -1,5 +1,6 @@
 import { Text } from "@shopify/polaris";
 import { ElementTile } from "./ElementTile";
+import { useI18n } from "../../../../i18n/I18nContext";
 
 /**
  * ElementCategorySection renders a category card with title and a 4-column grid of tool elements.
@@ -11,12 +12,13 @@ export function ElementCategorySection({
   isToolDisabled,
   getDisabledReason,
 }) {
+  const { t } = useI18n();
   if (!tools || tools.length === 0) return null;
 
   return (
     <div className="sb-card">
       <Text variant="headingSm" as="h6">
-        {category.title}
+        {t(`studio.elements.categories.${category.id}`, category.title)}
       </Text>
 
       <div className="sb-element-grid">

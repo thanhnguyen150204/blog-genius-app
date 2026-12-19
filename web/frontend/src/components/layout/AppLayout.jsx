@@ -55,10 +55,31 @@ export default function AppLayout({ children }) {
     return () => window.removeEventListener("popstate", handleCheck);
   }, []);
 
-  // Exchange App Bridge session token for a real offline Shopify token once embedded loads
   useEffect(() => {
     if (!isEmbedded) return;
-    fetch("/api/shop/current").catch(() => {});
+    let cancelled = false;
+    const syncEmbeddedSession = async () => {
+      try {
+        const headers = {};
+        if (typeof window.shopify?.idToken === "function") {
+          const idToken = await window.shopify.idToken();
+          if (idToken) {
+            headers.Authorization = `Bearer ${idToken}`;
+          }
+        }
+        if (!cancelled) {
+          await fetch("/api/shop/current", { headers });
+        }
+      } catch {
+        if (!cancelled) {
+          fetch("/api/shop/current").catch(() => {});
+        }
+      }
+    };
+    syncEmbeddedSession();
+    return () => {
+      cancelled = true;
+    };
   }, [isEmbedded]);
 
   const handleToggleCollapse = () => {
@@ -72,9 +93,6 @@ export default function AppLayout({ children }) {
   if (location.pathname === "/login") {
     return children;
   }
-
-  // When embedded inside Shopify Admin iframe:
-  // Render Shopify App Bridge navigation menu and Polaris page directly.
   if (isEmbedded) {
     return (
       <>
@@ -87,8 +105,6 @@ export default function AppLayout({ children }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
-  // When running standalone outside Shopify:
-  // Render full web layout with modern left sidebar.
   return (
     <div className="bg-app-shell">
       <AppSidebar

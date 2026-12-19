@@ -36,6 +36,7 @@ import {
   ChevronUpIcon,
 } from "@shopify/polaris-icons";
 import { addImageToLibrary } from "../../../mock/imageLibraryData";
+import { useI18n } from "../../../i18n/I18nContext";
 import "./scratchSidebar.scss";
 
 const FULL_MONTH_NAMES = [
@@ -117,10 +118,14 @@ export function ScratchSidebarPostSettings({
   isEditMode = false,
 }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [imageUrlInput, setImageUrlInput] = useState("");
   const [configDevice, setConfigDevice] = useState("desktop");
   const [isEditUrlModalOpen, setIsEditUrlModalOpen] = useState(false);
   const [isOptimizingSeoTitle, setIsOptimizingSeoTitle] = useState(false);
+  const [isGeneratingMetaDesc, setIsGeneratingMetaDesc] = useState(false);
+  const [isGeneratingExcerpt, setIsGeneratingExcerpt] = useState(false);
+  const [isGeneratingTags, setIsGeneratingTags] = useState(false);
   const [seoTitleCandidates, setSeoTitleCandidates] = useState([]);
   const [editUrlBlog, setEditUrlBlog] = useState(postData.blogCategory || "News");
   const [editUrlHandle, setEditUrlHandle] = useState("");
@@ -373,14 +378,95 @@ export function ScratchSidebarPostSettings({
     onChange({ imageAlt: autoAlt });
   };
 
-  const handleGenerateExcerpt = () => {
-    const gen = `Comprehensive guide on ${postData.title || "ecommerce strategies"}, providing actionable tactics, data frameworks, and expert GEO optimization tips.`;
-    onChange({ excerpt: gen });
+  const resolveEffectiveLanguage = async () => {
+    let activeLang = postData.language || "";
+    const sampleText = String(postData.bodyHtml || postData.content || postData.excerpt || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 600);
+    const hasViText = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+      `${postData.title || postData.seoTitle || ""} ${sampleText}`
+    );
+    const needsDetect =
+      !postData.languageManuallySet &&
+      (!activeLang || (!postData.isAiGenerated && !postData.languageDetected) || (activeLang === "en" && hasViText));
+
+    if (needsDetect && (postData.title || postData.seoTitle || sampleText)) {
+      try {
+        const langRes = await fetch("/api/ai/detect-language", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            blogId: postData.id,
+            title: postData.title || postData.seoTitle || "",
+            sampleText,
+          }),
+        });
+        const langData = await langRes.json();
+        if (langRes.ok && langData?.language) {
+          activeLang = langData.language;
+          onChange({ language: activeLang, languageDetected: true });
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if ((!activeLang || activeLang === "en") && hasViText && !postData.languageManuallySet) {
+      activeLang = "vi";
+    }
+    return activeLang || "en";
   };
 
-  const handleGenerateTags = () => {
-    const tags = ["ecommerce", "shopify", "geo-seo", "2026-trends", "content-marketing"];
-    onChange({ tags: tags.join(", ") });
+  const callPostFieldAi = async (ruleKey) => {
+    const activeLang = await resolveEffectiveLanguage();
+
+    const response = await fetch("/api/ai/geo-fix", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ruleKey,
+        title: postData.title || postData.seoTitle || "",
+        keyword: String(postData.keyword || "").split(",")[0].trim(),
+        language: activeLang,
+        content: postData.bodyHtml || postData.content || postData.excerpt || "",
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload.success) {
+      throw new Error(payload.message || payload.error || "AI generation failed.");
+    }
+    return payload.data || {};
+  };
+
+  const handleGenerateExcerpt = async () => {
+    setIsGeneratingExcerpt(true);
+    try {
+      const data = await callPostFieldAi("excerpt");
+      if (data.excerpt) {
+        onChange({ excerpt: data.excerpt });
+      }
+    } catch (err) {
+      alert(err.message || "Failed to generate excerpt with AI.");
+    } finally {
+      setIsGeneratingExcerpt(false);
+    }
+  };
+
+  const handleGenerateTags = async () => {
+    setIsGeneratingTags(true);
+    try {
+      const data = await callPostFieldAi("tags");
+      if (Array.isArray(data.tags) && data.tags.length > 0) {
+        onChange({ tags: data.tags.join(", ") });
+      } else if (typeof data.tags === "string" && data.tags.trim()) {
+        onChange({ tags: data.tags.trim() });
+      }
+    } catch (err) {
+      alert(err.message || "Failed to generate tags with AI.");
+    } finally {
+      setIsGeneratingTags(false);
+    }
   };
 
   const handleSuggestLinks = () => {
@@ -402,12 +488,13 @@ export function ScratchSidebarPostSettings({
 
     setIsOptimizingSeoTitle(true);
     try {
+      const activeLang = await resolveEffectiveLanguage();
       const response = await fetch("/api/ai/generate-title", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           keyword: primaryKw || targetTitle,
-          language: postData.language || "en",
+          language: activeLang,
           mode: "optimize-seo",
           currentTitle: targetTitle,
           contentSummary: postData.excerpt || "",
@@ -431,9 +518,18 @@ export function ScratchSidebarPostSettings({
     }
   };
 
-  const handleGenerateMetaDesc = () => {
-    const desc = `Discover the ultimate guide on ${postData.title || "ecommerce strategies"}. Master SEO and GEO search rankings for your Shopify store.`;
-    onChange({ metaDescription: desc });
+  const handleGenerateMetaDesc = async () => {
+    setIsGeneratingMetaDesc(true);
+    try {
+      const data = await callPostFieldAi("page_description");
+      if (data.metaDescription) {
+        onChange({ metaDescription: String(data.metaDescription).slice(0, 320) });
+      }
+    } catch (err) {
+      alert(err.message || "Failed to generate meta description with AI.");
+    } finally {
+      setIsGeneratingMetaDesc(false);
+    }
   };
 
   const currentHandle =
@@ -451,13 +547,15 @@ export function ScratchSidebarPostSettings({
   const metaDescValue = postData.metaDescription !== undefined ? postData.metaDescription : "";
 
   const getLengthStatus = (len, minGood, maxGood) => {
-    if (len === 0) return { state: "empty", hint: `Recommended: ${minGood}–${maxGood} chars` };
-    if (len < minGood) return { state: "warn", hint: `Too short (aim for ${minGood}–${maxGood})` };
-    if (len <= maxGood) return { state: "good", hint: "Optimal length" };
-    return { state: "over", hint: `Over by ${len - maxGood} chars` };
+    if (len === 0)
+      return { state: "empty", hint: t("studio.editor.recommended", { min: minGood, max: maxGood }) };
+    if (len < minGood)
+      return { state: "warn", hint: t("studio.editor.tooShort", { min: minGood, max: maxGood }) };
+    if (len <= maxGood) return { state: "good", hint: t("studio.editor.optimalLength") };
+    return { state: "over", hint: t("studio.editor.overBy", { count: len - maxGood }) };
   };
 
-  const titleStatus = getLengthStatus(seoTitleValue.length, 30, 52);
+  const titleStatus = getLengthStatus(seoTitleValue.length, 30, 70);
   const descStatus = getLengthStatus(metaDescValue.length, 70, 160);
 
   const renderLengthMeter = (len, max, status) => {
@@ -520,7 +618,7 @@ export function ScratchSidebarPostSettings({
                 labelHidden
                 options={languageOptions}
                 value={postData.language || "en"}
-                onChange={(val) => onChange({ language: val })}
+                onChange={(val) => onChange({ language: val, languageManuallySet: true })}
               />
             </div>
 
@@ -539,28 +637,30 @@ export function ScratchSidebarPostSettings({
           <div className="sb-card">
             <div className="sb-card__header-row">
               <Text variant="headingSm" as="h6">
-                Publishing &amp; Organization
+                {t("studio.editor.publishingTitle")}
               </Text>
               <Badge tone={postData.visibility === "hidden" ? "info" : "success"}>
-                {postData.visibility === "hidden" ? "Ready to publish" : "Visible"}
+                {postData.visibility === "hidden"
+                  ? t("studio.editor.readyToPublish")
+                  : t("studio.editor.visible")}
               </Badge>
             </div>
 
             <BlockStack gap="150">
               <Text variant="bodySm" fontWeight="medium" tone="subdued">
-                Visibility
+                {t("studio.editor.visibility")}
               </Text>
 
               <BlockStack gap="150">
                 <RadioButton
-                  label="Visible"
+                  label={t("studio.editor.visible")}
                   checked={postData.visibility !== "hidden"}
                   id="visibility-visible"
                   name="visibility"
                   onChange={() => onChange({ visibility: "visible" })}
                 />
                 <RadioButton
-                  label="Hidden"
+                  label={t("studio.editor.hidden")}
                   helpText={
                     postData.visibility === "hidden" && Boolean(postData.setVisibilityDate)
                       ? getVisibilitySubtitle(
@@ -933,7 +1033,7 @@ export function ScratchSidebarPostSettings({
                             {legacyAuthorName}
                           </span>
                           <Badge tone="attention" size="small">
-                            Unlinked
+                            {t("studio.editor.unlinked")}
                           </Badge>
                         </div>
                       ) : (
@@ -1149,7 +1249,7 @@ export function ScratchSidebarPostSettings({
                   {legacyAuthorName && (
                     <InlineStack align="space-between" blockAlign="center" gap="200">
                       <Text as="span" variant="bodyXs" tone="subdued">
-                        Not in Authors library yet
+                        {t("studio.editor.notInAuthors")}
                       </Text>
                       <Button
                         size="micro"
@@ -1157,14 +1257,14 @@ export function ScratchSidebarPostSettings({
                         loading={savingLegacyAuthor}
                         onClick={handleSaveLegacyToAuthors}
                       >
-                        Save to Authors →
+                        {t("studio.editor.saveToAuthors")}
                       </Button>
                     </InlineStack>
                   )}
                 </BlockStack>
 
                 <Select
-                  label="Blog"
+                  label={t("studio.editor.blog")}
                   requiredIndicator
                   options={blogOptions}
                   value={
@@ -1181,7 +1281,7 @@ export function ScratchSidebarPostSettings({
           <div className="sb-card sb-seo-card">
             <div className="sb-card__header-row sb-seo-card__header">
               <Text variant="headingSm" as="h6">
-                SEO &amp; Search Listing
+                {t("studio.editor.seoListing")}
               </Text>
               <Button
                 variant="plain"
@@ -1189,7 +1289,7 @@ export function ScratchSidebarPostSettings({
                 icon={showSearchPreview ? ChevronUpIcon : ChevronDownIcon}
                 onClick={() => setShowSearchPreview((v) => !v)}
               >
-                {showSearchPreview ? "Hide preview" : "Preview"}
+                {showSearchPreview ? t("studio.editor.hidePreview") : t("common.preview")}
               </Button>
             </div>
 
@@ -1222,7 +1322,7 @@ export function ScratchSidebarPostSettings({
                 </span>
                 <InlineStack gap="200">
                   <Button variant="plain" size="slim" onClick={handleAutoFillSeoTitle}>
-                    Auto fill
+                    {t("studio.editor.autoFill")}
                   </Button>
                   <Button
                     variant="plain"
@@ -1232,7 +1332,7 @@ export function ScratchSidebarPostSettings({
                     disabled={isOptimizingSeoTitle || (!postData.keyword && !postData.title && !postData.seoTitle)}
                     onClick={handleOptimizeSeoTitleWithAi}
                   >
-                    Improve with AI
+                    {t("studio.editor.improveWithAi")}
                   </Button>
                 </InlineStack>
               </div>
@@ -1245,10 +1345,10 @@ export function ScratchSidebarPostSettings({
                 placeholder="Enter a clear, search-friendly title..."
                 autoComplete="off"
               />
-              {renderLengthMeter(seoTitleValue.length, 60, titleStatus)}
-              {seoTitleValue.length > 52 && (
+              {renderLengthMeter(seoTitleValue.length, 70, titleStatus)}
+              {seoTitleValue.length > 70 && (
                 <Text variant="bodyXs" tone="caution">
-                  Shopify appends &quot; - StoreName&quot; on storefront (&lt;= 52 chars keeps full title under Google&apos;s ~600px limit).
+                  Keep SEO title &lt;= 70 chars so it displays cleanly on Google SERP.
                 </Text>
               )}
               {seoTitleCandidates.length > 1 && (
@@ -1291,12 +1391,19 @@ export function ScratchSidebarPostSettings({
                   Meta description
                   <span className="sb-seo-field__required" aria-hidden="true">*</span>
                 </span>
-                <Button variant="plain" size="slim" icon={MagicIcon} onClick={handleGenerateMetaDesc}>
-                  Generate with AI
+                <Button
+                  variant="plain"
+                  size="slim"
+                  icon={MagicIcon}
+                  loading={isGeneratingMetaDesc}
+                  disabled={isGeneratingMetaDesc}
+                  onClick={handleGenerateMetaDesc}
+                >
+                  {t("studio.editor.generateWithAi")}
                 </Button>
               </div>
               <TextField
-                label="Meta description"
+                label={t("studio.editor.metaDescription")}
                 labelHidden
                 multiline={3}
                 value={metaDescValue}
@@ -1310,11 +1417,11 @@ export function ScratchSidebarPostSettings({
             <div className="sb-seo-field">
               <div className="sb-seo-field__header">
                 <span className="sb-seo-field__label">
-                  URL and handle
+                  {t("studio.editor.urlAndHandle")}
                   <span className="sb-seo-field__required" aria-hidden="true">*</span>
                 </span>
                 <Button variant="plain" size="slim" onClick={handleOpenEditUrlModal}>
-                  Edit
+                  {t("common.edit")}
                 </Button>
               </div>
               <div
@@ -1345,14 +1452,14 @@ export function ScratchSidebarPostSettings({
           <div className="sb-card">
             <div className="sb-card__header-row">
               <Text variant="headingSm" as="h6">
-                Featured Image
+                {t("studio.editor.featuredImage")}
               </Text>
               <Button
                 variant="plain"
                 icon={MagicIcon}
                 onClick={onOpenAiImageModal}
               >
-                Generate with AI
+                {t("studio.editor.generateWithAi")}
               </Button>
             </div>
 
@@ -1415,17 +1522,17 @@ export function ScratchSidebarPostSettings({
               ) : (
                 <InlineStack gap="200" align="center">
                   <Button size="slim" icon={UploadIcon} onClick={() => fileInputRef.current?.click()}>
-                    Upload file
+                    {t("studio.editor.uploadFile")}
                   </Button>
                   <Button size="slim" icon={ImageIcon} onClick={onOpenLibraryModal}>
-                    Select from library
+                    {t("studio.editor.selectFromLibrary")}
                   </Button>
                 </InlineStack>
               )}
             </div>
 
             <TextField
-              label="or Insert image URL"
+              label={t("studio.editor.insertImageUrl")}
               value={imageUrlInput}
               onChange={setImageUrlInput}
               placeholder="https://..."
@@ -1438,7 +1545,7 @@ export function ScratchSidebarPostSettings({
               }}
               connectedRight={
                 <Button onClick={handleSaveImageUrl} disabled={!imageUrlInput.trim()}>
-                  Save
+                  {t("studio.editor.save")}
                 </Button>
               }
             />
@@ -1446,18 +1553,18 @@ export function ScratchSidebarPostSettings({
             <BlockStack gap="100">
               <InlineStack align="space-between">
                 <Text variant="bodySm" tone="subdued">
-                  Image alt
+                  {t("studio.editor.imageAlt")}
                 </Text>
                 <Button variant="plain" onClick={handleAutoFillAlt}>
-                  Auto fill
+                  {t("studio.editor.autoFill")}
                 </Button>
               </InlineStack>
               <TextField
-                label="Image alt"
+                label={t("studio.editor.imageAlt")}
                 labelHidden
                 value={postData.imageAlt || ""}
                 onChange={(val) => onChange({ imageAlt: val.slice(0, 250) })}
-                placeholder="Describe image for SEO & accessibility"
+                placeholder={t("studio.editor.imageAltPlaceholder")}
                 autoComplete="off"
               />
               <Text variant="bodyXs" tone="subdued">
@@ -1468,7 +1575,7 @@ export function ScratchSidebarPostSettings({
             <BlockStack gap="200">
               <InlineStack align="space-between" blockAlign="center">
                 <Text variant="bodySm" tone="subdued">
-                  Image size scope
+                  {t("studio.editor.imageSizeScope")}
                 </Text>
                 <ButtonGroup variant="segmented">
                   <Button
@@ -1476,14 +1583,14 @@ export function ScratchSidebarPostSettings({
                     pressed={(postData.imageScope || "All devices") === "All devices"}
                     onClick={() => onChange({ imageScope: "All devices" })}
                   >
-                    All devices
+                    {t("studio.editor.allDevices")}
                   </Button>
                   <Button
                     size="slim"
                     pressed={(postData.imageScope || "All devices") === "Per device"}
                     onClick={() => onChange({ imageScope: "Per device" })}
                   >
-                    Per device
+                    {t("studio.editor.perDevice")}
                   </Button>
                 </ButtonGroup>
               </InlineStack>
@@ -1492,7 +1599,7 @@ export function ScratchSidebarPostSettings({
                 <BlockStack gap="200">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text variant="bodySm" tone="subdued">
-                      Select device to config:
+                      {t("studio.editor.selectDeviceToConfig")}
                     </Text>
                     <ButtonGroup variant="segmented">
                       <Button
@@ -1544,7 +1651,7 @@ export function ScratchSidebarPostSettings({
               ) : (
                 <BlockStack gap="150">
                   <Select
-                    label="Desktop image size"
+                    label={t("studio.editor.desktopImageSize")}
                     options={imageSizeOptions}
                     value={postData.imageSize || "original"}
                     onChange={(val) => onChange({ imageSize: val })}
@@ -1572,7 +1679,7 @@ export function ScratchSidebarPostSettings({
             >
               <div className="sb-collapsible-card__title-wrap">
                 <Text variant="headingSm" as="h6">
-                  Keywords, Tags &amp; Excerpt
+                  {t("studio.editor.keywordsTagsExcerpt")}
                 </Text>
                 <Text variant="bodyXs" tone="subdued" as="span" truncate>
                   {metadataSubtitle}
@@ -1588,24 +1695,30 @@ export function ScratchSidebarPostSettings({
               <div className="sb-collapsible-card__body">
                 <BlockStack gap="300">
                   <TextField
-                    label="Focus keywords"
+                    label={t("studio.editor.focusKeywords")}
                     value={postData.keyword || ""}
                     onChange={(val) => onChange({ keyword: val })}
-                    placeholder="Focus keywords"
+                    placeholder={t("studio.editor.focusKeywords")}
                     autoComplete="off"
                   />
 
                   <BlockStack gap="100">
                     <InlineStack align="space-between">
                       <Text variant="bodySm" tone="subdued">
-                        Tags
+                        {t("studio.editor.tags")}
                       </Text>
-                      <Button variant="plain" icon={MagicIcon} onClick={handleGenerateTags}>
-                        Generate with AI
+                      <Button
+                        variant="plain"
+                        icon={MagicIcon}
+                        loading={isGeneratingTags}
+                        disabled={isGeneratingTags}
+                        onClick={handleGenerateTags}
+                      >
+                        {t("studio.editor.generateWithAi")}
                       </Button>
                     </InlineStack>
                     <TextField
-                      label="Tags"
+                      label={t("studio.editor.tags")}
                       labelHidden
                       value={postData.tags || ""}
                       onChange={(val) => onChange({ tags: val })}
@@ -1619,19 +1732,25 @@ export function ScratchSidebarPostSettings({
                   <BlockStack gap="150">
                     <InlineStack align="space-between">
                       <Text variant="bodySm" fontWeight="medium">
-                        Excerpt
+                        {t("studio.editor.excerpt")}
                       </Text>
-                      <Button variant="plain" icon={MagicIcon} onClick={handleGenerateExcerpt}>
-                        Generate with AI
+                      <Button
+                        variant="plain"
+                        icon={MagicIcon}
+                        loading={isGeneratingExcerpt}
+                        disabled={isGeneratingExcerpt}
+                        onClick={handleGenerateExcerpt}
+                      >
+                        {t("studio.editor.generateWithAi")}
                       </Button>
                     </InlineStack>
                     <TextField
-                      label="Excerpt"
+                      label={t("studio.editor.excerpt")}
                       labelHidden
                       multiline={3}
                       value={postData.excerpt || ""}
                       onChange={(val) => onChange({ excerpt: val })}
-                      placeholder="Add a short summary to show on your blog listing page..."
+                      placeholder={t("studio.editor.excerptPlaceholder")}
                       autoComplete="off"
                     />
                   </BlockStack>
@@ -1649,12 +1768,12 @@ export function ScratchSidebarPostSettings({
             >
               <div className="sb-collapsible-card__title-wrap">
                 <Text variant="headingSm" as="h6">
-                  Internal Links
+                  {t("studio.editor.internalLinks")}
                 </Text>
                 <Text variant="bodyXs" tone="subdued" as="span">
                   {internalLinksCount > 0
-                    ? `${internalLinksCount} internal link(s) added`
-                    : "Link with related Shopify articles"}
+                    ? t("studio.editor.internalLinksCount", { count: internalLinksCount })
+                    : t("studio.editor.internalLinksEmptySub")}
                 </Text>
               </div>
               <Icon source={showInternalLinksSection ? ChevronUpIcon : ChevronDownIcon} />
@@ -1668,10 +1787,10 @@ export function ScratchSidebarPostSettings({
                 <BlockStack gap="200">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text variant="bodySm" tone="subdued">
-                      Suggested store articles
+                      {t("studio.editor.suggestedStoreArticles")}
                     </Text>
                     <Button variant="plain" onClick={handleSuggestLinks}>
-                      Suggest Links
+                      {t("studio.editor.suggestLinks")}
                     </Button>
                   </InlineStack>
                   {postData.internalLinks && postData.internalLinks.length > 0 ? (
@@ -1693,7 +1812,7 @@ export function ScratchSidebarPostSettings({
                     </BlockStack>
                   ) : (
                     <Text variant="bodyXs" tone="subdued">
-                      No internal links added yet. Click &quot;Suggest Links&quot; to auto-link with other blogs.
+                      {t("studio.editor.internalLinksEmpty")}
                     </Text>
                   )}
                 </BlockStack>

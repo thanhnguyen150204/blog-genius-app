@@ -6,8 +6,7 @@ import {
   GENERATE_TITLES_CLOUD_JSON_PROMPT,
 } from "../../graphql/constants/prompts/titlePrompts.js";
 import {
-  generateGeminiContent,
-  resolveGeminiModels,
+  generateOpenAiContent,
   logAiModelUsed,
 } from "./geminiClient.service.js";
 import { recordAiUsage } from "./aiUsage.service.js";
@@ -193,53 +192,19 @@ async function callOpenAiCompatibleFallback({ providerName, url, apiKey, model, 
 async function callCloudTitleFallback(params) {
   const prompt = GENERATE_TITLES_CLOUD_JSON_PROMPT(params);
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    try {
-      const { text: raw, model: geminiModel } = await generateGeminiContent({
-        apiKey: geminiKey,
-        models: resolveGeminiModels(),
-        contents: prompt,
-        responseMimeType: "application/json",
-        temperature: 0.7,
-        timeoutMs: 20000,
-      });
+  const { text: raw, model } = await generateOpenAiContent({
+    contents: prompt,
+    responseMimeType: "application/json",
+    temperature: 0.7,
+    timeoutMs: 25000,
+  });
 
-      const titles = parseCloudTitlesJson(raw || "{}");
-      if (titles.length > 0) {
-        return { provider: "gemini", model: geminiModel, titles };
-      }
-    } catch {
-    }
+  const titles = parseCloudTitlesJson(raw || "{}");
+  if (titles.length > 0) {
+    return { provider: "openai", model, titles };
   }
 
-  const secondaryProviders = [
-    {
-      providerName: "deepseek",
-      url: "https://api.deepseek.com/chat/completions",
-      apiKey: process.env.DEEPSEEK_API_KEY,
-      model: process.env.DEEPSEEK_MODEL || "deepseek-chat",
-    },
-    {
-      providerName: "qwen-cloud",
-      url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
-      apiKey: process.env.QWEN_API_KEY,
-      model: process.env.QWEN_MODEL || "qwen-turbo",
-    },
-  ];
-
-  for (const cfg of secondaryProviders) {
-    if (!cfg.apiKey?.trim()) continue;
-    try {
-      const titles = await callOpenAiCompatibleFallback({ ...cfg, prompt });
-      if (titles.length > 0) {
-        return { provider: cfg.providerName, model: cfg.model, titles };
-      }
-    } catch {
-    }
-  }
-
-  throw new Error("Fine-tuned title endpoint is unavailable and all Cloud fallback providers failed.");
+  throw new Error("Fine-tuned Qwen title endpoint is unavailable and OpenAI fallback returned no titles.");
 }
 
 const TITLE_ANGLE_VARIANTS = [

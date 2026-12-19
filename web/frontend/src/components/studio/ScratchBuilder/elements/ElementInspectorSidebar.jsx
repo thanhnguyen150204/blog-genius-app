@@ -1,9 +1,13 @@
 import { useState, useRef } from "react";
 import "../scratchSidebar.scss";
 import { ProductPickerModal } from "./ProductPickerModal";
+import { CollectionPickerModal } from "./CollectionPickerModal";
+import { useI18n } from "../../../../i18n/I18nContext";
+import { translateInspectorText } from "../../../../utils/inspectorI18n";
 import {
   Text,
   Button,
+  ButtonGroup,
   Checkbox,
   Select,
   Tooltip,
@@ -32,6 +36,7 @@ import {
  * Reusable clean collapsible card component
  */
 function CollapsibleCard({ title, isOpen, onToggle, children }) {
+  const { locale } = useI18n();
   return (
     <div
       style={{
@@ -60,7 +65,7 @@ function CollapsibleCard({ title, isOpen, onToggle, children }) {
           color: "#111827",
         }}
       >
-        <span>{title}</span>
+        <span>{translateInspectorText(title, locale)}</span>
         <Icon
           source={isOpen ? ChevronUpIcon : ChevronDownIcon}
           tone="base"
@@ -80,6 +85,7 @@ function CollapsibleCard({ title, isOpen, onToggle, children }) {
  * ColorSwatchInput: Swatch button + uppercase Hex input + native color picker
  */
 function ColorSwatchInput({ label, value, onChange }) {
+  const { locale } = useI18n();
   const inputRef = useRef(null);
   const colorVal = value || "#000000";
 
@@ -95,7 +101,7 @@ function ColorSwatchInput({ label, value, onChange }) {
             marginBottom: "6px",
           }}
         >
-          {label}
+          {translateInspectorText(label, locale)}
         </label>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -113,7 +119,7 @@ function ColorSwatchInput({ label, value, onChange }) {
             padding: 0,
             boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.1)",
           }}
-          title="Pick color"
+          title={translateInspectorText("Pick color", locale)}
         />
         <input
           ref={inputRef}
@@ -148,11 +154,12 @@ function ColorSwatchInput({ label, value, onChange }) {
  * SliderSetting: Label with live value + range input
  */
 function SliderSetting({ label, value, min = 0, max = 100, step = 1, unit = "", onChange }) {
+  const { locale } = useI18n();
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
         <label style={{ fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-          {label}: {value}{unit}
+          {translateInspectorText(label, locale)}: {value}{unit}
         </label>
       </div>
       <input
@@ -176,11 +183,12 @@ function SliderSetting({ label, value, min = 0, max = 100, step = 1, unit = "", 
  * ToggleSwitch: Clean modern toggle switch
  */
 function ToggleSwitch({ label, checked, onChange }) {
+  const { locale } = useI18n();
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
       {label && (
         <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-          {label}
+          {translateInspectorText(label, locale)}
         </span>
       )}
       <button
@@ -220,36 +228,22 @@ function ToggleSwitch({ label, checked, onChange }) {
 }
 
 /**
- * SegmentedButtonGroup: Clean segmented buttons
+ * SegmentedButtonGroup: Native Shopify Polaris segmented ButtonGroup
  */
 function SegmentedButtonGroup({ options, value, onChange }) {
+  const { locale } = useI18n();
   return (
-    <div style={{ display: "flex", border: "1px solid #cbd5e1", borderRadius: "6px", overflow: "hidden" }}>
-      {options.map((opt, i) => {
-        const isSelected = value === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            style={{
-              flex: 1,
-              padding: "7px 6px",
-              border: "none",
-              borderLeft: i > 0 ? "1px solid #cbd5e1" : "none",
-              backgroundColor: isSelected ? "#ea580c18" : "#ffffff",
-              color: isSelected ? "#ea580c" : "#18181b",
-              fontWeight: isSelected ? 700 : 500,
-              fontSize: "12px",
-              cursor: "pointer",
-              transition: "all 0.12s ease",
-            }}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
+    <ButtonGroup variant="segmented" fullWidth>
+      {options.map((opt) => (
+        <Button
+          key={opt.value}
+          pressed={value === opt.value}
+          onClick={() => onChange(opt.value)}
+        >
+          {translateInspectorText(opt.label, locale)}
+        </Button>
+      ))}
+    </ButtonGroup>
   );
 }
 
@@ -259,6 +253,8 @@ function SegmentedButtonGroup({ options, value, onChange }) {
  */
 export function ElementInspectorSidebar({
   block,
+  postData = {},
+  blocks = [],
   onUpdateBlock,
   onBack,
   onDeleteBlock,
@@ -266,29 +262,113 @@ export function ElementInspectorSidebar({
   onOpenLibraryModal,
   onOpenAiImageModal,
 }) {
+  const { locale, isVi } = useI18n();
+  const tx = (s) => translateInspectorText(s, locale);
   const [selectedLanguage, setSelectedLanguage] = useState("en");
   const [isProductPickerOpen, setIsProductPickerOpen] = useState(false);
+  const [isCollectionPickerOpen, setIsCollectionPickerOpen] = useState(false);
   const [productPickerMode, setProductPickerMode] = useState("single");
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+  const [summaryGenError, setSummaryGenError] = useState("");
+
+  const handleGenerateSummary = async () => {
+    setIsGeneratingSummary(true);
+    setSummaryGenError("");
+    try {
+      const stripTags = (s = "") =>
+        String(s || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      const headings = (Array.isArray(blocks) ? blocks : [])
+        .filter((b) => b.type === "heading" && b.text?.trim())
+        .map((b) => ({ level: b.level || "h2", text: b.text.trim() }));
+      const bodyText = (Array.isArray(blocks) ? blocks : [])
+        .filter((b) => b.id !== block?.id && b.type !== "answer-block")
+        .map((b) => {
+          if (b.type === "heading" || b.type === "paragraph" || b.type === "quote") {
+            return stripTags(b.text || b.html || "");
+          }
+          if (b.type === "list" && Array.isArray(b.items)) {
+            return b.items.map((it) => stripTags(it)).join("; ");
+          }
+          if (b.type === "faq-accordion" && Array.isArray(b.items)) {
+            return b.items.map((f) => `${f.question} ${f.answer}`).join(" ");
+          }
+          return "";
+        })
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 4500);
+
+      const hasViText = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+        `${postData?.title || ""} ${bodyText.slice(0, 500)}`
+      );
+      const effectiveLanguage =
+        postData?.language || (hasViText ? "vi" : locale === "vi" ? "vi" : "en");
+
+      const res = await fetch("/api/ai/geo-fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ruleKey: "summaryBlock",
+          title: postData?.title || "",
+          keyword: postData?.keyword || "",
+          language: effectiveLanguage,
+          headings,
+          bodyText,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.data?.summary) {
+        throw new Error(data?.message || (isVi ? "Không thể tạo tóm tắt bằng AI" : "Failed to generate summary"));
+      }
+      const nextPatch = {
+        ...block,
+        text: String(data.data.summary).trim(),
+      };
+      const curTitle = String(block.title || "").trim();
+      if (
+        data.data.title &&
+        (!curTitle ||
+          (effectiveLanguage === "vi" && curTitle === "Direct Answer Summary"))
+      ) {
+        nextPatch.title = String(data.data.title).trim();
+      }
+      onUpdateBlock(nextPatch);
+    } catch (err) {
+      setSummaryGenError(
+        err?.message || (isVi ? "Lỗi kết nối AI, vui lòng thử lại." : "AI request failed, please retry.")
+      );
+    } finally {
+      setIsGeneratingSummary(false);
+    }
+  };
 
   const handleSelectProductForCard = (product) => {
+    const nextImages =
+      Array.isArray(product.images) && product.images.length > 0
+        ? product.images
+        : product.imageUrl
+        ? [product.imageUrl]
+        : [];
     onUpdateBlock({
       ...block,
-      title: product.title,
+      productId: product.id,
+      title: product.title || "",
       vendor: product.vendor || "",
-      subtitle: product.description || "High-performance store product",
+      subtitle: product.description || "",
       descriptionHtml: product.descriptionHtml || product.description || "",
-      price: product.price,
+      price: product.price || "",
       compareAtPrice: product.compareAtPrice || "",
-      imageUrl: product.imageUrl,
-      images: product.images || (product.imageUrl ? [product.imageUrl] : []),
-      variants: product.variants || [],
-      productHandle: product.handle,
+      imageUrl: product.imageUrl || nextImages[0] || "",
+      images: nextImages,
+      variants: Array.isArray(product.variants) ? product.variants : [],
+      productHandle: product.handle || "",
       badge: product.vendor || (product.inventory > 0 ? "In Stock" : "Out of Stock"),
     });
   };
 
   const handleSelectProductsForGrid = (chosenProducts) => {
     const formatted = chosenProducts.map((p) => ({
+      id: p.id,
       title: p.title,
       price: p.price,
       imageUrl: p.imageUrl,
@@ -297,6 +377,21 @@ export function ElementInspectorSidebar({
     onUpdateBlock({
       ...block,
       products: formatted,
+    });
+  };
+
+  const handleSelectCollectionForCard = (col) => {
+    onUpdateBlock({
+      ...block,
+      collectionId: col.id,
+      title: col.title,
+      handle: col.handle,
+      collectionHandle: col.handle,
+      subtitle: col.description || "",
+      description: col.description || "",
+      imageUrl: col.imageUrl || block.imageUrl || "",
+      productsCount: col.productsCount ?? 0,
+      url: col.handle ? `/collections/${col.handle}` : "/collections/all",
     });
   };
 
@@ -380,7 +475,7 @@ export function ElementInspectorSidebar({
           <div className="sb-translation-bar">
             <div className="sb-translation-bar__select">
               <Select
-                label="Language"
+                label={tx("Language")}
                 labelHidden
                 options={languages.map((l) => ({ label: l.label, value: l.code }))}
                 value={selectedLanguage}
@@ -388,11 +483,11 @@ export function ElementInspectorSidebar({
               />
             </div>
 
-            <Tooltip content="Translate element" preferredPosition="below">
+            <Tooltip content={tx("Translate element")} preferredPosition="below">
               <Button
                 icon={LanguageTranslateIcon}
                 variant="tertiary"
-                accessibilityLabel="Translate"
+                accessibilityLabel={tx("Translate")}
               />
             </Tooltip>
           </div>
@@ -416,7 +511,7 @@ export function ElementInspectorSidebar({
                   borderRadius: "6px",
                   color: "#18181b",
                 }}
-                aria-label="Back"
+                aria-label={tx("Back")}
               >
                 <Icon source={ChevronLeftIcon} tone="base" />
               </button>
@@ -427,24 +522,24 @@ export function ElementInspectorSidebar({
 
             <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
               {onDuplicateBlock && block.type !== "answer-block" && (
-                <Tooltip content="Duplicate section">
+                <Tooltip content={tx("Duplicate section")}>
                   <Button
                     size="micro"
                     variant="tertiary"
                     icon={DuplicateIcon}
                     onClick={onDuplicateBlock}
-                    accessibilityLabel="Duplicate"
+                    accessibilityLabel={tx("Duplicate")}
                   />
                 </Tooltip>
               )}
               {onDeleteBlock && (
-                <Tooltip content="Delete section">
+                <Tooltip content={tx("Delete section")}>
                   <Button
                     size="micro"
                     variant="tertiary"
                     icon={DeleteIcon}
                     onClick={onDeleteBlock}
-                    accessibilityLabel="Delete"
+                    accessibilityLabel={tx("Delete")}
                   />
                 </Tooltip>
               )}
@@ -471,7 +566,7 @@ export function ElementInspectorSidebar({
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Title
+                  {tx("Title")}
                 </label>
                 <input
                   type="text"
@@ -492,7 +587,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  HTML Tag
+                  {tx("HTML Tag")}
                 </label>
                 <select
                   value={(block.level || "h2").toUpperCase()}
@@ -519,13 +614,13 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Alignment
+                  {tx("Alignment")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "Left", value: "left" },
-                    { label: "Center", value: "center" },
-                    { label: "Right", value: "right" },
+                    { label: tx("Left"), value: "left" },
+                    { label: tx("Center"), value: "center" },
+                    { label: tx("Right"), value: "right" },
                   ]}
                   value={block.align || "left"}
                   onChange={(val) => onUpdateBlock({ ...block, align: val })}
@@ -533,7 +628,7 @@ export function ElementInspectorSidebar({
               </div>
 
               <ColorSwatchInput
-                label="Text color"
+                label={tx("Text color")}
                 value={block.textColor || "#000000"}
                 onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
               />
@@ -551,13 +646,13 @@ export function ElementInspectorSidebar({
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Alignment
+                  {tx("Alignment")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "Left", value: "left" },
-                    { label: "Center", value: "center" },
-                    { label: "Right", value: "right" },
+                    { label: tx("Left"), value: "left" },
+                    { label: tx("Center"), value: "center" },
+                    { label: tx("Right"), value: "right" },
                   ]}
                   value={block.align || "left"}
                   onChange={(val) => onUpdateBlock({ ...block, align: val })}
@@ -566,7 +661,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Font size treatment
+                  {tx("Font size treatment")}
                 </label>
                 <select
                   value={block.fontSizeTreatment || "standard"}
@@ -582,15 +677,15 @@ export function ElementInspectorSidebar({
                     fontWeight: 500,
                   }}
                 >
-                  <option value="compact">Compact (13.5px)</option>
-                  <option value="standard">Standard (15.5px)</option>
-                  <option value="large">Large (17px)</option>
-                  <option value="featured">Featured Lead (20px)</option>
+                  <option value="compact">{tx("Compact (13.5px)")}</option>
+                  <option value="standard">{tx("Standard (15.5px)")}</option>
+                  <option value="large">{tx("Large (17px)")}</option>
+                  <option value="featured">{tx("Featured Lead (20px)")}</option>
                 </select>
               </div>
 
               <ColorSwatchInput
-                label="Text color"
+                label={tx("Text color")}
                 value={block.textColor || "#374151"}
                 onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
               />
@@ -609,7 +704,7 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Row count
+                    {tx("Row count")}
                   </label>
                   <input
                     type="number"
@@ -623,7 +718,7 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Column count
+                    {tx("Column count")}
                   </label>
                   <input
                     type="number"
@@ -637,21 +732,21 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Border style
+                    {tx("Border style")}
                   </label>
                   <select
                     value={block.borderStyle || "Solid"}
                     onChange={(e) => onUpdateBlock({ ...block, borderStyle: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="None">None</option>
-                    <option value="Solid">Solid</option>
-                    <option value="Dashed">Dashed</option>
+                    <option value="None">{tx("None")}</option>
+                    <option value="Solid">{tx("Solid")}</option>
+                    <option value="Dashed">{tx("Dashed")}</option>
                   </select>
                 </div>
 
                 <SliderSetting
-                  label="Cell padding"
+                  label={tx("Cell padding")}
                   value={block.cellPadding !== undefined ? block.cellPadding : 8}
                   min={2}
                   max={24}
@@ -668,10 +763,10 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
                 <div>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Header</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Header")}</span>
                   <div style={{ marginTop: "6px" }}>
                     <Checkbox
-                      label="Transparent background"
+                      label={tx("Transparent background")}
                       checked={Boolean(block.headerTransparent)}
                       onChange={(val) => onUpdateBlock({ ...block, headerTransparent: val })}
                     />
@@ -679,7 +774,7 @@ export function ElementInspectorSidebar({
                   {!block.headerTransparent && (
                     <div style={{ marginTop: "8px" }}>
                       <ColorSwatchInput
-                        label="Background color"
+                        label={tx("Background color")}
                         value={block.headerBg || "#F8FAFC"}
                         onChange={(hex) => onUpdateBlock({ ...block, headerBg: hex })}
                       />
@@ -687,7 +782,7 @@ export function ElementInspectorSidebar({
                   )}
                   <div style={{ marginTop: "8px" }}>
                     <ColorSwatchInput
-                      label="Text color"
+                      label={tx("Text color")}
                       value={block.headerText || "#000000"}
                       onChange={(hex) => onUpdateBlock({ ...block, headerText: hex })}
                     />
@@ -695,10 +790,10 @@ export function ElementInspectorSidebar({
                 </div>
 
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Body</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Body")}</span>
                   <div style={{ marginTop: "6px" }}>
                     <Checkbox
-                      label="Transparent background"
+                      label={tx("Transparent background")}
                       checked={Boolean(block.bodyTransparent)}
                       onChange={(val) => onUpdateBlock({ ...block, bodyTransparent: val })}
                     />
@@ -706,7 +801,7 @@ export function ElementInspectorSidebar({
                   {!block.bodyTransparent && (
                     <div style={{ marginTop: "8px" }}>
                       <ColorSwatchInput
-                        label="Background color"
+                        label={tx("Background color")}
                         value={block.bodyBg || "#FFFFFF"}
                         onChange={(hex) => onUpdateBlock({ ...block, bodyBg: hex })}
                       />
@@ -714,7 +809,7 @@ export function ElementInspectorSidebar({
                   )}
                   <div style={{ marginTop: "8px" }}>
                     <ColorSwatchInput
-                      label="Text color"
+                      label={tx("Text color")}
                       value={block.bodyText || "#374151"}
                       onChange={(hex) => onUpdateBlock({ ...block, bodyText: hex })}
                     />
@@ -734,12 +829,12 @@ export function ElementInspectorSidebar({
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-                List style
+                {tx("List style")}
               </label>
               <SegmentedButtonGroup
                 options={[
-                  { label: "Bullet", value: "bullet" },
-                  { label: "Numbered", value: "numbered" },
+                  { label: tx("Bullet"), value: "bullet" },
+                  { label: tx("Numbered"), value: "numbered" },
                 ]}
                 value={block.style || "bullet"}
                 onChange={(val) => onUpdateBlock({ ...block, style: val })}
@@ -761,37 +856,37 @@ export function ElementInspectorSidebar({
                   icon={UploadIcon}
                   onClick={() => onOpenLibraryModal && onOpenLibraryModal()}
                 >
-                  Upload
+                  {tx("Upload")}
                 </Button>
                 <Button
                   icon={MagicIcon}
                   onClick={() => onOpenAiImageModal && onOpenAiImageModal()}
                 >
-                  AI Image
+                  {tx("AI Image")}
                 </Button>
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Image Alt
+                  {tx("Image Alt")}
                 </label>
                 <input
                   type="text"
                   value={block.imageAlt || ""}
                   onChange={(e) => onUpdateBlock({ ...block, imageAlt: e.target.value })}
-                  placeholder="Alt text for SEO..."
+                  placeholder={tx("Alt text for SEO...")}
                   style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                 />
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Image position
+                  {tx("Image position")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "Image Left", value: "left" },
-                    { label: "Image Right", value: "right" },
+                    { label: tx("Image Left"), value: "left" },
+                    { label: tx("Image Right"), value: "right" },
                   ]}
                   value={block.imagePosition || "left"}
                   onChange={(val) => onUpdateBlock({ ...block, imagePosition: val })}
@@ -800,13 +895,13 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Vertical align
+                  {tx("Vertical align")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "Top", value: "top" },
-                    { label: "Middle", value: "middle" },
-                    { label: "Bottom", value: "bottom" },
+                    { label: tx("Top"), value: "top" },
+                    { label: tx("Middle"), value: "middle" },
+                    { label: tx("Bottom"), value: "bottom" },
                   ]}
                   value={block.verticalAlign || "middle"}
                   onChange={(val) => onUpdateBlock({ ...block, verticalAlign: val })}
@@ -828,7 +923,7 @@ export function ElementInspectorSidebar({
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Image url
+                  {tx("Image url")}
                 </label>
                 <input
                   type="text"
@@ -841,25 +936,25 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Image alt
+                  {tx("Image alt")}
                 </label>
                 <input
                   type="text"
                   value={block.alt || block.imageAlt || ""}
                   onChange={(e) => onUpdateBlock({ ...block, alt: e.target.value, imageAlt: e.target.value })}
-                  placeholder="Describe image..."
+                  placeholder={tx("Describe image...")}
                   style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                 />
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Image size scope
+                  {tx("Image size scope")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "All devices", value: "all" },
-                    { label: "Per device", value: "per-device" },
+                    { label: tx("All devices"), value: "all" },
+                    { label: tx("Per device"), value: "per-device" },
                   ]}
                   value={block.sizeScope || "all"}
                   onChange={(val) => onUpdateBlock({ ...block, sizeScope: val })}
@@ -868,7 +963,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Same size for all devices
+                  {tx("Same size for all devices")}
                 </label>
                 <select
                   value={block.sameSize || "Full width (100%)"}
@@ -876,17 +971,17 @@ export function ElementInspectorSidebar({
                   style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                 >
                   <option value="Full width (100%)">Full width (100%)</option>
-                  <option value="Custom">Custom</option>
+                  <option value="Custom">{tx("Custom")}</option>
                   <option value="Small">Small (25%)</option>
                   <option value="Medium">Medium (50%)</option>
                   <option value="Large">Large (75%)</option>
-                  <option value="Original">Original size</option>
+                  <option value="Original">{tx("Original size")}</option>
                 </select>
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Link
+                  {tx("Link")}
                 </label>
                 <input
                   type="text"
@@ -898,20 +993,20 @@ export function ElementInspectorSidebar({
               </div>
 
               <ToggleSwitch
-                label="Open link in new tab"
+                label={tx("Open link in new tab")}
                 checked={Boolean(block.openInNewTab)}
                 onChange={(val) => onUpdateBlock({ ...block, openInNewTab: val })}
               />
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Alignment
+                  {tx("Alignment")}
                 </label>
                 <SegmentedButtonGroup
                   options={[
-                    { label: "Left", value: "left" },
-                    { label: "Center", value: "center" },
-                    { label: "Right", value: "right" },
+                    { label: tx("Left"), value: "left" },
+                    { label: tx("Center"), value: "center" },
+                    { label: tx("Right"), value: "right" },
                   ]}
                   value={block.align || "center"}
                   onChange={(val) => onUpdateBlock({ ...block, align: val })}
@@ -920,36 +1015,36 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Object fit
+                  {tx("Object fit")}
                 </label>
                 <select
                   value={block.objectFit || "Cover"}
                   onChange={(e) => onUpdateBlock({ ...block, objectFit: e.target.value })}
                   style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                 >
-                  <option value="Cover">Cover</option>
-                  <option value="Contain">Contain</option>
-                  <option value="Fill">Fill</option>
-                  <option value="None">None</option>
-                  <option value="Scale-down">Scale-down</option>
+                  <option value="Cover">{tx("Cover")}</option>
+                  <option value="Contain">{tx("Contain")}</option>
+                  <option value="Fill">{tx("Fill")}</option>
+                  <option value="None">{tx("None")}</option>
+                  <option value="Scale-down">{tx("Scale-down")}</option>
                 </select>
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Object position
+                  {tx("Object position")}
                 </label>
                 <select
                   value={block.objectPosition || "Unset"}
                   onChange={(e) => onUpdateBlock({ ...block, objectPosition: e.target.value })}
                   style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                 >
-                  <option value="Unset">Unset</option>
-                  <option value="Center">Center</option>
-                  <option value="Top">Top</option>
-                  <option value="Bottom">Bottom</option>
-                  <option value="Left">Left</option>
-                  <option value="Right">Right</option>
+                  <option value="Unset">{tx("Unset")}</option>
+                  <option value="Center">{tx("Center")}</option>
+                  <option value="Top">{tx("Top")}</option>
+                  <option value="Bottom">{tx("Bottom")}</option>
+                  <option value="Left">{tx("Left")}</option>
+                  <option value="Right">{tx("Right")}</option>
                 </select>
               </div>
             </div>
@@ -967,23 +1062,23 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Layout Style
+                    {tx("Layout Style")}
                   </label>
                   <select
                     value={block.layoutStyle || "Grid"}
                     onChange={(e) => onUpdateBlock({ ...block, layoutStyle: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Grid">Grid</option>
-                    <option value="Masonry">Masonry</option>
-                    <option value="Carousel">Carousel</option>
+                    <option value="Grid">{tx("Grid")}</option>
+                    <option value="Masonry">{tx("Masonry")}</option>
+                    <option value="Carousel">{tx("Carousel")}</option>
                   </select>
                 </div>
 
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                     <label style={{ fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-                      Images in a row
+                      {tx("Images in a row")}
                     </label>
                     <div style={{ display: "flex", gap: "4px" }}>
                       <Icon source={DesktopIcon} tone="base" />
@@ -991,9 +1086,9 @@ export function ElementInspectorSidebar({
                   </div>
                   <SegmentedButtonGroup
                     options={[
-                      { label: "2 Columns", value: 2 },
-                      { label: "3 Columns", value: 3 },
-                      { label: "4 Columns", value: 4 },
+                      { label: tx("2 Columns"), value: 2 },
+                      { label: tx("3 Columns"), value: 3 },
+                      { label: tx("4 Columns"), value: 4 },
                     ]}
                     value={block.columns || 3}
                     onChange={(val) => onUpdateBlock({ ...block, columns: val })}
@@ -1002,18 +1097,18 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Aspect Ratio
+                    {tx("Aspect Ratio")}
                   </label>
                   <select
                     value={block.aspectRatio || "Square (1:1)"}
                     onChange={(e) => onUpdateBlock({ ...block, aspectRatio: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Square (1:1)">Square (1:1)</option>
-                    <option value="Standard (4:3)">Standard (4:3)</option>
-                    <option value="Widescreen (16:9)">Widescreen (16:9)</option>
-                    <option value="Portrait (3:4)">Portrait (3:4)</option>
-                    <option value="Original">Original</option>
+                    <option value="Square (1:1)">{tx("Square (1:1)")}</option>
+                    <option value="Standard (4:3)">{tx("Standard (4:3)")}</option>
+                    <option value="Widescreen (16:9)">{tx("Widescreen (16:9)")}</option>
+                    <option value="Portrait (3:4)">{tx("Portrait (3:4)")}</option>
+                    <option value="Original">{tx("Original")}</option>
                   </select>
                 </div>
               </div>
@@ -1030,18 +1125,18 @@ export function ElementInspectorSidebar({
                     icon={ImageIcon}
                     onClick={() => onOpenLibraryModal && onOpenLibraryModal()}
                   >
-                    Select from library
+                    {tx("Select from library")}
                   </Button>
                   <Button
                     icon={MagicIcon}
                     onClick={() => onOpenAiImageModal && onOpenAiImageModal()}
                   >
-                    Generate with AI
+                    {tx("Generate with AI")}
                   </Button>
                 </div>
 
                 <ToggleSwitch
-                  label="Caption"
+                  label={tx("Caption")}
                   checked={Boolean(block.showCaption)}
                   onChange={(val) => onUpdateBlock({ ...block, showCaption: val })}
                 />
@@ -1050,62 +1145,127 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* FAQ Accordion (Matches media_1794761613259_0088e612.png) */}
-        {(block.type === "faq-accordion" || block.type === "faq") && (
-          <CollapsibleCard
-            title="Content"
-            isOpen={openSections.content !== false}
-            onToggle={() => toggleSection("content")}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                  <label style={{ fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-                    Question
-                  </label>
-                  <span style={{ fontSize: "12px", color: "#2563eb", fontWeight: 500 }}>
-                    Edit on canvas
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  value={block.question || (block.items && block.items[0]?.question) || ""}
-                  onChange={(e) => {
-                    const q = e.target.value;
-                    const items = block.items ? [...block.items] : [{ question: q, answer: block.answer || "" }];
-                    if (items[0]) items[0].question = q;
-                    onUpdateBlock({ ...block, question: q, items });
-                  }}
-                  placeholder="Enter question..."
-                  style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
-                />
-              </div>
+        {/* FAQ Accordion — renders & edits ALL block.items synced with Canvas */}
+        {(block.type === "faq-accordion" || block.type === "faq") && (() => {
+          const faqItems =
+            Array.isArray(block.items) && block.items.length > 0
+              ? block.items
+              : [{ question: block.question || "", answer: block.answer || "" }];
 
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                  <label style={{ fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
-                    Answer
-                  </label>
+          const updateFaqItem = (idx, field, val) => {
+            const nextItems = faqItems.map((it, i) =>
+              i === idx ? { ...it, [field]: val } : it
+            );
+            onUpdateBlock({
+              ...block,
+              items: nextItems,
+              question: nextItems[0]?.question || "",
+              answer: nextItems[0]?.answer || "",
+            });
+          };
+
+          const addFaqItem = () => {
+            const nextItems = [
+              ...faqItems,
+              { question: "", answer: "" },
+            ];
+            onUpdateBlock({
+              ...block,
+              items: nextItems,
+            });
+          };
+
+          const removeFaqItem = (idx) => {
+            if (faqItems.length <= 1) return;
+            const nextItems = faqItems.filter((_, i) => i !== idx);
+            onUpdateBlock({
+              ...block,
+              items: nextItems,
+              question: nextItems[0]?.question || "",
+              answer: nextItems[0]?.answer || "",
+            });
+          };
+
+          return (
+            <CollapsibleCard
+              title="Content"
+              isOpen={openSections.content !== false}
+              onToggle={() => toggleSection("content")}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: "12px", color: "#6b7280", fontWeight: 500 }}>
+                    {isVi ? `${faqItems.length} câu hỏi` : `${faqItems.length} item(s)`}
+                  </span>
                   <span style={{ fontSize: "12px", color: "#2563eb", fontWeight: 500 }}>
-                    Edit on canvas
+                    {tx("Edit on canvas")}
                   </span>
                 </div>
-                <textarea
-                  rows={4}
-                  value={block.answer || (block.items && block.items[0]?.answer) || ""}
-                  onChange={(e) => {
-                    const a = e.target.value;
-                    const items = block.items ? [...block.items] : [{ question: block.question || "", answer: a }];
-                    if (items[0]) items[0].answer = a;
-                    onUpdateBlock({ ...block, answer: a, items });
-                  }}
-                  placeholder="Enter answer..."
-                  style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", fontSize: "13px" }}
-                />
+
+                {faqItems.map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "8px",
+                      padding: "10px",
+                      borderRadius: "8px",
+                      border: "1px solid #e5e7eb",
+                      backgroundColor: "#f9fafb",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#111827" }}>
+                        {isVi ? `Câu ${idx + 1}` : `FAQ #${idx + 1}`}
+                      </span>
+                      {faqItems.length > 1 && (
+                        <Button
+                          size="micro"
+                          variant="plain"
+                          tone="critical"
+                          icon={DeleteIcon}
+                          accessibilityLabel={tx("Delete")}
+                          onClick={() => removeFaqItem(idx)}
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
+                        {tx("Question")}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.question || ""}
+                        onChange={(e) => updateFaqItem(idx, "question", e.target.value)}
+                        placeholder={tx("Enter question...")}
+                        style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", backgroundColor: "#ffffff", boxSizing: "border-box" }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
+                        {tx("Answer")}
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={item.answer || ""}
+                        onChange={(e) => updateFaqItem(idx, "answer", e.target.value)}
+                        placeholder={tx("Enter answer...")}
+                        style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", backgroundColor: "#ffffff", fontSize: "13px", fontFamily: "inherit", lineHeight: 1.45, boxSizing: "border-box", resize: "vertical" }}
+                      />
+                    </div>
+                  </div>
+                ))}
+
+                <Button fullWidth onClick={addFaqItem}>
+                  {isVi ? "+ Thêm câu hỏi FAQ" : "+ Add FAQ item"}
+                </Button>
               </div>
-            </div>
-          </CollapsibleCard>
-        )}
+            </CollapsibleCard>
+          );
+        })()}
 
         {/* Video */}
         {block.type === "video" && (
@@ -1117,7 +1277,7 @@ export function ElementInspectorSidebar({
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Video URL (YouTube or MP4)
+                  {tx("Video URL (YouTube or MP4)")}
                 </label>
                 <input
                   type="text"
@@ -1130,7 +1290,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Cover Image URL
+                  {tx("Cover Image URL")}
                 </label>
                 <input
                   type="text"
@@ -1143,7 +1303,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Title
+                  {tx("Title")}
                 </label>
                 <input
                   type="text"
@@ -1154,13 +1314,13 @@ export function ElementInspectorSidebar({
               </div>
 
               <ToggleSwitch
-                label="Autoplay"
+                label={tx("Autoplay")}
                 checked={Boolean(block.autoplay)}
                 onChange={(val) => onUpdateBlock({ ...block, autoplay: val })}
               />
 
               <ToggleSwitch
-                label="Mute audio"
+                label={tx("Mute audio")}
                 checked={Boolean(block.mute)}
                 onChange={(val) => onUpdateBlock({ ...block, mute: val })}
               />
@@ -1186,7 +1346,7 @@ export function ElementInspectorSidebar({
                     setIsProductPickerOpen(true);
                   }}
                 >
-                  {block.title ? "Change product" : "Select product"}
+                  {block.title ? tx("Change product") : tx("Select product")}
                 </Button>
                 {block.title && (
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px", background: "#f8fafc", borderRadius: "6px", border: "1px solid #e2e8f0" }}>
@@ -1213,27 +1373,27 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <p style={{ fontSize: "12px", color: "#4b5563", margin: 0 }}>
-                  Select a specific variant or custom image to display instead of the default product image.
+                  {tx("Select a specific variant or custom image to display instead of the default product image.")}
                 </p>
                 <Button icon={ImageIcon} onClick={() => onOpenLibraryModal && onOpenLibraryModal()}>
-                  Select from library
+                  {tx("Select from library")}
                 </Button>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "4px" }}>
                   <Checkbox
-                    label="Show product description"
+                    label={tx("Show product description")}
                     checked={block.showDescription !== false}
                     onChange={(val) => onUpdateBlock({ ...block, showDescription: val })}
                   />
                   <Checkbox
-                    label="Show variant selector"
-                    helpText="Display variant dropdown if product has multiple variants"
+                    label={tx("Show variant selector")}
+                    helpText={tx("Display variant dropdown if product has multiple variants")}
                     checked={block.showVariantSelector !== false}
                     onChange={(val) => onUpdateBlock({ ...block, showVariantSelector: val })}
                   />
                   <Checkbox
-                    label="Show quantity selector"
-                    helpText="Uncheck to hide the - 1 + quantity selector"
+                    label={tx("Show quantity selector")}
+                    helpText={tx("Uncheck to hide the - 1 + quantity selector")}
                     checked={block.showQuantitySelector !== false}
                     onChange={(val) => onUpdateBlock({ ...block, showQuantitySelector: val })}
                   />
@@ -1241,24 +1401,24 @@ export function ElementInspectorSidebar({
 
                 <div style={{ marginTop: "6px" }}>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Add to Cart action
+                    {tx("Add to Cart action")}
                   </label>
                   <select
                     value={block.cartAction || "Open Cart Drawer"}
                     onChange={(e) => onUpdateBlock({ ...block, cartAction: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Open Cart Drawer">Open Cart Drawer</option>
-                    <option value="Redirect to Cart page">Redirect to Cart page</option>
-                    <option value="Instant Checkout">Instant Checkout</option>
+                    <option value="Open Cart Drawer">{tx("Open Cart Drawer")}</option>
+                    <option value="Redirect to Cart page">{tx("Redirect to Cart page")}</option>
+                    <option value="Instant Checkout">{tx("Instant Checkout")}</option>
                   </select>
                   <p style={{ fontSize: "11.5px", color: "#6b7280", margin: "4px 0 0 0" }}>
-                    If Cart Drawer is selected but the theme has no drawer, it will automatically fallback to the Cart page.
+                    {tx("If Cart Drawer is selected but the theme has no drawer, it will automatically fallback to the Cart page.")}
                   </p>
                 </div>
 
                 <Checkbox
-                  label="Transparent background"
+                  label={tx("Transparent background")}
                   checked={Boolean(block.transparentBg)}
                   onChange={(val) => onUpdateBlock({ ...block, transparentBg: val })}
                 />
@@ -1273,7 +1433,7 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Add to Cart label
+                    {tx("Add to Cart label")}
                   </label>
                   <input
                     type="text"
@@ -1284,13 +1444,13 @@ export function ElementInspectorSidebar({
                 </div>
 
                 <ColorSwatchInput
-                  label="Add to cart Background color"
+                  label={tx("Add to cart Background color")}
                   value={block.buttonBg || "#111827"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonBg: hex })}
                 />
 
                 <ColorSwatchInput
-                  label="Add to cart Text color"
+                  label={tx("Add to cart Text color")}
                   value={block.buttonTextColor || "#FFFFFF"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonTextColor: hex })}
                 />
@@ -1307,9 +1467,59 @@ export function ElementInspectorSidebar({
               isOpen={openSections.collectionSource !== false}
               onToggle={() => toggleSection("collectionSource")}
             >
-              <Button fullWidth onClick={() => alert("Select collection from Shopify store")}>
-                Select collection
-              </Button>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <Button fullWidth onClick={() => setIsCollectionPickerOpen(true)}>
+                  {block.collectionId || block.collectionHandle
+                    ? tx("Change collection")
+                    : tx("Select collection")}
+                </Button>
+                {(block.collectionId || block.collectionHandle) && block.title && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "1px solid #e5e7eb",
+                      backgroundColor: "#f9fafb",
+                    }}
+                  >
+                    {block.imageUrl && (
+                      <img
+                        src={block.imageUrl}
+                        alt={block.title}
+                        style={{
+                          width: "40px",
+                          height: "40px",
+                          borderRadius: "6px",
+                          objectFit: "cover",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: "12.5px",
+                          fontWeight: 600,
+                          color: "#111827",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {block.title}
+                      </div>
+                      <div style={{ fontSize: "11.5px", color: "#6b7280" }}>
+                        {isVi
+                          ? `${block.productsCount || 0} sản phẩm`
+                          : `${block.productsCount || 0} product(s)`}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </CollapsibleCard>
 
             <CollapsibleCard
@@ -1324,16 +1534,16 @@ export function ElementInspectorSidebar({
                     icon={MagicIcon}
                     onClick={() => onOpenAiImageModal && onOpenAiImageModal()}
                   >
-                    Generate with AI
+                    {tx("Generate with AI")}
                   </Button>
                 </div>
 
                 <div style={{ display: "flex", gap: "8px" }}>
                   <Button fullWidth icon={UploadIcon} onClick={() => onOpenLibraryModal && onOpenLibraryModal()}>
-                    Upload file
+                    {tx("Upload file")}
                   </Button>
                   <Button fullWidth icon={ImageIcon} onClick={() => onOpenLibraryModal && onOpenLibraryModal()}>
-                    Select from library
+                    {tx("Select from library")}
                   </Button>
                 </div>
 
@@ -1349,22 +1559,22 @@ export function ElementInspectorSidebar({
                       placeholder="https://example.com/image.jpg"
                       style={{ flex: 1, padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", fontSize: "12.5px" }}
                     />
-                    <Button size="slim">Save</Button>
+                    <Button size="slim">{tx("Save")}</Button>
                   </div>
                 </div>
 
                 <div style={{ marginTop: "4px" }}>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Layout
+                    {tx("Layout")}
                   </label>
                   <select
                     value={block.layout || "Side by Side"}
                     onChange={(e) => onUpdateBlock({ ...block, layout: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Side by Side">Side by Side</option>
-                    <option value="Card Overlay">Card Overlay</option>
-                    <option value="Image Top">Image Top</option>
+                    <option value="Side by Side">{tx("Side by Side")}</option>
+                    <option value="Card Overlay">{tx("Card Overlay")}</option>
+                    <option value="Image Top">{tx("Image Top")}</option>
                   </select>
                 </div>
               </div>
@@ -1377,7 +1587,7 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <SliderSetting
-                  label="Image Width"
+                  label={tx("Image Width")}
                   value={block.imageWidth || 50}
                   min={20}
                   max={80}
@@ -1387,22 +1597,22 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Image Ratio
+                    {tx("Image Ratio")}
                   </label>
                   <select
                     value={block.imageRatio || "Standard 4:3"}
                     onChange={(e) => onUpdateBlock({ ...block, imageRatio: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Standard 4:3">Standard 4:3</option>
-                    <option value="Square 1:1">Square 1:1</option>
-                    <option value="Widescreen 16:9">Widescreen 16:9</option>
-                    <option value="Original">Original</option>
+                    <option value="Standard 4:3">{tx("Standard 4:3")}</option>
+                    <option value="Square 1:1">{tx("Square 1:1")}</option>
+                    <option value="Widescreen 16:9">{tx("Widescreen 16:9")}</option>
+                    <option value="Original">{tx("Original")}</option>
                   </select>
                 </div>
 
                 <SliderSetting
-                  label="Image Corner Radius"
+                  label={tx("Image Corner Radius")}
                   value={block.imageRadius !== undefined ? block.imageRadius : 8}
                   min={0}
                   max={30}
@@ -1419,7 +1629,7 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <SliderSetting
-                  label="Title Font Size"
+                  label={tx("Title Font Size")}
                   value={block.titleSize || 24}
                   min={16}
                   max={40}
@@ -1428,13 +1638,13 @@ export function ElementInspectorSidebar({
                 />
 
                 <ColorSwatchInput
-                  label="Title Color"
+                  label={tx("Title Color")}
                   value={block.titleColor || "#000000"}
                   onChange={(hex) => onUpdateBlock({ ...block, titleColor: hex })}
                 />
 
                 <Checkbox
-                  label="Show Description"
+                  label={tx("Show Description")}
                   checked={block.showDescription !== false}
                   onChange={(val) => onUpdateBlock({ ...block, showDescription: val })}
                 />
@@ -1442,7 +1652,7 @@ export function ElementInspectorSidebar({
                 {block.showDescription !== false && (
                   <>
                     <SliderSetting
-                      label="Description Font Size"
+                      label={tx("Description Font Size")}
                       value={block.descSize || 14}
                       min={11}
                       max={20}
@@ -1451,7 +1661,7 @@ export function ElementInspectorSidebar({
                     />
 
                     <ColorSwatchInput
-                      label="Description Color"
+                      label={tx("Description Color")}
                       value={block.descColor || "#555555"}
                       onChange={(hex) => onUpdateBlock({ ...block, descColor: hex })}
                     />
@@ -1460,13 +1670,13 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Content Alignment
+                    {tx("Content Alignment")}
                   </label>
                   <SegmentedButtonGroup
                     options={[
-                      { label: "Left", value: "left" },
-                      { label: "Center", value: "center" },
-                      { label: "Right", value: "right" },
+                      { label: tx("Left"), value: "left" },
+                      { label: tx("Center"), value: "center" },
+                      { label: tx("Right"), value: "right" },
                     ]}
                     value={block.align || "left"}
                     onChange={(val) => onUpdateBlock({ ...block, align: val })}
@@ -1483,7 +1693,7 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Button Label
+                    {tx("Button Label")}
                   </label>
                   <input
                     type="text"
@@ -1494,19 +1704,19 @@ export function ElementInspectorSidebar({
                 </div>
 
                 <ColorSwatchInput
-                  label="Button Background"
+                  label={tx("Button Background")}
                   value={block.buttonBg || "#000000"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonBg: hex })}
                 />
 
                 <ColorSwatchInput
-                  label="Button Text Color"
+                  label={tx("Button Text Color")}
                   value={block.buttonTextColor || "#FFFFFF"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonTextColor: hex })}
                 />
 
                 <SliderSetting
-                  label="Button Corner Radius"
+                  label={tx("Button Corner Radius")}
                   value={block.buttonRadius !== undefined ? block.buttonRadius : 6}
                   min={0}
                   max={30}
@@ -1516,12 +1726,12 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Button Width
+                    {tx("Button Width")}
                   </label>
                   <SegmentedButtonGroup
                     options={[
-                      { label: "Auto", value: "auto" },
-                      { label: "Full", value: "full" },
+                      { label: tx("Auto"), value: "auto" },
+                      { label: tx("Full"), value: "full" },
                     ]}
                     value={block.buttonWidth || "auto"}
                     onChange={(val) => onUpdateBlock({ ...block, buttonWidth: val })}
@@ -1537,7 +1747,7 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <SliderSetting
-                  label="Card Radius"
+                  label={tx("Card Radius")}
                   value={block.cardRadius !== undefined ? block.cardRadius : 12}
                   min={0}
                   max={30}
@@ -1546,7 +1756,7 @@ export function ElementInspectorSidebar({
                 />
 
                 <Checkbox
-                  label="Transparent Background"
+                  label={tx("Transparent Background")}
                   checked={Boolean(block.transparentBg)}
                   onChange={(val) => onUpdateBlock({ ...block, transparentBg: val })}
                 />
@@ -1571,7 +1781,7 @@ export function ElementInspectorSidebar({
             >
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Title
+                  {tx("Title")}
                 </label>
                 <input
                   type="text"
@@ -1583,7 +1793,7 @@ export function ElementInspectorSidebar({
 
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Link from Title
+                  {tx("Link from Title")}
                 </label>
                 <input
                   type="text"
@@ -1595,13 +1805,13 @@ export function ElementInspectorSidebar({
               </div>
 
               <ToggleSwitch
-                label="Open link in new tab"
+                label={tx("Open link in new tab")}
                 checked={Boolean(block.openInNewTab)}
                 onChange={(val) => onUpdateBlock({ ...block, openInNewTab: val })}
               />
 
               <ColorSwatchInput
-                label="Title color"
+                label={tx("Title color")}
                 value={block.titleColor || "#000000"}
                 onChange={(hex) => onUpdateBlock({ ...block, titleColor: hex })}
               />
@@ -1621,7 +1831,7 @@ export function ElementInspectorSidebar({
                       checked={block.sourceMode !== "manual"}
                       onChange={() => onUpdateBlock({ ...block, sourceMode: "auto" })}
                     />
-                    <span>Auto select by filters</span>
+                    <span>{tx("Auto select by filters")}</span>
                   </label>
 
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", color: "#18181b", cursor: "pointer" }}>
@@ -1632,9 +1842,9 @@ export function ElementInspectorSidebar({
                       onChange={() => onUpdateBlock({ ...block, sourceMode: "manual" })}
                     />
                     <div>
-                      <div>Manually select products</div>
+                      <div>{tx("Manually select products")}</div>
                       <div style={{ fontSize: "11.5px", color: "#6b7280" }}>
-                        Manually select products from the list.
+                        {tx("Manually select products from the list.")}
                       </div>
                     </div>
                   </label>
@@ -1646,12 +1856,12 @@ export function ElementInspectorSidebar({
                       setIsProductPickerOpen(true);
                     }}
                   >
-                    Select products {block.products?.length > 0 ? `(${block.products.length})` : ""}
+                    {tx("Select products")} {block.products?.length > 0 ? `(${block.products.length})` : ""}
                   </Button>
                 </div>
 
                 <SliderSetting
-                  label="Maximum number of products to show"
+                  label={tx("Maximum number of products to show")}
                   value={block.limit || 4}
                   min={2}
                   max={12}
@@ -1661,17 +1871,17 @@ export function ElementInspectorSidebar({
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   <Checkbox
-                    label="Show product price"
+                    label={tx("Show product price")}
                     checked={block.showPrice !== false}
                     onChange={(val) => onUpdateBlock({ ...block, showPrice: val })}
                   />
                   <Checkbox
-                    label="Transparent background"
+                    label={tx("Transparent background")}
                     checked={Boolean(block.transparentBg)}
                     onChange={(val) => onUpdateBlock({ ...block, transparentBg: val })}
                   />
                   <Checkbox
-                    label="Show button on hover"
+                    label={tx("Show button on hover")}
                     checked={Boolean(block.showButtonOnHover)}
                     onChange={(val) => onUpdateBlock({ ...block, showButtonOnHover: val })}
                   />
@@ -1679,7 +1889,7 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Button label
+                    {tx("Button label")}
                   </label>
                   <input
                     type="text"
@@ -1690,19 +1900,19 @@ export function ElementInspectorSidebar({
                 </div>
 
                 <ColorSwatchInput
-                  label="Button Background Color"
+                  label={tx("Button Background Color")}
                   value={block.buttonBg || "#000000"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonBg: hex })}
                 />
 
                 <ColorSwatchInput
-                  label="Button Text Color"
+                  label={tx("Button Text Color")}
                   value={block.buttonTextColor || "#FFFFFF"}
                   onChange={(hex) => onUpdateBlock({ ...block, buttonTextColor: hex })}
                 />
 
                 <SliderSetting
-                  label="Button Corner Radius"
+                  label={tx("Button Corner Radius")}
                   value={block.buttonRadius !== undefined ? block.buttonRadius : 4}
                   min={0}
                   max={30}
@@ -1712,28 +1922,28 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Hover Animation
+                    {tx("Hover Animation")}
                   </label>
                   <select
                     value={block.hoverAnimation || "Slide Up"}
                     onChange={(e) => onUpdateBlock({ ...block, hoverAnimation: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Slide Up">Slide Up</option>
-                    <option value="Fade In">Fade In</option>
-                    <option value="Zoom">Zoom</option>
-                    <option value="None">None</option>
+                    <option value="Slide Up">{tx("Slide Up")}</option>
+                    <option value="Fade In">{tx("Fade In")}</option>
+                    <option value="Zoom">{tx("Zoom")}</option>
+                    <option value="None">{tx("None")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Content Alignment
+                    {tx("Content Alignment")}
                   </label>
                   <SegmentedButtonGroup
                     options={[
-                      { label: "Center", value: "center" },
-                      { label: "Left", value: "left" },
+                      { label: tx("Center"), value: "center" },
+                      { label: tx("Left"), value: "left" },
                     ]}
                     value={block.contentAlign || "center"}
                     onChange={(val) => onUpdateBlock({ ...block, contentAlign: val })}
@@ -1757,7 +1967,7 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Button label
+                    {tx("Button label")}
                   </label>
                   <input
                     type="text"
@@ -1769,7 +1979,7 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Button link
+                    {tx("Button link")}
                   </label>
                   <input
                     type="text"
@@ -1780,13 +1990,13 @@ export function ElementInspectorSidebar({
                 </div>
 
                 <ToggleSwitch
-                  label="Open link in new tab"
+                  label={tx("Open link in new tab")}
                   checked={Boolean(block.openInNewTab)}
                   onChange={(val) => onUpdateBlock({ ...block, openInNewTab: val })}
                 />
 
                 <ToggleSwitch
-                  label="Nofollow"
+                  label={tx("Nofollow")}
                   checked={Boolean(block.nofollow)}
                   onChange={(val) => onUpdateBlock({ ...block, nofollow: val })}
                 />
@@ -1801,16 +2011,16 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
                 {/* Button Sizing */}
                 <div>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Button Sizing</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Button Sizing")}</span>
                   <div style={{ marginTop: "8px" }}>
                     <label style={{ display: "block", fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>
-                      Width mode
+                      {tx("Width mode")}
                     </label>
                     <SegmentedButtonGroup
                       options={[
-                        { label: "Auto", value: "Auto" },
-                        { label: "Full Width", value: "Full Width" },
-                        { label: "Custom", value: "Custom" },
+                        { label: tx("Auto"), value: "Auto" },
+                        { label: tx("Full Width"), value: "Full Width" },
+                        { label: tx("Custom"), value: "Custom" },
                       ]}
                       value={block.widthMode || "Auto"}
                       onChange={(val) => onUpdateBlock({ ...block, widthMode: val })}
@@ -1819,13 +2029,13 @@ export function ElementInspectorSidebar({
 
                   <div style={{ marginTop: "10px" }}>
                     <label style={{ display: "block", fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>
-                      Button Position
+                      {tx("Button Position")}
                     </label>
                     <SegmentedButtonGroup
                       options={[
-                        { label: "Left", value: "left" },
-                        { label: "Center", value: "center" },
-                        { label: "Right", value: "right" },
+                        { label: tx("Left"), value: "left" },
+                        { label: tx("Center"), value: "center" },
+                        { label: tx("Right"), value: "right" },
                       ]}
                       value={block.align || "center"}
                       onChange={(val) => onUpdateBlock({ ...block, align: val })}
@@ -1834,7 +2044,7 @@ export function ElementInspectorSidebar({
 
                   <div style={{ marginTop: "10px" }}>
                     <SliderSetting
-                      label="Padding Vertical"
+                      label={tx("Padding Vertical")}
                       value={block.paddingVertical !== undefined ? block.paddingVertical : 10}
                       min={0}
                       max={40}
@@ -1845,7 +2055,7 @@ export function ElementInspectorSidebar({
 
                   <div style={{ marginTop: "8px" }}>
                     <SliderSetting
-                      label="Padding Horizontal"
+                      label={tx("Padding Horizontal")}
                       value={block.paddingHorizontal !== undefined ? block.paddingHorizontal : 22}
                       min={0}
                       max={60}
@@ -1857,16 +2067,16 @@ export function ElementInspectorSidebar({
 
                 {/* Typography */}
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Typography</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Typography")}</span>
                   <div style={{ marginTop: "8px" }}>
                     <label style={{ display: "block", fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>
-                      Text Alignment
+                      {tx("Text Alignment")}
                     </label>
                     <SegmentedButtonGroup
                       options={[
-                        { label: "Left", value: "left" },
-                        { label: "Center", value: "center" },
-                        { label: "Right", value: "right" },
+                        { label: tx("Left"), value: "left" },
+                        { label: tx("Center"), value: "center" },
+                        { label: tx("Right"), value: "right" },
                       ]}
                       value={block.textAlign || "center"}
                       onChange={(val) => onUpdateBlock({ ...block, textAlign: val })}
@@ -1875,23 +2085,23 @@ export function ElementInspectorSidebar({
 
                   <div style={{ marginTop: "10px" }}>
                     <label style={{ display: "block", fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>
-                      Text transform
+                      {tx("Text transform")}
                     </label>
                     <select
                       value={block.textTransform || "Normal"}
                       onChange={(e) => onUpdateBlock({ ...block, textTransform: e.target.value })}
                       style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                     >
-                      <option value="Normal">Normal</option>
-                      <option value="Uppercase">Uppercase</option>
-                      <option value="Lowercase">Lowercase</option>
-                      <option value="Capitalize">Capitalize</option>
+                      <option value="Normal">{tx("Normal")}</option>
+                      <option value="Uppercase">{tx("Uppercase")}</option>
+                      <option value="Lowercase">{tx("Lowercase")}</option>
+                      <option value="Capitalize">{tx("Capitalize")}</option>
                     </select>
                   </div>
 
                   <div style={{ marginTop: "10px" }}>
                     <SliderSetting
-                      label="Letter spacing"
+                      label={tx("Letter spacing")}
                       value={block.letterSpacing !== undefined ? block.letterSpacing : 0}
                       min={-2}
                       max={10}
@@ -1903,25 +2113,25 @@ export function ElementInspectorSidebar({
 
                 {/* Border & Corners */}
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Border & Corners</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Border & Corners")}</span>
                   <div style={{ marginTop: "8px" }}>
                     <label style={{ display: "block", fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>
-                      Button style
+                      {tx("Button style")}
                     </label>
                     <select
                       value={block.buttonStyle || "Fill"}
                       onChange={(e) => onUpdateBlock({ ...block, buttonStyle: e.target.value })}
                       style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                     >
-                      <option value="Fill">Fill</option>
-                      <option value="Outline">Outline</option>
-                      <option value="Text Only">Text Only</option>
+                      <option value="Fill">{tx("Fill")}</option>
+                      <option value="Outline">{tx("Outline")}</option>
+                      <option value="Text Only">{tx("Text Only")}</option>
                     </select>
                   </div>
 
                   <div style={{ marginTop: "10px" }}>
                     <SliderSetting
-                      label="Border radius"
+                      label={tx("Border radius")}
                       value={block.borderRadius !== undefined ? block.borderRadius : 6}
                       min={0}
                       max={30}
@@ -1932,7 +2142,7 @@ export function ElementInspectorSidebar({
 
                   <div style={{ marginTop: "8px" }}>
                     <SliderSetting
-                      label="Border width"
+                      label={tx("Border width")}
                       value={block.borderWidth !== undefined ? block.borderWidth : 1}
                       min={0}
                       max={10}
@@ -1944,20 +2154,20 @@ export function ElementInspectorSidebar({
 
                 {/* Colors */}
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Colors</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Colors")}</span>
                   <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "10px" }}>
                     <ColorSwatchInput
-                      label="Background color"
+                      label={tx("Background color")}
                       value={block.bgColor || "#008060"}
                       onChange={(hex) => onUpdateBlock({ ...block, bgColor: hex })}
                     />
                     <ColorSwatchInput
-                      label="Text color"
+                      label={tx("Text color")}
                       value={block.textColor || "#FFFFFF"}
                       onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
                     />
                     <ColorSwatchInput
-                      label="Border color"
+                      label={tx("Border color")}
                       value={block.borderColor || "#008060"}
                       onChange={(hex) => onUpdateBlock({ ...block, borderColor: hex })}
                     />
@@ -1966,20 +2176,20 @@ export function ElementInspectorSidebar({
 
                 {/* Hover Colors */}
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>Hover Colors</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Hover Colors")}</span>
                   <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "10px" }}>
                     <ColorSwatchInput
-                      label="Hover Background"
+                      label={tx("Hover Background")}
                       value={block.hoverBgColor || "#004C3F"}
                       onChange={(hex) => onUpdateBlock({ ...block, hoverBgColor: hex })}
                     />
                     <ColorSwatchInput
-                      label="Hover Text color"
+                      label={tx("Hover Text color")}
                       value={block.hoverTextColor || "#FFFFFF"}
                       onChange={(hex) => onUpdateBlock({ ...block, hoverTextColor: hex })}
                     />
                     <ColorSwatchInput
-                      label="Hover Border color"
+                      label={tx("Hover Border color")}
                       value={block.hoverBorderColor || "#004C3F"}
                       onChange={(hex) => onUpdateBlock({ ...block, hoverBorderColor: hex })}
                     />
@@ -2002,7 +2212,7 @@ export function ElementInspectorSidebar({
                 rows={12}
                 value={block.html || block.code || "<div>Your HTML</div>"}
                 onChange={(e) => onUpdateBlock({ ...block, html: e.target.value, code: e.target.value })}
-                placeholder="<div>Your HTML</div>"
+                placeholder={tx("<div>Your HTML</div>")}
                 style={{
                   width: "100%",
                   padding: "10px",
@@ -2016,7 +2226,7 @@ export function ElementInspectorSidebar({
                 }}
               />
               <Button fullWidth disabled>
-                Convert to Blocks
+                {tx("Convert to Blocks")}
               </Button>
             </div>
           </CollapsibleCard>
@@ -2035,7 +2245,7 @@ export function ElementInspectorSidebar({
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "2px" }}>
-                    Brand / Category Badge
+                    {tx("Brand / Category Badge")}
                   </label>
                   <input
                     type="text"
@@ -2043,12 +2253,12 @@ export function ElementInspectorSidebar({
                     onChange={(e) => onUpdateBlock({ ...block, badge: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   />
-                  <span style={{ fontSize: "11px", color: "#6b7280" }}>Edit directly on canvas editor</span>
+                  <span style={{ fontSize: "11px", color: "#6b7280" }}>{tx("Edit directly on canvas editor")}</span>
                 </div>
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "2px" }}>
-                    Main Title (H1/Heading)
+                    {tx("Main Title (H1/Heading)")}
                   </label>
                   <input
                     type="text"
@@ -2056,11 +2266,11 @@ export function ElementInspectorSidebar({
                     onChange={(e) => onUpdateBlock({ ...block, title: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   />
-                  <span style={{ fontSize: "11px", color: "#6b7280" }}>Edit directly on canvas editor</span>
+                  <span style={{ fontSize: "11px", color: "#6b7280" }}>{tx("Edit directly on canvas editor")}</span>
                 </div>
 
                 <SliderSetting
-                  label="Title Font Size"
+                  label={tx("Title Font Size")}
                   value={block.titleSize || 36}
                   min={18}
                   max={60}
@@ -2069,14 +2279,14 @@ export function ElementInspectorSidebar({
                 />
 
                 <Checkbox
-                  label="Show Accent Underline Bar"
+                  label={tx("Show Accent Underline Bar")}
                   checked={block.showAccentLine !== false}
                   onChange={(val) => onUpdateBlock({ ...block, showAccentLine: val })}
                 />
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "2px" }}>
-                    Tagline / Description
+                    {tx("Tagline / Description")}
                   </label>
                   <input
                     type="text"
@@ -2084,11 +2294,11 @@ export function ElementInspectorSidebar({
                     onChange={(e) => onUpdateBlock({ ...block, tagline: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   />
-                  <span style={{ fontSize: "11px", color: "#6b7280" }}>Edit directly on canvas editor</span>
+                  <span style={{ fontSize: "11px", color: "#6b7280" }}>{tx("Edit directly on canvas editor")}</span>
                 </div>
 
                 <SliderSetting
-                  label="Tagline Font Size"
+                  label={tx("Tagline Font Size")}
                   value={block.taglineSize || 15}
                   min={12}
                   max={24}
@@ -2105,42 +2315,42 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <ColorSwatchInput
-                  label="Card Background Color"
+                  label={tx("Card Background Color")}
                   value={block.cardBg || "#F8FAFC"}
                   onChange={(hex) => onUpdateBlock({ ...block, cardBg: hex })}
                 />
                 <ColorSwatchInput
-                  label="Border Color"
+                  label={tx("Border Color")}
                   value={block.borderColor || "#E2E8F0"}
                   onChange={(hex) => onUpdateBlock({ ...block, borderColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Title Color"
+                  label={tx("Title Color")}
                   value={block.titleColor || "#0F172A"}
                   onChange={(hex) => onUpdateBlock({ ...block, titleColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Accent Line Color"
+                  label={tx("Accent Line Color")}
                   value={block.accentColor || "#0F172A"}
                   onChange={(hex) => onUpdateBlock({ ...block, accentColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Tagline Color"
+                  label={tx("Tagline Color")}
                   value={block.taglineColor || "#475569"}
                   onChange={(hex) => onUpdateBlock({ ...block, taglineColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Badge Color"
+                  label={tx("Badge Color")}
                   value={block.badgeColor || "#64748B"}
                   onChange={(hex) => onUpdateBlock({ ...block, badgeColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Metadata Label Color"
+                  label={tx("Metadata Label Color")}
                   value={block.labelColor || "#0F172A"}
                   onChange={(hex) => onUpdateBlock({ ...block, labelColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Metadata Value Color"
+                  label={tx("Metadata Value Color")}
                   value={block.valueColor || "#64748B"}
                   onChange={(hex) => onUpdateBlock({ ...block, valueColor: hex })}
                 />
@@ -2159,7 +2369,7 @@ export function ElementInspectorSidebar({
             >
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                  Header Title
+                  {tx("Header Title")}
                 </label>
                 <input
                   type="text"
@@ -2177,12 +2387,12 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <ColorSwatchInput
-                  label="Header Background"
+                  label={tx("Header Background")}
                   value={block.headerBg || "#008060"}
                   onChange={(hex) => onUpdateBlock({ ...block, headerBg: hex })}
                 />
                 <ColorSwatchInput
-                  label="Header Text"
+                  label={tx("Header Text")}
                   value={block.headerTextColor || "#FFFFFF"}
                   onChange={(hex) => onUpdateBlock({ ...block, headerTextColor: hex })}
                 />
@@ -2196,12 +2406,12 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <ColorSwatchInput
-                  label="Card Background"
+                  label={tx("Card Background")}
                   value={block.cardBg || "#FFFFFF"}
                   onChange={(hex) => onUpdateBlock({ ...block, cardBg: hex })}
                 />
                 <ColorSwatchInput
-                  label="Card Text Color"
+                  label={tx("Card Text Color")}
                   value={block.cardTextColor || "#202223"}
                   onChange={(hex) => onUpdateBlock({ ...block, cardTextColor: hex })}
                 />
@@ -2244,7 +2454,7 @@ export function ElementInspectorSidebar({
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                   <div>
                     <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                      Section Title
+                      {tx("Section Title")}
                     </label>
                     <input
                       type="text"
@@ -2256,7 +2466,7 @@ export function ElementInspectorSidebar({
 
                   <div>
                     <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                      Subtitle / Description (Optional)
+                      {tx("Subtitle / Description (Optional)")}
                     </label>
                     <input
                       type="text"
@@ -2275,17 +2485,17 @@ export function ElementInspectorSidebar({
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                   <ColorSwatchInput
-                    label="Icon Color"
+                    label={tx("Icon Color")}
                     value={block.iconColor || "#1E293B"}
                     onChange={(hex) => onUpdateBlock({ ...block, iconColor: hex })}
                   />
                   <ColorSwatchInput
-                    label="Card Background"
+                    label={tx("Card Background")}
                     value={block.cardBg || "#FFFFFF"}
                     onChange={(hex) => onUpdateBlock({ ...block, cardBg: hex })}
                   />
                   <ColorSwatchInput
-                    label="Text Color"
+                    label={tx("Text Color")}
                     value={block.textColor || "#0F172A"}
                     onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
                   />
@@ -2323,10 +2533,10 @@ export function ElementInspectorSidebar({
                           onChange={(e) => handleUpdateChannel(ci, "type", e.target.value)}
                           style={{ flex: 1, padding: "5px 8px", borderRadius: "4px", border: "1px solid #cbd5e1", fontSize: "12px", color: "#18181b" }}
                         >
-                          <option value="Email">Email</option>
-                          <option value="Phone">Phone</option>
-                          <option value="Website">Website</option>
-                          <option value="Headquarters">Headquarters</option>
+                          <option value="Email">{tx("Email")}</option>
+                          <option value="Phone">{tx("Phone")}</option>
+                          <option value="Website">{tx("Website")}</option>
+                          <option value="Headquarters">{tx("Headquarters")}</option>
                         </select>
                         <button
                           type="button"
@@ -2338,7 +2548,7 @@ export function ElementInspectorSidebar({
                       </div>
 
                       <div>
-                        <label style={{ display: "block", fontSize: "11px", color: "#6b7280" }}>Label</label>
+                        <label style={{ display: "block", fontSize: "11px", color: "#6b7280" }}>{tx("Label")}</label>
                         <input
                           type="text"
                           value={ch.label || ""}
@@ -2348,7 +2558,7 @@ export function ElementInspectorSidebar({
                       </div>
 
                       <div>
-                        <label style={{ display: "block", fontSize: "11px", color: "#6b7280" }}>Value / Information</label>
+                        <label style={{ display: "block", fontSize: "11px", color: "#6b7280" }}>{tx("Value / Information")}</label>
                         <input
                           type="text"
                           value={ch.value || ""}
@@ -2374,7 +2584,7 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <Checkbox
-                  label="Show Header Label"
+                  label={tx("Show Header Label")}
                   checked={block.showLabel !== false}
                   onChange={(val) => onUpdateBlock({ ...block, showLabel: val })}
                 />
@@ -2382,7 +2592,7 @@ export function ElementInspectorSidebar({
                 {block.showLabel !== false && (
                   <div>
                     <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                      Header Label
+                      {tx("Header Label")}
                     </label>
                     <input
                       type="text"
@@ -2395,22 +2605,22 @@ export function ElementInspectorSidebar({
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Alignment
+                    {tx("Alignment")}
                   </label>
                   <select
                     value={block.align || "Center"}
                     onChange={(e) => onUpdateBlock({ ...block, align: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Center">Center</option>
-                    <option value="Left">Left</option>
-                    <option value="Right">Right</option>
+                    <option value="Center">{tx("Center")}</option>
+                    <option value="Left">{tx("Left")}</option>
+                    <option value="Right">{tx("Right")}</option>
                   </select>
                 </div>
 
                 <div>
                   <SliderSetting
-                    label="Capsule Width"
+                    label={tx("Capsule Width")}
                     value={block.capsuleWidth || 320}
                     min={300}
                     max={750}
@@ -2418,25 +2628,25 @@ export function ElementInspectorSidebar({
                     onChange={(val) => onUpdateBlock({ ...block, capsuleWidth: val })}
                   />
                   <span style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Adjust width from 300px (compact) to 750px (wide banner)
+                    {tx("Adjust width from 300px (compact) to 750px (wide banner)")}
                   </span>
                 </div>
 
                 <div>
                   <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                    Icon Theme
+                    {tx("Icon Theme")}
                   </label>
                   <select
                     value={block.theme || "Brand Colors on Hover"}
                     onChange={(e) => onUpdateBlock({ ...block, theme: e.target.value })}
                     style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b" }}
                   >
-                    <option value="Brand Colors on Hover">Brand Colors on Hover</option>
-                    <option value="Monochrome">Monochrome</option>
-                    <option value="Color Fill">Color Fill</option>
+                    <option value="Brand Colors on Hover">{tx("Brand Colors on Hover")}</option>
+                    <option value="Monochrome">{tx("Monochrome")}</option>
+                    <option value="Color Fill">{tx("Color Fill")}</option>
                   </select>
                   <span style={{ fontSize: "11px", color: "#6b7280" }}>
-                    Choose how social icons are highlighted when hovered or viewed.
+                    {tx("Choose how social icons are highlighted when hovered or viewed.")}
                   </span>
                 </div>
               </div>
@@ -2449,17 +2659,17 @@ export function ElementInspectorSidebar({
             >
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <ColorSwatchInput
-                  label="Capsule Background"
+                  label={tx("Capsule Background")}
                   value={block.capsuleBg || "#F8FAFC"}
                   onChange={(hex) => onUpdateBlock({ ...block, capsuleBg: hex })}
                 />
                 <ColorSwatchInput
-                  label="Border Color"
+                  label={tx("Border Color")}
                   value={block.borderColor || "#E2E8F0"}
                   onChange={(hex) => onUpdateBlock({ ...block, borderColor: hex })}
                 />
                 <ColorSwatchInput
-                  label="Label Text Color"
+                  label={tx("Label Text Color")}
                   value={block.labelColor || "#334155"}
                   onChange={(hex) => onUpdateBlock({ ...block, labelColor: hex })}
                 />
@@ -2523,46 +2733,65 @@ export function ElementInspectorSidebar({
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   <Select
-                    label="Style Preset"
+                    label={tx("Style Preset")}
                     options={[
-                      { label: "Blog Builder Clean (#f4f6f8)", value: "blog-builder" },
-                      { label: "AI Answer Green", value: "ai-green" },
-                      { label: "Left Accent Bar", value: "left-accent" },
-                      { label: "Minimal White Outline", value: "clean-outline" },
+                      { label: tx("Blog Builder Clean (#f4f6f8)"), value: "blog-builder" },
+                      { label: tx("AI Answer Green"), value: "ai-green" },
+                      { label: tx("Left Accent Bar"), value: "left-accent" },
+                      { label: tx("Minimal White Outline"), value: "clean-outline" },
                     ]}
                     value={block.variantStyle || "blog-builder"}
                     onChange={handleApplySummaryPreset}
                   />
                   <ToggleSwitch
-                    label="Show Heading"
+                    label={tx("Show Heading")}
                     checked={block.showTitle !== false}
                     onChange={(val) => onUpdateBlock({ ...block, showTitle: val })}
                   />
                   {block.showTitle !== false && (
                     <div>
                       <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                        Heading Label
+                        {tx("Heading Label")}
                       </label>
                       <input
                         type="text"
                         value={block.title ?? "Direct Answer Summary"}
                         onChange={(e) => onUpdateBlock({ ...block, title: e.target.value })}
-                        placeholder="Direct Answer Summary"
+                        placeholder={tx("Direct Answer Summary")}
                         style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", boxSizing: "border-box" }}
                       />
                     </div>
                   )}
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b", marginBottom: "4px" }}>
-                      Summary Text
-                    </label>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "4px" }}>
+                      <label style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#18181b" }}>
+                        {tx("Summary Text")}
+                      </label>
+                      <Button
+                        variant="plain"
+                        size="slim"
+                        icon={MagicIcon}
+                        loading={isGeneratingSummary}
+                        onClick={handleGenerateSummary}
+                      >
+                        {tx("Generate with AI")}
+                      </Button>
+                    </div>
                     <textarea
                       rows={4}
                       value={block.text || ""}
-                      onChange={(e) => onUpdateBlock({ ...block, text: e.target.value })}
-                      placeholder="Write a concise 2–3 sentence summary..."
+                      onChange={(e) => {
+                        if (summaryGenError) setSummaryGenError("");
+                        onUpdateBlock({ ...block, text: e.target.value });
+                      }}
+                      placeholder={tx("Write a concise 2–3 sentence summary...")}
                       style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", color: "#18181b", fontFamily: "inherit", fontSize: "13px", lineHeight: 1.5, boxSizing: "border-box", resize: "vertical" }}
                     />
+                    {summaryGenError && (
+                      <div style={{ marginTop: "4px", fontSize: "12px", color: "#d72c0d" }}>
+                        {summaryGenError}
+                      </div>
+                    )}
                   </div>
                 </div>
               </CollapsibleCard>
@@ -2574,29 +2803,29 @@ export function ElementInspectorSidebar({
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                   <ColorSwatchInput
-                    label="Background Color"
+                    label={tx("Background Color")}
                     value={block.bgColor || "#f4f6f8"}
                     onChange={(hex) => onUpdateBlock({ ...block, bgColor: hex })}
                   />
                   <ColorSwatchInput
-                    label="Border Color"
+                    label={tx("Border Color")}
                     value={block.borderColor || "#e2e8f0"}
                     onChange={(hex) => onUpdateBlock({ ...block, borderColor: hex })}
                   />
                   {(block.variantStyle === "left-accent") && (
                     <ColorSwatchInput
-                      label="Left Accent Color"
+                      label={tx("Left Accent Color")}
                       value={block.accentColor || "#2563eb"}
                       onChange={(hex) => onUpdateBlock({ ...block, accentColor: hex })}
                     />
                   )}
                   <ColorSwatchInput
-                    label="Heading Color"
+                    label={tx("Heading Color")}
                     value={block.titleColor || "#111827"}
                     onChange={(hex) => onUpdateBlock({ ...block, titleColor: hex })}
                   />
                   <ColorSwatchInput
-                    label="Body Text Color"
+                    label={tx("Body Text Color")}
                     value={block.textColor || "#202223"}
                     onChange={(hex) => onUpdateBlock({ ...block, textColor: hex })}
                   />
@@ -2610,7 +2839,7 @@ export function ElementInspectorSidebar({
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   <SliderSetting
-                    label="Font Size"
+                    label={tx("Font Size")}
                     value={block.fontSize ?? 15}
                     min={13}
                     max={20}
@@ -2618,7 +2847,7 @@ export function ElementInspectorSidebar({
                     onChange={(v) => onUpdateBlock({ ...block, fontSize: v })}
                   />
                   <SliderSetting
-                    label="Corner Radius"
+                    label={tx("Corner Radius")}
                     value={block.borderRadius ?? 6}
                     min={0}
                     max={20}
@@ -2626,7 +2855,7 @@ export function ElementInspectorSidebar({
                     onChange={(v) => onUpdateBlock({ ...block, borderRadius: v })}
                   />
                   <SliderSetting
-                    label="Padding Top / Bottom"
+                    label={tx("Padding Top / Bottom")}
                     value={block.paddingVertical ?? 14}
                     min={8}
                     max={32}
@@ -2634,7 +2863,7 @@ export function ElementInspectorSidebar({
                     onChange={(v) => onUpdateBlock({ ...block, paddingVertical: v })}
                   />
                   <SliderSetting
-                    label="Padding Left / Right"
+                    label={tx("Padding Left / Right")}
                     value={block.paddingHorizontal ?? 18}
                     min={10}
                     max={36}
@@ -2655,17 +2884,17 @@ export function ElementInspectorSidebar({
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             <Checkbox
-              label="Hide on Desktop/Laptop"
+              label={tx("Hide on Desktop/Laptop")}
               checked={Boolean(block.hideDesktop)}
               onChange={(val) => handleResponsiveChange("hideDesktop", val)}
             />
             <Checkbox
-              label="Hide on Tablet"
+              label={tx("Hide on Tablet")}
               checked={Boolean(block.hideTablet)}
               onChange={(val) => handleResponsiveChange("hideTablet", val)}
             />
             <Checkbox
-              label="Hide on Mobile"
+              label={tx("Hide on Mobile")}
               checked={Boolean(block.hideMobile)}
               onChange={(val) => handleResponsiveChange("hideMobile", val)}
             />
@@ -2680,8 +2909,22 @@ export function ElementInspectorSidebar({
         open={isProductPickerOpen}
         onClose={() => setIsProductPickerOpen(false)}
         multiSelect={productPickerMode === "multi"}
+        selectedId={productPickerMode === "single" ? block.productId || null : null}
+        selectedIds={
+          productPickerMode === "multi"
+            ? (block.products || []).map((p) => p.id).filter(Boolean)
+            : []
+        }
         onSelectProduct={handleSelectProductForCard}
         onSelectProducts={handleSelectProductsForGrid}
+      />
+
+      {/* Shopify GraphQL Collection Picker Modal */}
+      <CollectionPickerModal
+        open={isCollectionPickerOpen}
+        onClose={() => setIsCollectionPickerOpen(false)}
+        selectedId={block.collectionId || null}
+        onSelectCollection={handleSelectCollectionForCard}
       />
     </div>
   );

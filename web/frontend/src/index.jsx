@@ -1,6 +1,46 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { isEmbeddedInShopify } from "./components/layout/AppLayout";
 import "./App.css";
+
+if (typeof window !== "undefined" && typeof window.fetch === "function" && !window.__bgFetchPatched) {
+  window.__bgFetchPatched = true;
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    try {
+      if (!isEmbeddedInShopify()) {
+        const urlStr =
+          typeof input === "string"
+            ? input
+            : input instanceof Request
+            ? input.url
+            : String(input || "");
+        const isApiCall =
+          urlStr.startsWith("/api/") ||
+          urlStr.startsWith(`${window.location.origin}/api/`);
+        const isAuthPublicCall =
+          urlStr.includes("/api/auth/login") ||
+          urlStr.includes("/api/auth/register");
+
+        if (isApiCall && !isAuthPublicCall) {
+          const authToken = localStorage.getItem("bg_auth_token");
+          if (authToken) {
+            const headers = new Headers(
+              init?.headers || (input instanceof Request ? input.headers : undefined)
+            );
+            if (!headers.has("Authorization")) {
+              headers.set("Authorization", `Bearer ${authToken}`);
+            }
+            return nativeFetch(input, { ...init, headers });
+          }
+        }
+      }
+    } catch {
+      // Fall through to native fetch on any unexpected URL/header error
+    }
+    return nativeFetch(input, init);
+  };
+}
 
 // Fallback for standalone/local dev preview if window.shopify isn't initialized yet
 if (typeof window !== "undefined" && !window.shopify) {

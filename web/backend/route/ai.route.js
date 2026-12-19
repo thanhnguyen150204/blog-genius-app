@@ -4,7 +4,10 @@ import { generateOutlineService } from "../services/outline.service.js";
 import { generateArticleService } from "../services/articleGeneration.service.js";
 import { generateFeaturedImageService } from "../services/imageGeneration.service.js";
 import { generateTitleService } from "../services/titleGeneration.service.js";
-import { generateGeoFixSuggestion } from "../services/geoFixAi.service.js";
+import {
+  generateGeoFixSuggestion,
+  detectArticleLanguage,
+} from "../services/geoFixAi.service.js";
 import { getAiUsageSummary } from "../services/aiUsage.service.js";
 import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
 const router = Router();
@@ -225,6 +228,25 @@ router.post("/geo-fix", async (req, res, next) => {
       blocks,
       content,
       headings,
+    });
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/detect-language", async (req, res, next) => {
+  try {
+    const { blogId, title, sampleText, blocks, content } = req.body || {};
+    const result = await detectArticleLanguage({
+      blogId,
+      title,
+      sampleText,
+      blocks,
+      content,
     });
     return res.status(200).json({
       success: true,

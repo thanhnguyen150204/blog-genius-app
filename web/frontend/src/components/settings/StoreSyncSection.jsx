@@ -9,6 +9,7 @@ import {
   Banner,
 } from "@shopify/polaris";
 import { RefreshIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export default function StoreSyncSection({
   shopDomain,
@@ -18,17 +19,18 @@ export default function StoreSyncSection({
   syncStatus = null,
   onDismissStatus,
 }) {
+  const { t } = useI18n();
   return (
     <Layout.AnnotatedSection
       id="store-sync"
-      title="Connected Shopify Store"
-      description="Sync your active Shopify store connection when switching between development stores or local environments."
+      title={t("settings.storeSync.title")}
+      description={t("settings.storeSync.description")}
     >
       <Card>
         <BlockStack gap="300">
           <BlockStack gap="100">
             <Text variant="headingSm" as="h3">
-              Store domain
+              {t("settings.storeSync.domainLabel")}
             </Text>
           </BlockStack>
 
@@ -39,7 +41,7 @@ export default function StoreSyncSection({
           )}
 
           <TextField
-            label="Store domain"
+            label={t("settings.storeSync.domainLabel")}
             labelHidden
             value={shopDomain}
             onChange={setShopDomain}
@@ -54,7 +56,7 @@ export default function StoreSyncSection({
               loading={syncing}
               onClick={() => onSync && onSync()}
             >
-              Sync Store
+              {t("settings.storeSync.button")}
             </Button>
           </InlineStack>
         </BlockStack>

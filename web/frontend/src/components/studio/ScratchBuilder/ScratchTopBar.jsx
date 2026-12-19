@@ -14,6 +14,7 @@ import {
   TabletIcon,
   MobileIcon,
 } from "@shopify/polaris-icons";
+import { useI18n } from "../../../i18n/I18nContext";
 
 export function ScratchTopBar({
   title,
@@ -35,6 +36,7 @@ export function ScratchTopBar({
   onUndo,
   onRedo,
 }) {
+  const { t } = useI18n();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const isPublished = status.toLowerCase() === "published";
 
@@ -64,7 +66,7 @@ export function ScratchTopBar({
 
         <div style={{ cursor: "pointer", display: "inline-flex" }} onClick={onToggleStatus}>
           <Badge tone={status.toLowerCase() === "published" ? "success" : "attention"}>
-            {status}
+            {isPublished ? t("studio.table.statusPublished") : t("studio.table.statusDraft")}
           </Badge>
         </div>
 
@@ -133,7 +135,7 @@ export function ScratchTopBar({
           onClick={onPreview}
           disabled={isSaving || isPublishingPublic}
         >
-          {isPublished ? "View" : "Preview"}
+          {isPublished ? t("studio.editor.view") : t("studio.editor.preview")}
         </Button>
 
         {onPublishPublic && (
@@ -144,7 +146,7 @@ export function ScratchTopBar({
             loading={isPublishingPublic}
             disabled={isSaving}
           >
-            {publicUrl ? "Update Web" : "Publish Web"}
+            {publicUrl ? t("studio.editor.updateWeb") : t("studio.editor.publishWeb")}
           </Button>
         )}
 
@@ -175,7 +177,7 @@ export function ScratchTopBar({
           loading={isSaving}
           disabled={isPublishingPublic}
         >
-          {isPublished ? "Save & Sync" : "Publish"}
+          {isPublished ? t("studio.editor.saveAndSync") : t("studio.table.publish")}
         </Button>
 
         <ButtonGroup variant="segmented">

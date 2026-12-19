@@ -1,5 +1,6 @@
 import { Modal, BlockStack, Text, Button, Icon } from "@shopify/polaris";
 import { MagicIcon, EditIcon, PlusIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export function CreatePostTypeModal({
   open,
@@ -7,14 +8,15 @@ export function CreatePostTypeModal({
   onSelectAiGenerate,
   onSelectScratch,
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Create Blog / Informational"
+      title={t("studio.createModal.title")}
       secondaryActions={[
         {
-          content: "Cancel",
+          content: t("common.cancel"),
           onAction: onClose,
         },
       ]}
@@ -22,7 +24,7 @@ export function CreatePostTypeModal({
       <Modal.Section>
         <BlockStack gap="300">
           <Text variant="bodySm" tone="subdued">
-            Choose how you would like to build your Informational page.
+            {t("studio.createModal.subtitle")}
           </Text>
 
           <div
@@ -86,7 +88,7 @@ export function CreatePostTypeModal({
                     <Icon source={MagicIcon} tone="info" />
                   </div>
                   <Text variant="bodyMd" as="h3" fontWeight="bold">
-                    Generate with AI
+                    {t("studio.createModal.aiTitle")}
                   </Text>
                 </div>
 
@@ -98,7 +100,7 @@ export function CreatePostTypeModal({
                     margin: 0,
                   }}
                 >
-                  Let AI analyze search intent, write optimized copy, format FAQs, and generate structured metadata for SEO &amp; GEO engines.
+                  {t("studio.createModal.aiDesc")}
                 </p>
               </BlockStack>
 
@@ -132,7 +134,7 @@ export function CreatePostTypeModal({
                     <path d="M10 2a1 1 0 011 1v1.323l.707.707 1.323.003a1 1 0 011 1v1.323l.707.707.003 1.323a1 1 0 01-1 1l-1.323.003-.707.707V12a1 1 0 01-1 1h-1.323l-.707-.707-1.323-.003a1 1 0 01-1-1v-1.323l-.707-.707-.003-1.323a1 1 0 011-1l1.323-.003.707-.707V3a1 1 0 011-1z" />
                   </svg>
                 </span>
-                <span>Create with AI</span>
+                <span>{t("studio.createModal.aiButton")}</span>
               </button>
             </div>
 
@@ -189,7 +191,7 @@ export function CreatePostTypeModal({
                     <Icon source={EditIcon} tone="subdued" />
                   </div>
                   <Text variant="bodyMd" as="h3" fontWeight="bold">
-                    Build from scratch
+                    {t("studio.createModal.scratchTitle")}
                   </Text>
                 </div>
 
@@ -201,7 +203,7 @@ export function CreatePostTypeModal({
                     margin: 0,
                   }}
                 >
-                  Start with a clean canvas and build your article layout manually using our rich text and drag-and-drop section builder.
+                  {t("studio.createModal.scratchDesc")}
                 </p>
               </BlockStack>
 
@@ -230,7 +232,7 @@ export function CreatePostTypeModal({
                 onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f4f4f5")}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
               >
-                <span>+ From scratch</span>
+                <span>{t("studio.createModal.scratchButton")}</span>
               </button>
             </div>
           </div>

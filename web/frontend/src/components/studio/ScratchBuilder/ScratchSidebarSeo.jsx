@@ -21,6 +21,7 @@ import {
   isInlineFixableRule,
 } from "../../../utils/seoQuickFixer";
 import { SkeletonBox, SkeletonCircle, SkeletonPill } from "../../common/Skeleton";
+import { useI18n } from "../../../i18n/I18nContext";
 
 const ScoreGaugeCard = ({
   title,
@@ -185,6 +186,7 @@ export function ScratchSidebarSeo({
   onApplyQuickFix,
 }) {
   const shopify = useAppBridge();
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState("seo"); // "seo" | "geo"
   const [isScanning, setIsScanning] = useState(false);
   const [fixingKey, setFixingKey] = useState(null);
@@ -276,14 +278,15 @@ export function ScratchSidebarSeo({
       const txt = stripTags(b.html || b.text || "");
       return (
         txt.includes("?") ||
-        /^(how|what|why|when|where|which|who|can|should|is|are|do|does|cách|tại sao|khi nào|làm sao|bao nhiêu)\b/i.test(
+        /^(how|what|why|when|where|which|who|can|should|is|are|do|does|cách|tại sao|vì sao|khi nào|làm sao|làm thế nào|như thế nào|bao nhiêu|có nên|nên chọn)\b/i.test(
           txt
-        )
+        ) ||
+        /\b(là gì|thế nào|ở đâu|bao lâu)\b/i.test(txt)
       );
     });
     const numericFactMatches =
       combinedBodyText.match(
-        /\b\d+(?:\.\d+)?%|\b20[12]\d\b|\$\d+|\d+\s?(?:kg|km|ms|hours|days|minutes)\b/gi
+        /\b\d+(?:[.,]\d+)?%|\b20[12]\d\b|\$\d+|\d+(?:[.,]\d+)?\s?(?:₫|vnđ|vnd|triệu|nghìn|kg|g|mg|ml|l|cm|mm|km|ms|hours|days|minutes|giờ|ngày|phút|tuần|tháng|năm|°c|spf)\b/gi
       ) || [];
     const hasFactsOrCitations = numericFactMatches.length >= 2 || hasExternalLink;
     const hasOrgEntity =
@@ -297,9 +300,13 @@ export function ScratchSidebarSeo({
           postData.author.trim().toLowerCase()
         )
     );
-    const isComparisonPost = /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
-      `${title} ${postData.keyword || ""}`
-    );
+    const isComparisonPost =
+      /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
+        `${title} ${postData.keyword || ""}`
+      ) ||
+      /(so\s+sánh|tốt\s+nhất|đánh\s+giá|nên\s+chọn|top\s+\d+)/i.test(
+        `${title} ${postData.keyword || ""}`
+      );
     const hasProductCta = blocks.some((b) => {
       const txt = `${b.text || ""} ${b.html || ""} ${b.url || ""}`;
       return (
@@ -324,16 +331,16 @@ export function ScratchSidebarSeo({
         label: "Meta title",
         bucket: "common",
         lostScore: 12,
-        passed: titleLength >= 30 && titleLength <= 60,
+        passed: titleLength >= 30 && titleLength <= 70,
         message:
-          titleLength >= 30 && titleLength <= 60
+          titleLength >= 30 && titleLength <= 70
             ? `Optimal length (${titleLength} chars)`
             : titleLength === 0
             ? "Missing meta title"
             : titleLength < 30
             ? `Too short (${titleLength} chars, min 30)`
-            : `Too long (${titleLength} chars, max 60)`,
-        hint: "Keep your <title> clear and concise (30–60 chars recommended for SERP fit).",
+            : `Too long (${titleLength} chars, max 70)`,
+        hint: "Keep your <title> clear and concise (30–70 chars recommended for SERP fit).",
       },
       {
         key: "page_description",
@@ -1194,7 +1201,7 @@ export function ScratchSidebarSeo({
           <BlockStack gap="300">
             <InlineStack align="space-between" blockAlign="center">
               <Text variant="headingMd" as="h5">
-                Search Optimization
+                {t("seoPanel.title")}
               </Text>
               <Button
                 variant="plain"
@@ -1329,7 +1336,7 @@ export function ScratchSidebarSeo({
                 )}
 
                 <Text as="p" variant="bodyXs" tone="subdued" alignment="center">
-                  Estimated readiness based on Google Search Central &amp; GEO research — not internal ranking scores.
+                  {t("seoPanel.disclaimer")}
                 </Text>
 
                 <Button
@@ -1338,7 +1345,7 @@ export function ScratchSidebarSeo({
                   loading={isScanning}
                   onClick={handleRunScan}
                 >
-                  {isScanning ? "Scanning SEO & GEO..." : "Re-scan SEO & GEO"}
+                {isScanning ? t("seoPanel.scanning") : t("seoPanel.rescan")}
                 </Button>
               </BlockStack>
             </Card>
@@ -1412,8 +1419,8 @@ export function ScratchSidebarSeo({
               <InlineStack align="space-between" blockAlign="center">
                 <Text variant="bodySm" fontWeight="semibold" tone="subdued">
                   {activeTab === "seo"
-                    ? `Google Search Checklist${seoIssueCount > 0 ? ` (${seoIssueCount} ${seoIssueCount === 1 ? "issue" : "issues"})` : ""}`
-                    : `AI Search Checklist${geoIssueCount > 0 ? ` (${geoIssueCount} ${geoIssueCount === 1 ? "issue" : "issues"})` : ""}`}
+                    ? `${t("seoPanel.googleChecklist")}${seoIssueCount > 0 ? ` (${seoIssueCount} ${seoIssueCount === 1 ? t("seoPanel.issue") : t("seoPanel.issues")})` : ""}`
+                    : `${t("seoPanel.aiChecklist")}${geoIssueCount > 0 ? ` (${geoIssueCount} ${geoIssueCount === 1 ? t("seoPanel.issue") : t("seoPanel.issues")})` : ""}`}
                 </Text>
                 {fixableActiveItems.length > 0 && (
                   <Button
@@ -1422,7 +1429,7 @@ export function ScratchSidebarSeo({
                     loading={fixingKey === "__all__"}
                     onClick={handleQuickFixAll}
                   >
-                    Quick fix all
+                    {t("common.quickFixAll")}
                   </Button>
                 )}
               </InlineStack>

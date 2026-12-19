@@ -6,8 +6,10 @@ import {
   Text,
   Badge,
   Icon,
+  Banner,
 } from "@shopify/polaris";
 import { SearchIcon, ProductIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../../../i18n/I18nContext";
 
 export function ProductPickerModal({
   open,
@@ -18,8 +20,10 @@ export function ProductPickerModal({
   selectedId = null,
   selectedIds = [],
 }) {
+  const { isVi } = useI18n();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
   const [search, setSearch] = useState("");
   const [currentSelectedId, setCurrentSelectedId] = useState(selectedId);
   const [currentSelectedIds, setCurrentSelectedIds] = useState(selectedIds || []);
@@ -28,6 +32,7 @@ export function ProductPickerModal({
     if (open) {
       setCurrentSelectedId(selectedId);
       setCurrentSelectedIds(selectedIds || []);
+      setErrorMsg("");
       fetchProducts();
     }
   }, [open, selectedId]);
@@ -35,15 +40,36 @@ export function ProductPickerModal({
   const fetchProducts = async () => {
     try {
       setLoading(true);
+      setErrorMsg("");
       const res = await fetch("/api/shop/products");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.products)) {
-          setProducts(data.products);
-        }
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok) {
+        throw new Error(
+          data?.message ||
+            (isVi
+              ? "Không thể tải danh sách sản phẩm từ Shopify."
+              : "Failed to load products from Shopify.")
+        );
+      }
+      if (data?.success && Array.isArray(data.products)) {
+        setProducts(data.products);
+      } else {
+        setProducts([]);
       }
     } catch (err) {
       console.error("Failed to load products from Shopify GraphQL:", err);
+      setErrorMsg(
+        err?.message ||
+          (isVi
+            ? "Lỗi kết nối Shopify GraphQL. Vui lòng đồng bộ cửa hàng ở Settings."
+            : "Shopify GraphQL connection error. Please sync store in Settings.")
+      );
     } finally {
       setLoading(false);
     }
@@ -84,15 +110,29 @@ export function ProductPickerModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={multiSelect ? "Select Products from Shopify Store" : "Select Product from Shopify Store"}
+      title={
+        multiSelect
+          ? isVi
+            ? "Chọn sản phẩm từ cửa hàng Shopify"
+            : "Select Products from Shopify Store"
+          : isVi
+          ? "Chọn một sản phẩm từ cửa hàng Shopify"
+          : "Select Product from Shopify Store"
+      }
       primaryAction={{
-        content: multiSelect ? `Select (${currentSelectedIds.length})` : "Select product",
+        content: multiSelect
+          ? isVi
+            ? `Chọn (${currentSelectedIds.length})`
+            : `Select (${currentSelectedIds.length})`
+          : isVi
+          ? "Chọn sản phẩm"
+          : "Select product",
         onAction: handleConfirm,
         disabled: !hasSelection,
       }}
       secondaryActions={[
         {
-          content: "Cancel",
+          content: isVi ? "Hủy" : "Cancel",
           onAction: onClose,
         },
       ]}
@@ -101,7 +141,9 @@ export function ProductPickerModal({
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
           <TextField
             prefix={<Icon source={SearchIcon} tone="subdued" />}
-            placeholder="Search products by title..."
+            placeholder={
+              isVi ? "Tìm sản phẩm theo tên..." : "Search products by title..."
+            }
             value={search}
             onChange={setSearch}
             clearButton
@@ -109,9 +151,22 @@ export function ProductPickerModal({
             autoComplete="off"
           />
 
+          {errorMsg && (
+            <Banner tone="critical" onDismiss={() => setErrorMsg("")}>
+              <p>{errorMsg}</p>
+            </Banner>
+          )}
+
           {loading ? (
             <div style={{ display: "flex", justifyContent: "center", padding: "40px 0" }}>
-              <Spinner accessibilityLabel="Loading products from Shopify" size="large" />
+              <Spinner
+                accessibilityLabel={
+                  isVi
+                    ? "Đang tải sản phẩm từ Shopify"
+                    : "Loading products from Shopify"
+                }
+                size="large"
+              />
             </div>
           ) : filteredProducts.length === 0 ? (
             <div
@@ -122,7 +177,9 @@ export function ProductPickerModal({
                 fontSize: "13px",
               }}
             >
-              No products found matching &quot;{search}&quot;.
+              {isVi
+                ? `Không tìm thấy sản phẩm khớp với "${search}".`
+                : `No products found matching "${search}".`}
             </div>
           ) : (
             <div
@@ -203,11 +260,11 @@ export function ProductPickerModal({
                         </span>
                         {p.inventory > 0 ? (
                           <Badge tone="success" size="small">
-                            In stock ({p.inventory})
+                            {isVi ? `Còn hàng (${p.inventory})` : `In stock (${p.inventory})`}
                           </Badge>
                         ) : (
                           <Badge tone="attention" size="small">
-                            Out of stock
+                            {isVi ? "Hết hàng" : "Out of stock"}
                           </Badge>
                         )}
                       </div>

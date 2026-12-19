@@ -25,24 +25,27 @@ router.get("/settings", (req, res) => {
     settings: {
       shopDomain: req.shop?.shopDomain || req.shopDomain,
       storefrontPassword: req.shop?.storefrontPassword || "",
+      appLanguage: req.shop?.appLanguage === "vi" ? "vi" : "en",
     },
   });
 });
 
 router.put("/settings", async (req, res, next) => {
   try {
-    const storefrontPassword =
-      typeof req.body?.storefrontPassword === "string"
-        ? req.body.storefrontPassword.trim()
-        : "";
-    const updated = await shopRepo.updateSettings(req.shopDomain, {
-      storefrontPassword,
-    });
+    const patch = {};
+    if (typeof req.body?.storefrontPassword === "string") {
+      patch.storefrontPassword = req.body.storefrontPassword.trim();
+    }
+    if (req.body?.appLanguage === "en" || req.body?.appLanguage === "vi") {
+      patch.appLanguage = req.body.appLanguage;
+    }
+    const updated = await shopRepo.updateSettings(req.shopDomain, patch);
     res.status(200).json({
       success: true,
       settings: {
         shopDomain: updated?.shopDomain || req.shopDomain,
         storefrontPassword: updated?.storefrontPassword || "",
+        appLanguage: updated?.appLanguage === "vi" ? "vi" : "en",
       },
     });
   } catch (error) {

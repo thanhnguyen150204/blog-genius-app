@@ -15,6 +15,7 @@ import {
   AI_PROVIDER_OPTIONS,
   AI_PROVIDER_METADATA,
 } from "./SettingsHelpers";
+import { useI18n } from "../../i18n/I18nContext";
 
 async function fetchModelsDirectFromProvider(provider, apiKey) {
   const cleanKey = apiKey.trim();
@@ -151,6 +152,7 @@ export default function ClaudeApiKeySection({
   aiModel,
   setAiModel,
 }) {
+  const { t } = useI18n();
   const currentKey = aiKeys[aiProvider] || "";
   const currentMeta = AI_PROVIDER_METADATA[aiProvider] || AI_PROVIDER_METADATA.anthropic;
 
@@ -269,7 +271,7 @@ export default function ClaudeApiKeySection({
       ? unlockedModels
       : [
           {
-            label: "-- No models available --",
+            label: t("settings.aiProvider.noModels"),
             value: "",
           },
         ];
@@ -277,13 +279,13 @@ export default function ClaudeApiKeySection({
   return (
     <Layout.AnnotatedSection
       id="ai-model-provider"
-      title="AI Provider & API key"
-      description="Select your preferred AI provider (OpenAI, Anthropic, Google, DeepSeek, Qwen) and enter your API key. The system will query the provider's official service directly to verify the key and retrieve models available for your account."
+      title={t("settings.aiProvider.title")}
+      description={t("settings.aiProvider.description")}
     >
       <Card>
         <BlockStack gap="400">
           <Select
-            label="Select AI Provider"
+            label={t("settings.aiProvider.selectProvider")}
             options={AI_PROVIDER_OPTIONS}
             value={aiProvider}
             onChange={handleProviderChange}
@@ -311,7 +313,7 @@ export default function ClaudeApiKeySection({
                   loading={isValidating}
                   disabled={!currentKey.trim()}
                 >
-                  Validate Key
+                  {t("settings.aiProvider.validateKey")}
                 </Button>
               </InlineStack>
             </BlockStack>
@@ -323,10 +325,10 @@ export default function ClaudeApiKeySection({
                 </Badge>
               )}
               {validationStatus === "invalid" && (
-                <Badge tone="critical">✕ Invalid API Key</Badge>
+                <Badge tone="critical">{t("settings.aiProvider.invalidKey")}</Badge>
               )}
               {validationStatus === "idle" && (
-                <Badge tone="attention">Not verified</Badge>
+                <Badge tone="attention">{t("settings.aiProvider.notVerified")}</Badge>
               )}
             </InlineStack>
 
@@ -349,7 +351,7 @@ export default function ClaudeApiKeySection({
 
           <BlockStack gap="200">
             <Select
-              label={`${currentMeta.name} Model`}
+              label={t("settings.aiProvider.modelLabel", { provider: currentMeta.name })}
               options={modelOptions}
               value={aiModel}
               onChange={setAiModel}
@@ -359,7 +361,7 @@ export default function ClaudeApiKeySection({
             {aiModel && unlockedModels.length > 0 && (
               <InlineStack gap="200" blockAlign="center">
                 <Text variant="bodyXs" tone="subdued">
-                  Active model for blog generation:
+                  {t("settings.aiProvider.activeModel")}
                 </Text>
                 <Badge tone="info">{aiModel}</Badge>
               </InlineStack>

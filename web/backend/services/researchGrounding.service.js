@@ -12,11 +12,9 @@ const DEFAULT_OPENAI_MODELS = ["gpt-6.2-sol"];
 const OPENAI_COOLDOWN_MS = 60_000;
 const openAiModelCooldownUntil = new Map();
 
-// Shared numeric + technical/measurement unit pattern used for both extraction and verification
 export const NUMERIC_SPEC_REGEX_SOURCE =
   "\\b(\\d+(?:[.,]\\d+)?)\\s*(?:x|lần|times|giờ|h\\b|ngày|tháng|năm|tuần|phút|giây|mah|dpi|hz|gram|g\\b|kg|mm|cm|inch(?:es)?|nits?|watts?|w\\b|atm|mg|ml|spf|nút|buttons?|hours?|days?|months?|years?|triệu|nghìn|đồng|vnđ|k\\b)";
 
-// In-memory cache for Serper.dev Page 1 SERP results (20m TTL to preserve credits)
 const serperResultCache = new Map();
 
 export function getGeminiApiKey() {
@@ -28,7 +26,7 @@ export function isGeminiConfigured() {
 }
 
 export function getOpenAiApiKey() {
-  return (process.env.OPENAI_API_KEY || "").trim();
+  return (process.env.OPENAI_API_KEY || process.env.OPEN_AI_API_KEY || "").trim();
 }
 
 export function isOpenAiConfigured() {

@@ -1,0 +1,27 @@
+{
+  "quyenstore-y3i89sov.myshopify.com::2026-12": {
+    "shopDomain": "quyenstore-y3i89sov.myshopify.com",
+    "month": "2026-12",
+    "totalTokens": 2912,
+    "byProvider": {
+      "gemini": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      },
+      "gpt": {
+        "promptTokens": 1587,
+        "completionTokens": 1325,
+        "totalTokens": 2912,
+        "requests": 3
+      },
+      "qwen": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "requests": 0
+      }
+    }
+  }
+}

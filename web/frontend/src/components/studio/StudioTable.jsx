@@ -9,6 +9,7 @@ import {
 } from "@shopify/polaris";
 import { MagicIcon, BlogIcon } from "@shopify/polaris-icons";
 import { ArticleActionsMenu } from "./ArticleActionsMenu";
+import { useI18n } from "../../i18n/I18nContext";
 
 const ShopifyIcon = (props) => (
   <svg
@@ -51,6 +52,7 @@ export function StudioTable({
   onBulkEditAuthor,
   onBulkDelete,
 }) {
+  const { t } = useI18n();
   const isAllSelected = posts.length > 0 && posts.every((p) => selectedIds.includes(p.id));
 
   const selectedPosts = posts.filter((p) => selectedIds.includes(p.id));
@@ -68,36 +70,36 @@ export function StudioTable({
   const promotedBulkActions = [
     showPublish
       ? {
-          content: "Publish",
+          content: t("studio.table.publish"),
           onAction: onBulkPublish,
         }
       : {
-          content: "Unpublish",
+          content: t("studio.table.unpublish"),
           onAction: onBulkUnpublish,
         },
     {
-      content: "Edit author",
+      content: t("studio.table.editAuthor"),
       onAction: onBulkEditAuthor,
     },
   ];
 
   const bulkActions = [
     {
-      content: "Delete articles",
+      content: t("studio.table.deleteArticles"),
       destructive: true,
       onAction: onBulkDelete,
     },
   ];
 
   const headings = [
-    { title: "Title" },
-    { title: "Type" },
-    { title: "Author" },
-    { title: "Last modified" },
-    { title: "SEO" },
-    { title: "GEO" },
-    { title: "Status" },
-    { title: "Action", alignment: "end" },
+    { title: t("studio.table.title") },
+    { title: t("studio.table.type") },
+    { title: t("studio.table.author") },
+    { title: t("studio.table.lastModified") },
+    { title: t("studio.table.seo") },
+    { title: t("studio.table.geo") },
+    { title: t("studio.table.status") },
+    { title: t("studio.table.action"), alignment: "end" },
   ];
 
   const handleSelectionChange = (selectionType, isSelecting, id) => {
@@ -165,7 +167,7 @@ export function StudioTable({
     if (s === "published") {
       return (
         <Badge tone="success" size="small">
-          Published
+          {t("studio.table.statusPublished")}
         </Badge>
       );
     }
@@ -173,7 +175,7 @@ export function StudioTable({
     if (s === "draft") {
       return (
         <Badge tone="subdued" size="small">
-          Draft
+          {t("studio.table.statusDraft")}
         </Badge>
       );
     }
@@ -181,7 +183,7 @@ export function StudioTable({
     if (s === "scheduled") {
       return (
         <Badge tone="info" size="small">
-          Scheduled
+          {t("studio.table.statusScheduled")}
         </Badge>
       );
     }
@@ -206,8 +208,8 @@ export function StudioTable({
 
   const emptyStateMarkup = (
     <EmptySearchResult
-      title="No articles found"
-      description="Try changing the filters or search term"
+      title={t("studio.table.emptyTitle")}
+      description={t("studio.table.emptyDesc")}
       withIllustration
     />
   );

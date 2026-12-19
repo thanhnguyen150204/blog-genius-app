@@ -760,13 +760,24 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         data.imageFallbackUrl ||
         null;
 
+      const rawLangLower = String(language || "").trim().toLowerCase();
+      const resolvedLangCode = /^(vi|vietnamese|tiếng việt)/.test(rawLangLower)
+        ? "vi"
+        : /^(fr|french|français)/.test(rawLangLower)
+        ? "fr"
+        : /^(de|german|deutsch)/.test(rawLangLower)
+        ? "de"
+        : /^(es|spanish|español)/.test(rawLangLower)
+        ? "es"
+        : "en";
+
       const generatedPost = {
         id: `post-${Date.now()}`,
         title: generatedPostTitle,
         mode: "ai",
         isAiGenerated: true,
         creationMode: "ai",
-        language: isViLang ? "vi" : "en",
+        language: resolvedLangCode,
         intent: initialBrief?.dominant_intent || "Informational",
         type: initialBrief?.recommended_content_type || "Informational",
         author: recommendedAuthor?.name || "Editorial Specialist",

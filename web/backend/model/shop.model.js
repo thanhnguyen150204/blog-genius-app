@@ -52,6 +52,11 @@ const shopSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    appLanguage: {
+      type: String,
+      enum: ["en", "vi"],
+      default: "en",
+    },
     isActive: {
       type: Boolean,
       default: true,

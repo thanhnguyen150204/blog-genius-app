@@ -24,7 +24,7 @@ const blogSchema = new mongoose.Schema(
     lastAuditedAt: { type: Date, default: null },
     lastAudit: { type: mongoose.Schema.Types.Mixed, default: null },
     status: { type: String, enum: ["draft", "published"], default: "draft" },
-    language: { type: String, default: "en" },
+    language: { type: String, default: null },
     aiGenerated: { type: Boolean, default: false },
     blocks: { type: Array, default: [] },
     outline: { type: Array, default: [] },

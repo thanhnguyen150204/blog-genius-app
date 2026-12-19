@@ -11,18 +11,20 @@ import {
   Box,
 } from "@shopify/polaris";
 import { ChevronDownIcon, ChevronUpIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../i18n/I18nContext";
 
 export default function KnowledgeBaseSection({
   knowledgeBase,
   setKnowledgeBase,
 }) {
+  const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(true);
 
   return (
     <Layout.AnnotatedSection
       id="knowledge-base"
-      title="Knowledge Base"
-      description="AI-generated store context used for blog content creation"
+      title={t("settings.knowledgeBase.title")}
+      description={t("settings.knowledgeBase.description")}
     >
       <Card>
         <BlockStack gap="300">
@@ -41,10 +43,10 @@ export default function KnowledgeBaseSection({
             <InlineStack align="space-between" blockAlign="start">
               <BlockStack gap="050">
                 <Text variant="bodyMd" fontWeight="semibold">
-                  Store knowledge base content
+                  {t("settings.knowledgeBase.fieldLabel")}
                 </Text>
                 <Text variant="bodySm" tone="subdued">
-                  This content helps AI understand your store when generating blog posts
+                  {t("settings.knowledgeBase.helper")}
                 </Text>
               </BlockStack>
               <Icon
@@ -61,13 +63,13 @@ export default function KnowledgeBaseSection({
           >
             <Box paddingBlockStart="200">
               <TextField
-                label="Store knowledge base content"
+                label={t("settings.knowledgeBase.fieldLabel")}
                 labelHidden
                 value={knowledgeBase}
                 onChange={setKnowledgeBase}
                 multiline={8}
                 autoComplete="off"
-                placeholder="Enter or paste store knowledge base context here..."
+                placeholder={t("settings.knowledgeBase.placeholder")}
               />
             </Box>
           </Collapsible>

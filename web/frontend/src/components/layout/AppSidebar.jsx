@@ -18,6 +18,7 @@ import {
   RefreshIcon,
 } from "@shopify/polaris-icons";
 import "./AppSidebar.scss";
+import { useI18n } from "../../i18n/I18nContext";
 
 function BrandMonogram() {
   return (
@@ -36,6 +37,7 @@ const formatTokens = (n = 0) => {
 };
 
 export default function AppSidebar({ isCollapsed, onToggleCollapse }) {
+  const { t } = useI18n();
   const location = useLocation();
   const [shopInfo, setShopInfo] = useState({
     name: "Loading store...",
@@ -134,27 +136,27 @@ export default function AppSidebar({ isCollapsed, onToggleCollapse }) {
 
   const menuSections = [
     {
-      title: "Main",
+      title: t("nav.main"),
       items: [
-        { label: "Dashboard", path: "/", icon: HomeIcon },
-        { label: "Studio", path: "/studio", icon: ComposeIcon },
-        { label: "Ideas", path: "/content-ideas", icon: LightbulbIcon, badge: "Radar" },
-        { label: "Keywords", path: "/keywords", icon: SearchIcon },
+        { label: t("nav.dashboard"), path: "/", icon: HomeIcon },
+        { label: t("nav.studio"), path: "/studio", icon: ComposeIcon },
+        { label: t("nav.ideas"), path: "/content-ideas", icon: LightbulbIcon, badge: "Radar" },
+        { label: t("nav.keywords"), path: "/keywords", icon: SearchIcon },
       ],
     },
     {
-      title: "Strategy",
+      title: t("nav.strategy"),
       items: [
-        { label: "Strategy", path: "/strategy", icon: TargetIcon },
-        { label: "Authors", path: "/authors", icon: TeamIcon },
-        { label: "Research", path: "/research", icon: BookOpenIcon },
+        { label: t("nav.strategyItem"), path: "/strategy", icon: TargetIcon },
+        { label: t("nav.authors"), path: "/authors", icon: TeamIcon },
+        { label: t("nav.research"), path: "/research", icon: BookOpenIcon },
       ],
     },
     {
-      title: "System",
+      title: t("nav.system"),
       items: [
-        { label: "Settings", path: "/settings", icon: SettingsIcon },
-        { label: "Feedback", path: "/feature-request", icon: ChatIcon },
+        { label: t("nav.settings"), path: "/settings", icon: SettingsIcon },
+        { label: t("nav.feedback"), path: "/feature-request", icon: ChatIcon },
       ],
     },
   ];

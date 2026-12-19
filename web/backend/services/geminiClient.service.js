@@ -44,13 +44,19 @@ export function resolveOpenAiModels(preferredModel) {
   return [configured, ...DEFAULT_OPENAI_MODELS.filter((m) => m !== configured)];
 }
 
+export function getOpenAiApiKey(apiKey) {
+  return String(
+    apiKey || process.env.OPENAI_API_KEY || process.env.OPEN_AI_API_KEY || ""
+  ).trim();
+}
+
 export function resolvePrimaryProviderOrder(preferredProvider) {
   const mode = String(
     preferredProvider || process.env.AI_PRIMARY_PROVIDER || "openai"
   )
     .trim()
     .toLowerCase();
-  const hasOpenAi = Boolean(process.env.OPENAI_API_KEY?.trim());
+  const hasOpenAi = Boolean(getOpenAiApiKey());
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
 
   const order = [];
@@ -193,7 +199,7 @@ export async function generateOpenAiContent({
   responseMimeType,
   timeoutMs = 25000,
 }) {
-  const cleanKey = String(apiKey || process.env.OPENAI_API_KEY || "").trim();
+  const cleanKey = getOpenAiApiKey(apiKey);
   if (!cleanKey) {
     throw new Error("OPENAI_API_KEY is not configured in backend environment variables.");
   }
@@ -230,13 +236,16 @@ export async function generateOpenAiContent({
     if (reasoningModel) {
       body.reasoning_effort = "high";
       if (maxOutputTokens) {
-        // Reserve budget for reasoning tokens plus final output
         body.max_completion_tokens = Math.max(Number(maxOutputTokens) * 4, 1500);
       }
     } else {
       if (temperature !== undefined) body.temperature = temperature;
       if (maxOutputTokens) body.max_tokens = Number(maxOutputTokens);
     }
+
+    const t0 = Date.now();
+    const effectiveTimeout = reasoningModel ? Math.max(timeoutMs, 25000) : timeoutMs;
+    console.log(`[OpenAI] Trying model=${model} (timeout=${effectiveTimeout}ms)`);
 
     try {
       const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -246,7 +255,7 @@ export async function generateOpenAiContent({
           Authorization: `Bearer ${cleanKey}`,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(reasoningModel ? Math.max(timeoutMs, 25000) : timeoutMs),
+        signal: AbortSignal.timeout(effectiveTimeout),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -258,19 +267,37 @@ export async function generateOpenAiContent({
 
       const text = data?.choices?.[0]?.message?.content || "";
       const usage = data?.usage || {};
+      const resolvedModel = data?.model || model;
+      const promptTokens = usage.prompt_tokens || 0;
+      const completionTokens = usage.completion_tokens || 0;
+      const totalTokens = usage.total_tokens || promptTokens + completionTokens;
+
+      console.log(
+        `[OpenAI] SUCCESS model=${resolvedModel} | ${Date.now() - t0}ms | tokens=${totalTokens} (in=${promptTokens}, out=${completionTokens})`
+      );
+      recordAiUsage({
+        provider: "gpt",
+        promptTokens,
+        completionTokens,
+        totalTokens,
+      });
+
       return {
         text,
         usage: {
-          promptTokenCount: usage.prompt_tokens || 0,
-          candidatesTokenCount: usage.completion_tokens || 0,
+          promptTokenCount: promptTokens,
+          candidatesTokenCount: completionTokens,
           cachedContentTokenCount: usage.prompt_tokens_details?.cached_tokens || 0,
         },
-        model: data?.model || model,
+        model: resolvedModel,
         provider: "openai",
       };
     } catch (err) {
       lastError = err;
-      const status = getErrorStatus(err);
+      const status = getErrorStatus(err) || "n/a";
+      console.warn(
+        `[OpenAI] FAIL model=${model} | ${Date.now() - t0}ms | status=${status} | ${err?.message || err}`
+      );
       if (status === 429 || status === 503 || status === 500 || isRetryableError(err)) {
         openAiCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
       }
@@ -296,7 +323,7 @@ export async function generateAiContent({
   openAiApiKey,
   geminiApiKey,
 }) {
-  const cleanOpenAiKey = String(openAiApiKey || process.env.OPENAI_API_KEY || "").trim();
+  const cleanOpenAiKey = getOpenAiApiKey(openAiApiKey);
   const cleanGeminiKey = String(geminiApiKey || process.env.GEMINI_API_KEY || "").trim();
   const mode = String(preferredProvider || process.env.AI_PRIMARY_PROVIDER || "openai")
     .trim()

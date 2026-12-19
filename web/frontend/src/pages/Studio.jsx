@@ -49,15 +49,30 @@ export default function Studio() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  const fetchBlogs = async () => {
+  const fetchBlogs = async (retryCount = 0) => {
     setIsLoading(true);
     setLoadError(null);
     setAuthWarning(null);
     try {
       const res = await fetch("/api/blogs?limit=250");
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+      if (!data && retryCount < 2) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return fetchBlogs(retryCount + 1);
+      }
       if (!res.ok) {
-        throw new Error(data?.message || `HTTP ${res.status}`);
+        throw new Error(data?.message || `HTTP ${res.status} — Server đang khởi động lại, vui lòng thử lại.`);
+      }
+      if (!data) {
+        throw new Error("Server phản hồi rỗng (có thể backend đang khởi động lại). Vui lòng bấm Retry.");
       }
       const list = Array.isArray(data.blogs) ? data.blogs : [];
       const mappedPosts = list.map((b) => ({
@@ -74,7 +89,7 @@ export default function Studio() {
         tags: b.tags || (Array.isArray(b.keywords) ? b.keywords.join(", ") : ""),
         status: b.status === "published" ? "Published" : "Draft",
         visibility: b.status === "published" ? "visible" : "hidden",
-        language: b.language || "en",
+        language: b.language || "",
         author: b.author || "Default (Store Default)",
         authorId: b.authorId || null,
         authorProfile: b.authorProfile || null,

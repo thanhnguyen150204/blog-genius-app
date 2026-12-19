@@ -9,6 +9,7 @@ import {
   DataTable,
   Text,
 } from "@shopify/polaris";
+import { useI18n } from "../../i18n/I18nContext";
 
 function parseLogItem(log) {
   if (!log) return { date: "-", activity: "-", feature: "Blog Builder", credits: "0" };
@@ -59,6 +60,7 @@ export default function CreditHistorySection({
   logs,
   onOpenBuyCreditsModal,
 }) {
+  const { t } = useI18n();
   const rows = (logs || []).map((log, idx) => {
     const item = parseLogItem(log);
     const creditsNum = parseInt(item.credits, 10);
@@ -87,21 +89,21 @@ export default function CreditHistorySection({
   return (
     <Layout.AnnotatedSection
       id="credit-history"
-      title="Credit history"
-      description="Track your monthly and lifetime AI credit balances and usage activity."
+      title={t("settings.creditHistory.title")}
+      description={t("settings.creditHistory.description")}
     >
       <Card>
         <BlockStack gap="400">
           <InlineStack align="space-between" blockAlign="center" wrap gap="200">
             <InlineStack gap="200" blockAlign="center">
-              <Badge tone="info">{monthlyCredits} monthly credits</Badge>
-              <Badge tone="success">{lifetimeCredits} lifetime credits</Badge>
+              <Badge tone="info">{t("settings.creditHistory.monthlyBadge", { count: monthlyCredits })}</Badge>
+              <Badge tone="success">{t("settings.creditHistory.lifetimeBadge", { count: lifetimeCredits })}</Badge>
             </InlineStack>
             <Button
               variant="primary"
               onClick={onOpenBuyCreditsModal}
             >
-              Buy more
+              {t("settings.creditHistory.buyMore")}
             </Button>
           </InlineStack>
 
@@ -115,14 +117,19 @@ export default function CreditHistorySection({
             {rows.length === 0 ? (
               <Box padding="600">
                 <Text tone="subdued" alignment="center">
-                  No credit activity recorded yet.
+                  {t("settings.creditHistory.empty")}
                 </Text>
               </Box>
             ) : (
               <div style={{ maxHeight: "240px", overflowY: "auto" }}>
                 <DataTable
                   columnContentTypes={["text", "text", "text", "text"]}
-                  headings={["Date & Time", "Activity", "Feature", "Credits"]}
+                  headings={[
+                    t("settings.creditHistory.colDate"),
+                    t("settings.creditHistory.colActivity"),
+                    t("settings.creditHistory.colFeature"),
+                    t("settings.creditHistory.colCredits"),
+                  ]}
                   rows={rows}
                   hoverable
                 />

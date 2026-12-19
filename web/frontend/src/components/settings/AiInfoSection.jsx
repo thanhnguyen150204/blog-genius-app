@@ -10,6 +10,7 @@ import {
 } from "@shopify/polaris";
 import { MagicIcon } from "@shopify/polaris-icons";
 import { LANGUAGE_OPTIONS, TARGET_MARKET_OPTIONS } from "./SettingsHelpers";
+import { useI18n } from "../../i18n/I18nContext";
 
 export default function AiInfoSection({
   businessDesc,
@@ -26,11 +27,12 @@ export default function AiInfoSection({
   setTargetMarket,
   onAutoSuggestAI,
 }) {
+  const { t } = useI18n();
   return (
     <Layout.AnnotatedSection
       id="ai-info"
-      title="Useful information for AI"
-      description="This information provides AI with business context to generate more tailored and relevant content for your blog posts."
+      title={t("settings.aiInfo.title")}
+      description={t("settings.aiInfo.description")}
     >
       <Card>
         <BlockStack gap="400">
@@ -38,7 +40,7 @@ export default function AiInfoSection({
           <BlockStack gap="200">
             <InlineStack align="space-between" blockAlign="center">
               <Text variant="bodyMd" fontWeight="semibold">
-                Business description
+                {t("settings.aiInfo.businessDesc")}
               </Text>
               <InlineStack gap="200" blockAlign="center">
                 <div style={{ width: "135px" }}>
@@ -59,12 +61,12 @@ export default function AiInfoSection({
               </InlineStack>
             </InlineStack>
             <TextField
-              label="Business description"
+              label={t("settings.aiInfo.businessDesc")}
               labelHidden
               multiline={3}
               value={businessDesc}
               onChange={(val) => setBusinessDesc(val.slice(0, 500))}
-              placeholder="Enter your business description"
+              placeholder={t("settings.aiInfo.businessDescPlaceholder")}
               autoComplete="off"
               maxLength={500}
               showCharacterCount
@@ -75,7 +77,7 @@ export default function AiInfoSection({
           <BlockStack gap="200">
             <InlineStack align="space-between" blockAlign="center">
               <Text variant="bodyMd" fontWeight="semibold">
-                Target customer
+                {t("settings.aiInfo.targetCustomer")}
               </Text>
               <InlineStack gap="200" blockAlign="center">
                 <div style={{ width: "135px" }}>
@@ -96,12 +98,12 @@ export default function AiInfoSection({
               </InlineStack>
             </InlineStack>
             <TextField
-              label="Target customer"
+              label={t("settings.aiInfo.targetCustomer")}
               labelHidden
               multiline={3}
               value={targetCustomer}
               onChange={(val) => setTargetCustomer(val.slice(0, 500))}
-              placeholder="Enter your target customer description"
+              placeholder={t("settings.aiInfo.targetCustomerPlaceholder")}
               autoComplete="off"
               maxLength={500}
               showCharacterCount
@@ -111,15 +113,15 @@ export default function AiInfoSection({
           {/* Brand voice */}
           <BlockStack gap="200">
             <Text variant="bodyMd" fontWeight="semibold">
-              Brand voice
+              {t("settings.aiInfo.brandVoice")}
             </Text>
             <TextField
-              label="Brand voice"
+              label={t("settings.aiInfo.brandVoice")}
               labelHidden
               multiline={3}
               value={brandVoice}
               onChange={(val) => setBrandVoice(val.slice(0, 500))}
-              placeholder="Enter your brand voice"
+              placeholder={t("settings.aiInfo.brandVoicePlaceholder")}
               autoComplete="off"
               maxLength={500}
               showCharacterCount
@@ -128,7 +130,7 @@ export default function AiInfoSection({
 
           {/* Target market */}
           <Select
-            label="Target market"
+            label={t("settings.aiInfo.targetMarket")}
             options={TARGET_MARKET_OPTIONS}
             value={targetMarket}
             onChange={setTargetMarket}

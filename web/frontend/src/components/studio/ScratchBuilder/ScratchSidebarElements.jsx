@@ -6,9 +6,11 @@ import {
   ELEMENT_TOOLS,
   ElementCategorySection,
 } from "./elements";
+import { useI18n } from "../../../i18n/I18nContext";
 import "./scratchSidebar.scss";
 
 export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [] }) {
+  const { t } = useI18n();
   const [selectedLanguage, setSelectedLanguage] = useState("en");
   const hasSummaryBlock = blocks.some((b) => b?.type === "answer-block");
 
@@ -25,7 +27,7 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [
 
   const getDisabledReason = (tool) =>
     tool?.type === "answer-block" && hasSummaryBlock
-      ? "Only one Summary block is allowed per post"
+      ? t("studio.elements.summaryLimit")
       : "";
 
   const handleToolClick = (tool) => {
@@ -56,11 +58,11 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [
                 onChange={setSelectedLanguage}
               />
             </div>
-            <Tooltip content="Translate content" preferredPosition="below">
+            <Tooltip content={t("studio.elements.translateContent")} preferredPosition="below">
               <Button
                 icon={LanguageIcon}
                 variant="tertiary"
-                accessibilityLabel="Translate language"
+                accessibilityLabel={t("studio.elements.translateContent")}
               />
             </Tooltip>
           </div>
@@ -70,10 +72,10 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [
         <div className="sb-cards">
           <div className="sb-section-header">
             <Text variant="headingMd" as="h5">
-              Elements
+              {t("studio.elements.title")}
             </Text>
             <Text variant="bodyXs" as="span" tone="subdued">
-              Click or drag to canvas
+              {t("studio.elements.subtitle")}
             </Text>
           </div>
 

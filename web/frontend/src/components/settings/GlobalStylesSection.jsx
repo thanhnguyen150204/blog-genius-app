@@ -14,6 +14,7 @@ import ProductGridStyleItem from "./styles/ProductGridStyleItem";
 import ButtonStyleItem from "./styles/ButtonStyleItem";
 import ImageAndTextStyleItem from "./styles/ImageAndTextStyleItem";
 import TableOfContentStyleItem from "./styles/TableOfContentStyleItem";
+import { useI18n } from "../../i18n/I18nContext";
 
 export default function GlobalStylesSection({
   expandedStyles,
@@ -202,11 +203,12 @@ export default function GlobalStylesSection({
   tocExcludeHeadings,
   setTocExcludeHeadings,
 }) {
+  const { t } = useI18n();
   return (
     <Layout.AnnotatedSection
       id="global-styles"
-      title="Global styles"
-      description="Customize global typography and element styling for all blog articles."
+      title={t("settings.globalStyles.title")}
+      description={t("settings.globalStyles.description")}
     >
       <Card padding="0">
         <ContentStyleItem

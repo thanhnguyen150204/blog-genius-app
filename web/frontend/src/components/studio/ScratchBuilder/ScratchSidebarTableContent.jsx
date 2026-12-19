@@ -18,6 +18,7 @@ import {
   DuplicateIcon,
   LanguageIcon,
 } from "@shopify/polaris-icons";
+import { useI18n } from "../../../i18n/I18nContext";
 import "./scratchSidebar.scss";
 
 export function ScratchSidebarTableContent({
@@ -25,6 +26,7 @@ export function ScratchSidebarTableContent({
   onChange,
   blocks = [],
 }) {
+  const { t } = useI18n();
   const colorInputRef = useRef(null);
   const [isExcludeModalOpen, setIsExcludeModalOpen] = useState(false);
 
@@ -70,7 +72,7 @@ export function ScratchSidebarTableContent({
   const handleScanHeadings = () => {
     const scanned = getDetectedHeadings();
     updateToc({ detectedHeadings: scanned });
-    setStatusFeedback("Table of Contents headings refreshed!");
+    setStatusFeedback(t("studio.toc.feedbackRefreshed", "Table of Contents headings refreshed!"));
     setTimeout(() => setStatusFeedback(null), 2500);
   };
 
@@ -86,7 +88,9 @@ export function ScratchSidebarTableContent({
         excludedHeadingTypes: toc.excludedHeadingTypes || [],
       };
       localStorage.setItem("bloggenius_global_toc_style", JSON.stringify(globalPreset));
-      setStatusFeedback("Global Table of Contents style saved successfully!");
+      setStatusFeedback(
+        t("studio.toc.feedbackGlobalSaved", "Global Table of Contents style saved successfully!")
+      );
       setTimeout(() => setStatusFeedback(null), 3000);
     } catch (e) {
       console.error("Failed to save global TOC style:", e);
@@ -102,7 +106,9 @@ export function ScratchSidebarTableContent({
           enabled: true,
           ...parsed,
         });
-        setStatusFeedback("Applied Global Table of Contents style!");
+        setStatusFeedback(
+          t("studio.toc.feedbackGlobalApplied", "Applied Global Table of Contents style!")
+        );
       } else {
         const defaultGlobal = {
           enabled: true,
@@ -116,7 +122,9 @@ export function ScratchSidebarTableContent({
         };
         updateToc(defaultGlobal);
         localStorage.setItem("bloggenius_global_toc_style", JSON.stringify(defaultGlobal));
-        setStatusFeedback("Applied default Global Table of Contents style!");
+        setStatusFeedback(
+          t("studio.toc.feedbackDefaultApplied", "Applied default Global Table of Contents style!")
+        );
       }
       setTimeout(() => setStatusFeedback(null), 3000);
     } catch (e) {
@@ -133,21 +141,21 @@ export function ScratchSidebarTableContent({
   ];
 
   const listStyleOptions = [
-    { label: "None (Text only)", value: "none" },
-    { label: "Numbered (1, 2, 3...)", value: "numbered" },
-    { label: "Bulleted (•, •, •...)", value: "bulleted" },
-    { label: "Roman (I, II, III...)", value: "roman" },
+    { label: t("studio.toc.listStyleOptions.none", "None (Text only)"), value: "none" },
+    { label: t("studio.toc.listStyleOptions.numbered", "Numbered (1, 2, 3...)"), value: "numbered" },
+    { label: t("studio.toc.listStyleOptions.bulleted", "Bulleted (•, •, •...)"), value: "bulleted" },
+    { label: t("studio.toc.listStyleOptions.roman", "Roman (I, II, III...)"), value: "roman" },
   ];
 
   const indentationOptions = [
-    { label: "Hierarchical (Indented)", value: "hierarchical" },
-    { label: "Flat (No indent)", value: "flat" },
+    { label: t("studio.toc.indentationOptions.hierarchical", "Hierarchical (Indented)"), value: "hierarchical" },
+    { label: t("studio.toc.indentationOptions.flat", "Flat (No indent)"), value: "flat" },
   ];
 
   const layoutOptions = [
-    { label: "1 Column", value: "1-col" },
-    { label: "2 Columns", value: "2-col" },
-    { label: "3 Columns", value: "3-col" },
+    { label: t("studio.toc.layoutOptions.1-col", "1 Column"), value: "1-col" },
+    { label: t("studio.toc.layoutOptions.2-col", "2 Columns"), value: "2-col" },
+    { label: t("studio.toc.layoutOptions.3-col", "3 Columns"), value: "3-col" },
   ];
 
   const headingTypesList = ["h1", "h2", "h3", "h4", "h5", "h6"];
@@ -171,18 +179,18 @@ export function ScratchSidebarTableContent({
           <div className="sb-translation-bar">
             <div className="sb-translation-bar__select">
               <Select
-                label="Language"
+                label={t("studio.toc.languageLabel", "Language")}
                 labelHidden
                 options={languageOptions}
                 value={postData.language || "en"}
                 onChange={(val) => onChange({ language: val })}
               />
             </div>
-            <Tooltip content="Translate content" preferredPosition="below">
+            <Tooltip content={t("studio.toc.translateContent", "Translate content")} preferredPosition="below">
               <Button
                 icon={LanguageIcon}
                 variant="tertiary"
-                accessibilityLabel="Translate language"
+                accessibilityLabel={t("studio.toc.translateLanguageLabel", "Translate language")}
               />
             </Tooltip>
           </div>
@@ -192,35 +200,35 @@ export function ScratchSidebarTableContent({
         <div className="sb-cards">
           <div className="sb-section-header">
             <Text variant="headingMd" as="h5">
-              Table Content
+              {t("studio.toc.heading", "Table Content")}
             </Text>
             {tocEnabled && (
               <InlineStack gap="100">
-                <Tooltip content="Refresh table of content">
+                <Tooltip content={t("studio.toc.refreshTooltip", "Refresh table of content")}>
                   <Button
                     size="slim"
                     icon={RefreshIcon}
                     variant="plain"
                     onClick={handleScanHeadings}
-                    accessibilityLabel="Refresh Table of Contents"
+                    accessibilityLabel={t("studio.toc.refreshAria", "Refresh Table of Contents")}
                   />
                 </Tooltip>
-                <Tooltip content="Set as global style">
+                <Tooltip content={t("studio.toc.saveGlobalTooltip", "Set as global style")}>
                   <Button
                     size="slim"
                     icon={SaveIcon}
                     variant="plain"
                     onClick={handleSaveGlobalType}
-                    accessibilityLabel="Set as global style"
+                    accessibilityLabel={t("studio.toc.saveGlobalTooltip", "Set as global style")}
                   />
                 </Tooltip>
-                <Tooltip content="Use global style">
+                <Tooltip content={t("studio.toc.applyGlobalTooltip", "Use global style")}>
                   <Button
                     size="slim"
                     icon={DuplicateIcon}
                     variant="plain"
                     onClick={handleApplyGlobalType}
-                    accessibilityLabel="Use global style"
+                    accessibilityLabel={t("studio.toc.applyGlobalTooltip", "Use global style")}
                   />
                 </Tooltip>
               </InlineStack>
@@ -241,7 +249,7 @@ export function ScratchSidebarTableContent({
                 style={{ cursor: "pointer", userSelect: "none" }}
               >
                 <Text variant="bodyMd" as="span" fontWeight="medium">
-                  Show Table of Content in article
+                  {t("studio.toc.showInArticle", "Show Table of Content in article")}
                 </Text>
               </label>
               <button
@@ -260,16 +268,16 @@ export function ScratchSidebarTableContent({
               <div className="sb-card__divider-top">
                 <BlockStack gap="300">
                   <TextField
-                    label="Title"
+                    label={t("studio.toc.titleLabel", "Title")}
                     value={toc.title !== undefined ? toc.title : "Table of Contents"}
                     onChange={(val) => updateToc({ title: val })}
-                    placeholder="Table of Contents"
+                    placeholder={t("studio.toc.titlePlaceholder", "Table of Contents")}
                     autoComplete="off"
                   />
 
                   <BlockStack gap="100">
                     <Text variant="bodySm" tone="subdued">
-                      Text color
+                      {t("studio.toc.textColor", "Text color")}
                     </Text>
                     <InlineStack gap="200" blockAlign="center">
                       <div
@@ -283,7 +291,7 @@ export function ScratchSidebarTableContent({
                           cursor: "pointer",
                           flexShrink: 0,
                         }}
-                        title="Choose text color"
+                        title={t("studio.toc.chooseTextColor", "Choose text color")}
                       />
                       <input
                         type="color"
@@ -294,7 +302,7 @@ export function ScratchSidebarTableContent({
                       />
                       <div style={{ flex: 1 }}>
                         <TextField
-                          label="Text color"
+                          label={t("studio.toc.textColor", "Text color")}
                           labelHidden
                           value={toc.textColor || "#000000"}
                           onChange={(val) => updateToc({ textColor: val })}
@@ -306,44 +314,46 @@ export function ScratchSidebarTableContent({
                   </BlockStack>
 
                   <Select
-                    label="Numbering / List style"
+                    label={t("studio.toc.listStyle", "Numbering / List style")}
                     options={listStyleOptions}
                     value={toc.listStyle || "none"}
                     onChange={(val) => updateToc({ listStyle: val })}
                   />
 
                   <Select
-                    label="Indentation"
+                    label={t("studio.toc.indentation", "Indentation")}
                     options={indentationOptions}
                     value={toc.indentation || "hierarchical"}
                     onChange={(val) => updateToc({ indentation: val })}
                   />
 
                   <Select
-                    label="Layout"
+                    label={t("studio.toc.layout", "Layout")}
                     options={layoutOptions}
                     value={toc.layout || "1-col"}
                     onChange={(val) => updateToc({ layout: val })}
                   />
 
                   <Checkbox
-                    label="Collapsible"
+                    label={t("studio.toc.collapsible", "Collapsible")}
                     checked={Boolean(toc.collapsible)}
                     onChange={(val) => updateToc({ collapsible: val })}
                   />
 
                   <TextField
-                    label="Exclude heading types"
+                    label={t("studio.toc.excludeHeadingTypes", "Exclude heading types")}
                     value={
                       toc.excludedHeadingTypes && toc.excludedHeadingTypes.length > 0
                         ? toc.excludedHeadingTypes.map((t) => t.toUpperCase()).join(", ")
                         : ""
                     }
-                    placeholder="Select heading types to exclude"
+                    placeholder={t("studio.toc.excludePlaceholder", "Select heading types to exclude")}
                     readOnly
                     autoComplete="off"
                     connectedRight={
-                      <Button onClick={() => setIsExcludeModalOpen(true)}>Select</Button>
+                      <Button onClick={() => setIsExcludeModalOpen(true)}>
+                        {t("studio.toc.select", "Select")}
+                      </Button>
                     }
                   />
                 </BlockStack>
@@ -357,12 +367,12 @@ export function ScratchSidebarTableContent({
               <div className="sb-card__header-row">
                 <InlineStack gap="200" blockAlign="center">
                   <Text variant="headingSm" as="h6">
-                    Headings
+                    {t("studio.toc.headings", "Headings")}
                   </Text>
                   <Badge tone="info">{String(detectedHeadings.length)}</Badge>
                 </InlineStack>
                 <Button variant="plain" icon={RefreshIcon} onClick={handleScanHeadings}>
-                  Update
+                  {t("studio.toc.update", "Update")}
                 </Button>
               </div>
 
@@ -417,7 +427,10 @@ export function ScratchSidebarTableContent({
                 </div>
               ) : (
                 <Text variant="bodyXs" tone="subdued">
-                  No headings found in article yet. Headings added to your article will appear here automatically.
+                  {t(
+                    "studio.toc.emptyHeadings",
+                    "No headings found in article yet. Headings added to your article will appear here automatically."
+                  )}
                 </Text>
               )}
             </div>
@@ -428,16 +441,19 @@ export function ScratchSidebarTableContent({
       <Modal
         open={isExcludeModalOpen}
         onClose={() => setIsExcludeModalOpen(false)}
-        title="Exclude heading types"
+        title={t("studio.toc.excludeHeadingTypes", "Exclude heading types")}
         primaryAction={{
-          content: "Done",
+          content: t("studio.toc.done", "Done"),
           onAction: () => setIsExcludeModalOpen(false),
         }}
       >
         <Modal.Section>
           <BlockStack gap="200">
             <Text variant="bodySm" tone="subdued">
-              Select heading levels to omit from the Table of Contents:
+              {t(
+                "studio.toc.excludeModalDesc",
+                "Select heading levels to omit from the Table of Contents:"
+              )}
             </Text>
             <InlineStack gap="300" wrap>
               {headingTypesList.map((tag) => {

@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
 import { Page, Layout, BlockStack, Tabs } from "@shopify/polaris";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { useI18n } from "../i18n/I18nContext";
 import {
   AiInfoSection,
   KnowledgeBaseSection,
   StoreSyncSection,
+  AppLanguageSection,
   StorefrontPasswordSection,
   GlobalStylesSection,
   ClaudeApiKeySection,
@@ -17,6 +19,7 @@ import {
 
 export default function Settings() {
   const shopify = useAppBridge();
+  const { t } = useI18n();
 
   const [selectedTabIndex, setSelectedTabIndex] = useState(0);
 
@@ -405,13 +408,18 @@ export default function Settings() {
     );
   };
 
+  const localizedTabs = SETTINGS_TABS.map((tab, idx) => ({
+    ...tab,
+    content: idx === 0 ? t("settings.tabs.general") : t("settings.tabs.assets"),
+  }));
+
   return (
     <Page
-      title="Settings"
+      title={t("settings.pageTitle")}
     >
       <BlockStack gap="500">
         <Tabs
-          tabs={SETTINGS_TABS}
+          tabs={localizedTabs}
           selected={selectedTabIndex}
           onSelect={setSelectedTabIndex}
         />
@@ -438,6 +446,8 @@ export default function Settings() {
               knowledgeBase={knowledgeBase}
               setKnowledgeBase={setKnowledgeBase}
             />
+
+            <AppLanguageSection />
 
             <StoreSyncSection
               shopDomain={syncShopDomain}
