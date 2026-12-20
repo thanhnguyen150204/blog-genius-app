@@ -68,32 +68,53 @@ export const GENERATE_SECTION_CACHE_CONTEXT = (brief = {}) => `=== 2. GLOBAL ART
     : ""
 }${
   Array.isArray(brief.storeCollections) && brief.storeCollections.length > 0
-    ? `\n- Available Store Collections for <div data-block="collection-card">: ${brief.storeCollections
+    ? `\n- Available Store Collections for <div data-block="collection-card"> or internal <a href="/collections/..."> links: ${brief.storeCollections
         .filter((c) => c?.handle || c?.title)
         .slice(0, 4)
-        .map((c) => `${c.title || "Collection"} (handle="${c.handle || ""}")`)
+        .map((c) => `${c.title || "Collection"} (handle="${c.handle || ""}", url="/collections/${c.handle || ""}")`)
         .join(" | ")}`
     : ""
+}${
+  (() => {
+    const internalLinks = Array.isArray(brief.storeInternalLinks) && brief.storeInternalLinks.length > 0
+      ? brief.storeInternalLinks
+      : Array.isArray(brief.store_internal_links) && brief.store_internal_links.length > 0
+      ? brief.store_internal_links
+      : Array.isArray(brief.internalLinks) && brief.internalLinks.length > 0
+      ? brief.internalLinks
+      : [];
+    return internalLinks.length > 0
+      ? `\n- Available Store Internal Links (weave 1-2 naturally in body <p> using clean relative paths, descriptive anchor text, ZERO rel="nofollow", ZERO ?utm_): ${internalLinks
+          .filter((l) => l?.url || typeof l === "string")
+          .slice(0, 5)
+          .map((l) =>
+            typeof l === "string"
+              ? l
+              : `${l.title || l.anchor || "Related guide"} (url="${l.url}")`
+          )
+          .join(" | ")}`
+      : "";
+  })()
 }${
   brief.referenceContext
     ? `\n\n=== REFERENCE KNOWLEDGE & BRAND GUIDELINES ===\n${brief.referenceContext}`
     : ""
 }
 
-=== EDITORIAL, SEO (37 RULES) & PRINCETON GEO (16 RULES) ===
-1. [People-First & Anti-Stuffing]: Prioritize real reader utility, hands-on trade-offs, and original insight over generic summaries. Integrate semantic terms naturally without repetitive exact-match stuffing (keep primary keyword density strictly under 2.5%).
-2. [Evidence]: Use concrete examples, clearly marked hypothetical situations and practical checks. Never guess technical specs, prices, dates or statistics. Do not present a recommendation as a quotation.
-3. [Links]: Use descriptive anchors only for relevant store destinations supplied in the brief.
-4. [Scannability, Heading & CWV DOM Hygiene]: Keep EVERY <p>...</p> paragraph crisp and scannable (2-4 sentences, strictly under 140 words) with semantic HTML, zero inline styles, and zero repeated H1/H2/H3 heading tags inside section bodies.`;
+=== EDITORIAL, SEO & PRINCETON GEO EXCELLENCE TARGETS (NON-THEME) ===
+1. [People-First & Anti-Stuffing]: Prioritize real reader utility, hands-on trade-offs, and original insight over generic summaries. Integrate semantic terms naturally without repetitive exact-match stuffing (keep primary keyword density strictly under 2.5%, never repeat AI filler clichés).
+2. [Evidence & Fact Density]: Use concrete examples, specific measurements, timeframes, percentages, or ranges supported by the brief/store data. Never guess technical specs, prices, dates or statistics, and never present a recommendation as a quotation.
+3. [Internal Links & Anchor Hygiene]: Include at least 1-2 natural dofollow internal links (<a href="/blogs/...">, <a href="/collections/...">, or <a href="/products/...">) using descriptive anchor text (never "click here", "read more", "xem thêm", or href="#"). Never add rel="nofollow" or ?utm_ params on internal links.
+4. [Scannability, Structured Content & DOM Hygiene]: Keep EVERY <p>...</p> paragraph crisp (2-4 sentences, strictly <= 140 words, never > 180 words), include structured lists (<ul>/<ol>) or comparison tables (<table>) where helpful, and emit zero inline styles or repeated H1/H2 heading tags.`;
 
 const SECTION_OUTPUT_RULES = `2. [Sources]: The server inserts sourced quotes separately. No external links, citations, blockquotes, quotation marks around attributed statements or invented facts.
 3. [Store Integration & SXO]: If Available Store Products or Store Collections are listed in Section 2 and fit naturally in this section, embed a native <div data-block="product-card" data-handle="..." data-title="..."></div> (or <div data-block="collection-card" data-handle="..." data-title="..."></div>) OR link to them using their exact relative path (/products/... or /collections/...) with descriptive anchor text (NO rel="nofollow", NO ?utm_).
 
 === 5. OUTPUT FORMAT RULES ===
 - Wrap narrative paragraphs cleanly in <p>...</p> tags (strictly <= 140 words per paragraph).
-- Allowed tags: <p>, <ul>, <ol>, <li>, <table>, <thead>, <tbody>, <tr>, <th>, <td>, <strong>, <em>, <a>, <div data-block="answer-block" data-title="...">, <div data-block="callout" data-title="...">, <div data-block="fact-highlight" data-title="...">, <div data-block="product-card" data-handle="..." data-title="...">, <div data-block="collection-card" data-handle="..." data-title="...">, <div data-block="button" data-url="..." data-label="...">.
+- Allowed tags: <p>, <h3> (ONLY for assigned subheadings inside an H2 section), <ul>, <ol>, <li>, <table>, <thead>, <tbody>, <tr>, <th>, <td>, <strong>, <em>, <a>, <div data-block="answer-block" data-title="...">, <div data-block="callout" data-title="...">, <div data-block="fact-highlight" data-title="...">, <div data-block="product-card" data-handle="..." data-title="...">, <div data-block="collection-card" data-handle="..." data-title="...">, <div data-block="button" data-url="..." data-label="...">.
 - Spotless spelling and grammar in the target language.
-- Do NOT output markdown code blocks (\`\`\`html), inline style attributes, <h1>/<h2>/<h3>/<h4> tags, or repeat the section heading text.`;
+- Do NOT output markdown code blocks (\`\`\`html), inline style attributes, <h1>/<h2>/<h4> tags, or repeat the section's main H2 heading text.`;
 
 // Keep all invariant text ahead of the first section-specific token.
 export const SHARED_ARTICLE_PREFIX = (brief, plan) => [
@@ -212,10 +233,20 @@ export const GENERATE_SECTION_PROMPT = (
     sectionElementInstruction = "Give a concrete explanation and an example. Use <ol> for steps or <ul> for alternatives only if that makes the explanation clearer.";
   }
 
+  const subSections = Array.isArray(section.subSections) ? section.subSections.filter((s) => s?.title) : [];
+  const subSectionsText =
+    subSections.length > 0
+      ? `\n- Required H3 Subheadings (output each as <h3>Exact Subheading</h3> followed by 1-2 focused <p>/<ul>/<ol> blocks without repeating the parent H2):\n${subSections
+          .map((sub, idx) => `  ${idx + 1}. ${sub.title}${sub.description ? ` — ${sub.description}` : ""}`)
+          .join("\n")}`
+      : "";
+
   const openingRule = !isIntro && !isFaq && !section.isClosing && section.level === "h2"
     ? brief.insertSectionSummary === false
       ? "Start directly with the explanation. Do not create a summary box."
-      : 'Start with exactly one <div data-block="answer-block"><p>Self-contained 40-60 word answer to this H2</p></div>. Then explain with an example, aiming for 150-300 words including child H3s. Leave their details to them.'
+      : subSections.length > 0
+      ? 'Start with exactly one <div data-block="answer-block"><p>Self-contained 40-60 word answer to this H2</p></div>, then cover each listed <h3> subheading concisely without repeating the answer.'
+      : 'Start with exactly one <div data-block="answer-block"><p>Self-contained 40-60 word answer to this H2</p></div>. Then explain with an example, aiming for 150-300 words.'
     : "Do not emit an answer-block.";
   return `
 You are a Principal SEO/GEO E-E-A-T content writer crafting an authoritative e-commerce blog post.
@@ -226,7 +257,7 @@ Write original, non-repetitive content for the following section strictly in ${
 === 1. CURRENT SECTION TO WRITE ===
 - Heading Level: ${section.level ? section.level.toUpperCase() : "H2"}
 - Section Title: "${section.title}"
-- Goal / Guidance: "${section.description || "In-depth explanation, practical trade-offs, and verified E-E-A-T evidence"}"${sectionWordTarget}${assignedPointsText}
+- Goal / Guidance: "${section.description || "In-depth explanation, practical trade-offs, and verified E-E-A-T evidence"}"${sectionWordTarget}${assignedPointsText}${subSectionsText}
 ${globalBriefBlock}
 ${writingContext || `=== 3. ROLLING CONTEXT (PREVIOUS SECTIONS) ===
 ${coveredLine}${

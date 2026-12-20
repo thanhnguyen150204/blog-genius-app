@@ -539,7 +539,7 @@ export const createAndSyncBlog = async (
   }
 
   validateSchedule(data, syncToShopify);
-  const { scheduledAt, publishedAt: _publishedAt, ...content } = data;
+  const { scheduledAt, ...content } = data;
   const savedBlog = await createBlog(shopDomain, content);
   if (!syncToShopify) {
     return {
@@ -615,7 +615,7 @@ export const updateAndSyncBlog = async (
 
   validateSchedule(data, syncToShopify);
   const oldHandle = targetDoc.handle || "";
-  const { scheduledAt, publishedAt: _publishedAt, ...content } = data;
+  const { scheduledAt, ...content } = data;
   const wasScheduled = Boolean(futurePublication(targetDoc));
   // Keep the last confirmed visibility until Shopify acknowledges a schedule change.
   if (scheduledAt || wasScheduled) {

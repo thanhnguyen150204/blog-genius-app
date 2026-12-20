@@ -142,7 +142,13 @@ export const evaluateGeoCriteria = ({
     signals.numericFactCount >= 2 || signals.articleOutboundCitations >= 1;
 
   const internalLinks = Array.isArray(signals.links)
-    ? signals.links.filter((l) => l.isInternal && l.isCrawlable)
+    ? signals.links.filter(
+        (l) =>
+          l.isInternal &&
+          l.isCrawlable &&
+          l.inArticleContent !== false &&
+          !l.isUtilityLink
+      )
     : [];
   const hasInternalDiscovery = internalLinks.length >= 1;
 

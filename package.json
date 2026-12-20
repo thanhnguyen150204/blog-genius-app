@@ -5,7 +5,7 @@
     "postinstall": "cd web/backend && yarn install && cd ../frontend && yarn install",
     "dev": "shopify app dev",
     "serve:ai": "python ai_services/research_qlora/serve/serve.py",
-    "dev-local": "shopify app dev --config shopify.app.blog-app.toml",
+    "dev-local": "shopify app dev --config shopify.app.bloggenus.toml",
     "build": "cd web/frontend && yarn build",
     "deploy": "shopify app deploy",
     "config:link": "shopify app config link",

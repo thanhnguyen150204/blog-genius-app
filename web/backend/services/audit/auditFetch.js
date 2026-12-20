@@ -8,7 +8,6 @@ function publicAddress(address) {
   return ipaddr.process(address).range() === "unicast";
 }
 
-// Check addresses at connection time, including every redirect and linked resource.
 const dispatcher = new Agent({
   connections: 6,
   connect: {

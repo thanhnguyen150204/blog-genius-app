@@ -177,7 +177,8 @@ const ensureUniqueSlug = async (shopDomain, desiredSlug, excludeId = null) => {
   const base = toAuthorSlug(desiredSlug);
   let candidate = base;
   let counter = 2;
-  while (true) {
+  const check = true;
+  while (check) {
     const query = { shopId: shopDomain, slug: candidate };
     if (excludeId) query._id = { $ne: excludeId };
     const exists = await Author.exists(query);

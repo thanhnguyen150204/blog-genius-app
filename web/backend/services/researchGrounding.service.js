@@ -8,7 +8,7 @@ import { recordAiUsage } from "./aiUsage.service.js";
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-const DEFAULT_OPENAI_MODELS = ["gpt-6.2-sol"];
+const DEFAULT_OPENAI_MODELS = ["gpt-6-luna"];
 const OPENAI_COOLDOWN_MS = 60_000;
 const openAiModelCooldownUntil = new Map();
 

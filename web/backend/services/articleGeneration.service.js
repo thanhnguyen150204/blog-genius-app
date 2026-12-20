@@ -146,6 +146,7 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
       isIntro: true,
       isFaqSection: false,
       faqQuestions: [],
+      subSections: [],
     },
   ];
 
@@ -162,15 +163,24 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
         isIntro: false,
         isFaqSection: insideFaq,
         faqQuestions: [],
+        subSections: [],
       });
     } else if (sec.level === "h3") {
+      const last = plan[plan.length - 1];
       if (insideFaq || sec.isFaqQuestion) {
         if (brief.includeFaq === false) continue;
-        const last = plan[plan.length - 1];
         if (last && last.isFaqSection) {
           last.faqQuestions.push(sec.title);
           continue;
         }
+      }
+      if (last && last.level === "h2" && !last.isFaqSection) {
+        last.subSections.push({
+          id: sec.id,
+          title: sec.title,
+          description: sec.description || "",
+        });
+        continue;
       }
       plan.push({
         id: sec.id,
@@ -180,6 +190,7 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
         isIntro: false,
         isFaqSection: false,
         faqQuestions: [],
+        subSections: [],
       });
     }
   }
@@ -187,21 +198,31 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
   // Keep an explicit conclusion, otherwise finish after FAQ without inventing a new heading.
   const closingIndex = plan.findIndex((s) => s.level === "h2" && !s.isFaqSection &&
     /^(?:kết luận|kết bài|tổng kết|lời kết|conclusion|final thoughts|closing thoughts)(?:$|[\s:–-])/i.test(s.title));
-  const explicitClosing = closingIndex >= 0 && plan[closingIndex + 1]?.level !== "h3"
+  const explicitClosing = closingIndex >= 0 && !plan[closingIndex]?.subSections?.length
     ? plan.splice(closingIndex, 1)[0] : null;
   const bodyH2Steps = plan.filter((s) => !s.isIntro && !s.isFaqSection && s.level === "h2");
   if (bodyH2Steps.length > 0) {
-    const tableStep = bodyH2Steps.find((s) => isComparisonHeadingTitle(s.title));
-    if (tableStep) tableStep.encourageTable = true;
-
-    const calloutCandidates = bodyH2Steps.filter((s) => s !== tableStep);
+    const calloutCandidates = bodyH2Steps;
     const calloutStep =
       calloutCandidates.find((s) =>
         /\b(mistake|avoid|pitfall|warning|tip|check|pack|sai lầm|tránh|lưu ý)\b/i.test(s.title)
       ) || calloutCandidates[calloutCandidates.length - 1];
-    if (calloutStep) calloutStep.encourageCallout = true;
 
-    const factCandidates = bodyH2Steps.filter((s) => s !== tableStep && s !== calloutStep);
+    const tableStep =
+      bodyH2Steps.find((s) => isComparisonHeadingTitle(s.title)) ||
+      bodyH2Steps.find((s) => s !== calloutStep) ||
+      bodyH2Steps[0];
+    if (tableStep) tableStep.encourageTable = true;
+
+    const resolvedCalloutStep =
+      calloutStep && calloutStep !== tableStep
+        ? calloutStep
+        : bodyH2Steps.find((s) => s !== tableStep) || null;
+    if (resolvedCalloutStep) resolvedCalloutStep.encourageCallout = true;
+
+    const factCandidates = bodyH2Steps.filter(
+      (s) => s !== tableStep && s !== resolvedCalloutStep
+    );
     const factStep =
       factCandidates.find((s) =>
         /\b(quality|judge|evaluat|spec|metric|worth|meaningful|chất lượng|đánh giá|tiêu chí)\b/i.test(
@@ -231,15 +252,15 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
   if (faq) faq.targetWords = (faq.faqQuestions.length || 5) * 50;
   const goal = Number(brief.target_word_count || brief.targetWordCount) || 1800;
   const sectionBudget = Math.round((goal - 200 - (faq?.targetWords || 0)) / Math.max(1, bodyH2Steps.length));
-  for (const [i, step] of plan.entries()) {
+  for (const step of plan) {
     if (step.isIntro || step.isFaqSection || step.isClosing) continue;
     if (step.level === "h3") {
       step.targetWords = 65;
       continue;
     }
-    let children = 0;
-    while (plan[i + 1 + children]?.level === "h3") children++;
-    step.targetWords = Math.max(100, Math.min(340, sectionBudget) - children * 65);
+    const minWords = step.subSections?.length ? 160 : 120;
+    const maxWords = step.subSections?.length ? 420 : 340;
+    step.targetWords = Math.max(minWords, Math.min(maxWords, sectionBudget));
   }
 
   return plan;
@@ -874,8 +895,17 @@ function sectionProblem(section, html, options) {
       return "Answer ALL exact FAQ questions using alternating <p><strong>Question?</strong></p><p>Answer.</p> pairs.";
     }
   }
-  if (!blocks.length || blocks.some((block) => block.type === "heading")) {
-    return "Write actual section content without heading tags.";
+  const hasSubSections = Array.isArray(section.subSections) && section.subSections.length > 0;
+  const hasContentBlocks = blocks.some((block) => block.type !== "heading");
+  const hasInvalidHeading = blocks.some(
+    (block) =>
+      block.type === "heading" &&
+      (!hasSubSections || String(block.level || "").toLowerCase() !== "h3")
+  );
+  if (!hasContentBlocks || hasInvalidHeading) {
+    return hasSubSections
+      ? "Write actual section content using only <h3> for the listed subheadings and never repeat <h1>/<h2>."
+      : "Write actual section content without heading tags.";
   }
   return "";
 }
@@ -1143,20 +1173,27 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     phase: "sections_done", totalSections,
   });
 
-  const hasProductOrCta = generatedBlocks.some(
-    (b) => b.type === "product" || b.type === "product-card" || b.type === "button"
+  const hasInternalLinkOrCta = generatedBlocks.some(
+    (b) =>
+      b.type === "product" ||
+      b.type === "product-card" ||
+      b.type === "collection-card" ||
+      b.type === "button" ||
+      /href=["']\/(?:products|collections|blogs)\//i.test(b.html || b.text || "")
   );
-  if (!hasProductOrCta) {
+  if (!hasInternalLinkOrCta) {
     const sxoBlock = buildSxoBlock(brief, makeId);
     if (sxoBlock) generatedBlocks.push(sxoBlock);
   }
 
-  const openingSummaryBlock = generatedBlocks.find(
-    (b) => b.type === "answer-block" || b.type === "paragraph"
+  const summaryBlocks = generatedBlocks.filter(
+    (b) => (b.type === "answer-block" || b.type === "paragraph") && b.text?.trim()
   );
-  const autoMetaDescription = openingSummaryBlock?.text
-    ? clampSentenceText(openingSummaryBlock.text, 155)
-    : "";
+  let metaSeed = summaryBlocks[0]?.text?.trim() || "";
+  if (metaSeed.length < 75 && summaryBlocks[1]?.text?.trim()) {
+    metaSeed = `${metaSeed} ${summaryBlocks[1].text.trim()}`.trim();
+  }
+  const autoMetaDescription = metaSeed ? clampSentenceText(metaSeed, 155) : "";
 
   logAiModelUsed("Article", {
     provider: [...usedProviders].join(",") || "fallback",
@@ -1167,7 +1204,10 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
 
   let featuredImage = brief.productImage || null;
   let imagePrompt = brief.featuredImagePrompt || brief.featured_image_prompt || "";
-  let imageAltText = brief.imageAltText || brief.seo_meta?.image_alt_text || "";
+  let imageAltText =
+    brief.imageAltText ||
+    brief.seo_meta?.image_alt_text ||
+    clampSentenceText(brief.title || brief.keyword || "", 110);
   let imageFallbackUrl = null;
   const shouldGenImage = brief.generateFeaturedImage !== false;
 

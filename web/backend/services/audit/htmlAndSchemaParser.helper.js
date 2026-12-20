@@ -8,12 +8,6 @@ export { normalizeInputUrl };
 
 const BLOCKED_STATUS_CODES = new Set([401, 403, 429]);
 
-const stripHtmlTags = (str = "") =>
-  String(str || "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
 const escapeHtml = (str = "") =>
   String(str)
     .replace(/&/g, "&amp;")
@@ -767,6 +761,13 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
   });
 
   // Links
+  const hasArticleRoot =
+    $("article, .article-template__content, .rte, main").length > 0;
+  const CHROME_OR_NON_ARTICLE_SELECTOR =
+    "header, nav, footer, aside, .header, .site-header, .header-wrapper, .footer, .site-footer, .cart-drawer, .drawer, .announcement-bar, .tptb-social-share, .social-share, .article-template__back, .breadcrumb, .breadcrumbs";
+  const UTILITY_PATH_RE =
+    /^\/(?:customer_authentication|account|cart|checkout|password|search|cdn-cgi)(?:\/|$|\?)/i;
+
   const links = [];
   $("a").each((_, el) => {
     const rawHref = ($(el).attr("href") || "").trim();
@@ -784,17 +785,27 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
 
     let resolvedUrl = null;
     let isInternal = false;
+    let isUtilityLink = false;
     if (!isAnchorOnly && !isNonHttpScheme) {
       try {
         const u = new URL(rawHref, finalUrl);
         if (["http:", "https:"].includes(u.protocol)) {
           resolvedUrl = u.toString();
           isInternal = u.hostname.toLowerCase() === host;
+          if (isInternal && UTILITY_PATH_RE.test(u.pathname || "")) {
+            isUtilityLink = true;
+          }
         }
       } catch {
         // ignore malformed href
       }
     }
+
+    const insideChrome = $(el).closest(CHROME_OR_NON_ARTICLE_SELECTOR).length > 0;
+    const insideArticle = hasArticleRoot
+      ? $(el).closest("article, .article-template__content, .rte, main").length > 0
+      : true;
+    const inArticleContent = insideArticle && !insideChrome;
 
     links.push({
       rawHref,
@@ -807,6 +818,8 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
       isExternal: Boolean(resolvedUrl && !isInternal),
       isCrawlable: !isAnchorOnly,
       isNonHttpScheme,
+      inArticleContent,
+      isUtilityLink,
     });
   });
 

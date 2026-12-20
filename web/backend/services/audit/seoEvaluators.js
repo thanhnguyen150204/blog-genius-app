@@ -854,7 +854,9 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
-  const internalLinks = signals.links.filter((l) => l.isInternal);
+  const internalLinks = signals.links.filter(
+    (l) => l.isInternal && l.inArticleContent !== false && !l.isUtilityLink
+  );
   const nofollowInternal = internalLinks.filter((l) => l.isNofollow);
   const utmInternal = internalLinks.filter((l) =>
     /[?&]utm_/i.test(l.resolvedUrl || l.href || "")

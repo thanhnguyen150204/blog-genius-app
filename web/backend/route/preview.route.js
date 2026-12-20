@@ -16,52 +16,6 @@ const escapeHtml = (str = "") =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-const compileBlocksToHtml = (blocks = []) =>
-  blocks
-    .map((b) => {
-      if (!b || typeof b !== "object") return "";
-      switch (b.type) {
-        case "heading": {
-          const lvl = /^h[1-6]$/i.test(b.level) ? b.level.toLowerCase() : "h2";
-          return `<${lvl}>${escapeHtml(b.text || "")}</${lvl}>`;
-        }
-        case "paragraph":
-          return `<p>${b.text || ""}</p>`;
-        case "answer-block":
-          return `<div class="tp-answer-block" style="background:#f8fafc;border-left:4px solid #0f172a;padding:14px 16px;border-radius:6px;margin:16px 0;"><p style="margin:0;"><strong>Summary:</strong> ${escapeHtml(b.text || "")}</p></div>`;
-        case "table": {
-          const headers = Array.isArray(b.headers) ? b.headers : [];
-          const rows = Array.isArray(b.rows) ? b.rows : [];
-          return `<table style="width:100%;border-collapse:collapse;margin:16px 0;">
-            ${headers.length ? `<thead><tr>${headers.map((h) => `<th style="border:1px solid #e2e8f0;padding:8px 12px;background:#f8fafc;text-align:left;">${escapeHtml(h)}</th>`).join("")}</tr></thead>` : ""}
-            <tbody>${rows.map((r) => `<tr>${(Array.isArray(r) ? r : []).map((c) => `<td style="border:1px solid #e2e8f0;padding:8px 12px;">${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}</tbody>
-          </table>`;
-        }
-        case "list": {
-          const tag = b.style === "numbered" ? "ol" : "ul";
-          return `<${tag}>${(b.items || []).map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</${tag}>`;
-        }
-        case "image":
-          return b.url
-            ? `<figure style="margin:18px 0;"><img src="${escapeHtml(b.url)}" alt="${escapeHtml(b.alt || "")}" style="max-width:100%;border-radius:8px;" /></figure>`
-            : "";
-        case "faq-accordion":
-          return (b.items || [])
-            .map(
-              (item) =>
-                `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin:10px 0;"><h3 style="margin:0 0 6px 0;font-size:16px;">${escapeHtml(item.question || "")}</h3><p style="margin:0;color:#475569;">${escapeHtml(item.answer || "")}</p></div>`
-            )
-            .join("\n");
-        case "faq":
-          return `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin:10px 0;"><h3 style="margin:0 0 6px 0;font-size:16px;">${escapeHtml(b.question || "")}</h3><p style="margin:0;color:#475569;">${escapeHtml(b.answer || "")}</p></div>`;
-        case "quote":
-          return `<blockquote style="border-left:3px solid #cbd5e1;padding-left:14px;color:#475569;margin:16px 0;"><p>${escapeHtml(b.text || "")}</p></blockquote>`;
-        default:
-          return b.text ? `<p>${escapeHtml(b.text)}</p>` : "";
-      }
-    })
-    .join("\n");
-
 router.get("/article/:id", async (req, res) => {
   try {
     const rawId = decodeURIComponent(req.params.id || "");

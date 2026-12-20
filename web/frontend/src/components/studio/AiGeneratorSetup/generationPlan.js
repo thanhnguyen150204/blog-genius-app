@@ -11,8 +11,8 @@ export function buildWritingSections(outline, title, includeFaq, t) {
       while (outline[i + children.length + 1]?.level === "h3") {
         children.push(outline[i + children.length + 1].title);
       }
+      i += children.length;
       if (isFaqSectionGroup({ ...heading, isFaq: heading.isFaqSection, children })) {
-        i += children.length;
         if (!includeFaq) continue;
         hasFaq = true;
       }

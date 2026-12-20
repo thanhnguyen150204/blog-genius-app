@@ -82,6 +82,7 @@ async function callAiJson(prompt, maxOutputTokens = 240) {
       }
     }
   } catch {
+    // ignore
   }
   return null;
 }
@@ -147,6 +148,7 @@ async function searchWebPhotos(query) {
           domain,
         });
       } catch {
+        // ignore
       }
     }
     return items;

@@ -11,7 +11,9 @@ export function getSavedKeywords() {
         return parsed;
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    // ignore
+  }
   return DEFAULT_SAVED_KEYWORDS;
 }
 
@@ -19,7 +21,9 @@ export function saveKeywordsList(list) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     window.dispatchEvent(new CustomEvent("saved_keywords_updated", { detail: list }));
-  } catch (e) {}
+  } catch (e) {
+    // ignore
+  }
 }
 
 export function addSavedKeyword(keyword) {

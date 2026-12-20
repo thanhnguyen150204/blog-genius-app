@@ -1,6 +1,3 @@
-/**
- * Safe browser session/local storage helpers for preserving workspace drafts across page reloads.
- */
 export function loadSessionDraft(storageKey, fallback = null) {
   try {
     const raw = window.sessionStorage.getItem(storageKey);
