@@ -19,6 +19,7 @@ import {
   LanguageIcon,
 } from "@shopify/polaris-icons";
 import { useI18n } from "../../../i18n/I18nContext";
+import { SidebarLanguageBar } from "./SidebarLanguageBar";
 import "./scratchSidebar.scss";
 
 export function ScratchSidebarTableContent({
@@ -174,29 +175,11 @@ export function ScratchSidebarTableContent({
   return (
     <div className="sb-sidebar-shell">
       <div className="sb-sidebar-scroll">
-        {/* Top Floating Language Card */}
-        <div className="sb-translation-slot">
-          <div className="sb-translation-bar">
-            <div className="sb-translation-bar__select">
-              <Select
-                label={t("studio.toc.languageLabel", "Language")}
-                labelHidden
-                options={languageOptions}
-                value={postData.language || "en"}
-                onChange={(val) => onChange({ language: val })}
-              />
-            </div>
-            <Tooltip content={t("studio.toc.translateContent", "Translate content")} preferredPosition="below">
-              <Button
-                icon={LanguageIcon}
-                variant="tertiary"
-                accessibilityLabel={t("studio.toc.translateLanguageLabel", "Translate language")}
-              />
-            </Tooltip>
-          </div>
-        </div>
+        <SidebarLanguageBar
+          value={postData.language || "en"}
+          onChange={(val) => onChange({ language: val, languageManuallySet: true })}
+        />
 
-        {/* Main Card Container */}
         <div className="sb-cards">
           <div className="sb-section-header">
             <Text variant="headingMd" as="h5">
@@ -241,7 +224,6 @@ export function ScratchSidebarTableContent({
             </Banner>
           )}
 
-          {/* Card 1: Visibility Toggle + Settings */}
           <div className="sb-card">
             <div className="sb-card__header-row">
               <label
@@ -361,7 +343,6 @@ export function ScratchSidebarTableContent({
             )}
           </div>
 
-          {/* Card 2: Detected Headings Outline */}
           {tocEnabled && (
             <div className="sb-card">
               <div className="sb-card__header-row">

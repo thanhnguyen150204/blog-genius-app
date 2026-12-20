@@ -9,6 +9,22 @@
   }
 }
 
+.studio-create-option {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--p-space-400);
+  padding: var(--p-space-400);
+  border: var(--p-border-width-025) solid var(--p-color-border);
+  border-radius: var(--p-border-radius-300);
+  cursor: pointer;
+
+  &:hover,
+  &:focus-within {
+    border-color: var(--p-color-border-hover);
+    background: var(--p-color-bg-surface-hover);
+  }
+}
+
 .studio-tab-btn {
   display: inline-flex;
   align-items: center;

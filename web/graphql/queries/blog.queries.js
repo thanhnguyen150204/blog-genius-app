@@ -28,12 +28,13 @@ export const GET_STORE_AUTHORS_QUERY = `
 `;
 
 export const GET_ALL_STORE_ARTICLES_QUERY = `
-  query GetAllStoreArticles($first: Int!, $after: String, $query: String) {
+  query GetAllStoreArticles($first: Int!, $after: String, $query: String, $compact: Boolean! = false) {
     shop {
       primaryDomain {
         host
       }
       myshopifyDomain
+      ianaTimezone @include(if: $compact)
     }
     articles(first: $first, after: $after, sortKey: UPDATED_AT, reverse: true, query: $query) {
       pageInfo {
@@ -45,9 +46,9 @@ export const GET_ALL_STORE_ARTICLES_QUERY = `
           id
           handle
           title
-          body
-          summary
-          tags
+          body @skip(if: $compact)
+          summary @skip(if: $compact)
+          tags @skip(if: $compact)
           isPublished
           publishedAt
           updatedAt
@@ -56,7 +57,7 @@ export const GET_ALL_STORE_ARTICLES_QUERY = `
             url
             altText
           }
-          author {
+          author @skip(if: $compact) {
             name
           }
           blog {
@@ -64,7 +65,7 @@ export const GET_ALL_STORE_ARTICLES_QUERY = `
             title
             handle
           }
-          metafields(keys: ["global.description_tag", "global.title_tag"], first: 5) {
+          metafields(keys: ["global.description_tag", "global.title_tag"], first: 5) @skip(if: $compact) {
             nodes {
               key
               value

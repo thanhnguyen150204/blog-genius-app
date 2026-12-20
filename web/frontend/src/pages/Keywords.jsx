@@ -1,6 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
+import { notifyAiUsageChanged } from "../utils/aiUsage";
 import {
   BlockStack,
+  InlineGrid,
+  TextField,
   InlineStack,
   Text,
   Button,
@@ -28,15 +31,16 @@ import {
 import {
   loadSessionDraft,
   saveSessionDraft,
-  loadLocalSetting,
 } from "../utils/sessionDraftStorage";
+import { BusinessInfoActions, useShopBusinessInfo } from "../components/common/ShopBusinessInfo";
+import { useI18n } from "../i18n/I18nContext";
 
 const KEYWORDS_SESSION_KEY = "bg_keywords_workspace_v1";
 
 const LANGUAGE_OPTIONS = [
   { label: "English(US)", value: "en-US" },
   { label: "English(UK)", value: "en-GB" },
-  { label: "Vietnamese", value: "vi-VN" },
+  { label: "Vietnamese (Tiếng Việt)", value: "vi-VN" },
   { label: "French", value: "fr-FR" },
   { label: "German", value: "de-DE" },
   { label: "Spanish", value: "es-ES" },
@@ -130,25 +134,21 @@ function generateKeywordsForTopics(topics) {
 export default function Keywords() {
   const shopify = useAppBridge();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const initialDraft = useMemo(() => loadSessionDraft(KEYWORDS_SESSION_KEY, {}), []);
 
   // Banner State (unused - reserved for future use)
   // const [showPasswordBanner, setShowPasswordBanner] = useState(true);
 
-  // Form State (restored across F5/navigation; falls back to Settings store context if unset)
-  const [language, setLanguage] = useState(() => initialDraft?.language || "en-US");
-  const [businessDesc, setBusinessDesc] = useState(() =>
-    Object.prototype.hasOwnProperty.call(initialDraft || {}, "businessDesc")
-      ? initialDraft.businessDesc
-      : loadLocalSetting("business_desc", "")
-  );
-  const [targetCustomer, setTargetCustomer] = useState(() =>
-    Object.prototype.hasOwnProperty.call(initialDraft || {}, "targetCustomer")
-      ? initialDraft.targetCustomer
-      : loadLocalSetting("target_customer", "")
-  );
-  const [isEditingBusinessDesc, setIsEditingBusinessDesc] = useState(false);
-  const [isEditingTargetCustomer, setIsEditingTargetCustomer] = useState(false);
+  // Only the keyword workspace is stored in this browser session.
+  const [language, setLanguage] = useState(() => {
+    if (initialDraft.selectedLanguage) return initialDraft.selectedLanguage;
+    // Empty workspaces used to auto-save en-US before the user chose a language.
+    const oldDefault = initialDraft.language === "en-US" && !initialDraft.topics?.length && !initialDraft.hasGenerated;
+    return oldDefault ? "vi-VN" : initialDraft.language || "vi-VN";
+  });
+  const businessInfo = useShopBusinessInfo();
+  const { businessDesc, targetCustomer } = businessInfo;
 
   // Topic tags state - starts empty so warning banner shows initially unless restored from session
   const [topics, setTopics] = useState(() =>
@@ -178,14 +178,12 @@ export default function Keywords() {
   // Persist workspace form + generated keywords across refreshes and route switches
   useEffect(() => {
     saveSessionDraft(KEYWORDS_SESSION_KEY, {
-      language,
-      businessDesc,
-      targetCustomer,
+      selectedLanguage: language,
       topics,
       hasGenerated,
       suggestedList,
     });
-  }, [language, businessDesc, targetCustomer, topics, hasGenerated, suggestedList]);
+  }, [language, topics, hasGenerated, suggestedList]);
 
   // Content Brief Modal State
   const [activeBrief, setActiveBrief] = useState(null);
@@ -333,6 +331,7 @@ export default function Keywords() {
         notFoundCount = 0;
         if (!statusRes.ok) continue;
         const statusResult = await statusRes.json();
+        if (["completed", "failed"].includes(statusResult.status)) notifyAiUsageChanged();
         if (statusResult.status === "completed" && statusResult.data) {
           return statusResult.data;
         } else if (statusResult.status === "failed") {
@@ -551,10 +550,10 @@ export default function Keywords() {
             icon={ArrowLeftIcon}
             variant="plain"
             onClick={() => navigate(-1)}
-            accessibilityLabel="Go back"
+            accessibilityLabel={t("common.back", "Go back")}
           />
           <Text variant="headingLg" as="h1" fontWeight="bold">
-            Suggest keywords
+            {t("keywordsPage.title", "Suggest keywords")}
           </Text>
         </div>
       </div>
@@ -571,147 +570,45 @@ export default function Keywords() {
         >
           <BlockStack gap="400">
             <Text variant="headingSm" as="h2" fontWeight="bold">
-              AI Keyword Suggestion
+              {t("keywordsPage.aiSuggestionTitle", "AI Keyword Suggestion")}
             </Text>
 
             <div style={{ maxWidth: "260px" }}>
               <Select
-                label="Language"
+                label={t("keywordsPage.language", "Language")}
                 options={LANGUAGE_OPTIONS}
                 value={language}
                 onChange={setLanguage}
               />
             </div>
 
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "20px",
-              }}
-            >
-              <div
-                style={{
-                  backgroundColor: isEditingBusinessDesc ? "#ffffff" : "#f7f7f8",
-                  border: isEditingBusinessDesc ? "2px solid #005bd3" : "1px solid #e1e3e5",
-                  borderRadius: "8px",
-                  padding: "12px 14px",
-                  minHeight: "100px",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  boxSizing: "border-box",
-                }}
-              >
-                <div>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      marginBottom: "6px",
-                    }}
-                  >
-                    <span style={{ fontSize: "12.5px", color: "#5c5f62", fontWeight: 500 }}>
-                      Business description
-                    </span>
-                    <Button
-                      variant="plain"
-                      onClick={() => setIsEditingBusinessDesc(!isEditingBusinessDesc)}
-                    >
-                      {isEditingBusinessDesc ? "Save" : "Edit"}
-                    </Button>
-                  </div>
-
-                  {isEditingBusinessDesc ? (
-                    <textarea
-                      value={businessDesc}
-                      onChange={(e) => setBusinessDesc(e.target.value.slice(0, 500))}
-                      placeholder="Enter your business description for better AI content generation"
-                      rows={2}
-                      style={{
-                        width: "100%",
-                        border: "none",
-                        outline: "none",
-                        resize: "none",
-                        fontSize: "13px",
-                        fontFamily: "inherit",
-                        backgroundColor: "transparent",
-                      }}
-                    />
-                  ) : (
-                    <div style={{ fontSize: "13px", color: businessDesc ? "#202223" : "#8c9196" }}>
-                      {businessDesc ||
-                        "Enter your business description for better AI content generation"}
-                    </div>
-                  )}
-                </div>
-                <div style={{ textAlign: "right", fontSize: "11px", color: "#8c9196" }}>
-                  {businessDesc.length}/500
-                </div>
-              </div>
-
-              <div
-                style={{
-                  backgroundColor: isEditingTargetCustomer ? "#ffffff" : "#f7f7f8",
-                  border: isEditingTargetCustomer ? "2px solid #005bd3" : "1px solid #e1e3e5",
-                  borderRadius: "8px",
-                  padding: "12px 14px",
-                  minHeight: "100px",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  boxSizing: "border-box",
-                }}
-              >
-                <div>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      marginBottom: "6px",
-                    }}
-                  >
-                    <span style={{ fontSize: "12.5px", color: "#5c5f62", fontWeight: 500 }}>
-                      Target customer
-                    </span>
-                    <Button
-                      variant="plain"
-                      onClick={() => setIsEditingTargetCustomer(!isEditingTargetCustomer)}
-                    >
-                      {isEditingTargetCustomer ? "Save" : "Edit"}
-                    </Button>
-                  </div>
-
-                  {isEditingTargetCustomer ? (
-                    <textarea
-                      value={targetCustomer}
-                      onChange={(e) => setTargetCustomer(e.target.value.slice(0, 500))}
-                      placeholder="Enter your target customer description for better AI content generation"
-                      rows={2}
-                      style={{
-                        width: "100%",
-                        border: "none",
-                        outline: "none",
-                        resize: "none",
-                        fontSize: "13px",
-                        fontFamily: "inherit",
-                        backgroundColor: "transparent",
-                      }}
-                    />
-                  ) : (
-                    <div style={{ fontSize: "13px", color: targetCustomer ? "#202223" : "#8c9196" }}>
-                      {targetCustomer ||
-                        "Enter your business description for better AI content generation"}
-                    </div>
-                  )}
-                </div>
-                <div style={{ textAlign: "right", fontSize: "11px", color: "#8c9196" }}>
-                  {targetCustomer.length}/500
-                </div>
-              </div>
-            </div>
+            <BlockStack gap="200">
+              <InlineGrid columns={{ xs: 1, sm: 2 }} gap="400">
+                <TextField
+                  label={t("keywordsPage.businessDesc")}
+                  value={businessDesc}
+                  onChange={businessInfo.setBusinessDesc}
+                  placeholder={t("keywordsPage.businessDescPlaceholder")}
+                  disabled={businessInfo.disabled}
+                  multiline={3}
+                  maxLength={500}
+                  showCharacterCount
+                  autoComplete="off"
+                />
+                <TextField
+                  label={t("keywordsPage.targetCustomer")}
+                  value={targetCustomer}
+                  onChange={businessInfo.setTargetCustomer}
+                  placeholder={t("keywordsPage.targetCustomerPlaceholder")}
+                  disabled={businessInfo.disabled}
+                  multiline={3}
+                  maxLength={500}
+                  showCharacterCount
+                  autoComplete="off"
+                />
+              </InlineGrid>
+              <BusinessInfoActions info={businessInfo} />
+            </BlockStack>
 
             {/* Topics Multi-Tag Input */}
             <BlockStack gap="150">
@@ -723,12 +620,12 @@ export default function Keywords() {
                 }}
               >
                 <span style={{ fontSize: "13px", color: "#202223", fontWeight: 500 }}>
-                  Enter topic(s) (product or services) closely related to your business{" "}
+                  {t("keywordsPage.topicsLabel", "Enter topic(s) (product or services) closely related to your business")}{" "}
                   <span style={{ color: "#9e2a2b" }}>*</span>
                 </span>
                 {topics.length > 0 && (
                   <Button variant="plain" tone="critical" onClick={handleClearTopics}>
-                    Clear
+                    {t("keywordsPage.clear", "Clear")}
                   </Button>
                 )}
               </div>
@@ -775,8 +672,8 @@ export default function Keywords() {
                   onKeyDown={handleTopicKeyDown}
                   placeholder={
                     topics.length === 0
-                      ? "e.g. Mother and baby, organic baby clothes"
-                      : "Press Enter to add more topics"
+                      ? t("keywordsPage.topicsPlaceholder", "e.g. Mother and baby, organic baby clothes")
+                      : t("keywordsPage.topicsPlaceholderMore", "Press Enter to add more topics")
                   }
                   style={{
                     flex: 1,
@@ -826,7 +723,7 @@ export default function Keywords() {
                       fontWeight: 400,
                     }}
                   >
-                    Topic is required! Please enter at least one topic.
+                    {t("keywordsPage.topicsRequired", "Topic is required! Please enter at least one topic.")}
                   </span>
                 </div>
               )}
@@ -838,9 +735,10 @@ export default function Keywords() {
                 variant="primary"
                 icon={MagicIcon}
                 loading={isGenerating}
+                disabled={businessInfo.status === "loading"}
                 onClick={handleGenerateKeywords}
               >
-                Generate keywords with AI
+                {t("keywordsPage.generateBtn", "Generate keywords with AI")}
               </Button>
             </div>
           </BlockStack>
@@ -902,7 +800,7 @@ export default function Keywords() {
                 }}
               >
                 <span style={{ fontSize: "13px", fontWeight: 600, color: "#005bd3" }}>
-                  {selectedKws.size} keyword(s) selected
+                  {t("keywordsPage.selectedCount", "{count} keyword(s) selected").replace("{count}", selectedKws.size)}
                 </span>
                 <InlineStack gap="200">
                   <Button
@@ -911,10 +809,10 @@ export default function Keywords() {
                     onClick={handleAnalyzeSelectedBrief}
                     loading={isAnalyzingBrief}
                   >
-                    Analyze Brief
+                    {t("keywordsPage.analyzeBrief", "Analyze Brief")}
                   </Button>
                   <Button size="slim" variant="primary" onClick={handleAddSelectedKeywords}>
-                    Add selected keywords ({selectedKws.size})
+                    {t("keywordsPage.addSelected", "Add selected keywords ({count})").replace("{count}", selectedKws.size)}
                   </Button>
                 </InlineStack>
               </div>
@@ -941,10 +839,10 @@ export default function Keywords() {
                   checked={isAllSelected}
                   onChange={handleToggleSelectAll}
                 />
-                <span>Keyword</span>
+                <span>{t("keywordsPage.colKeyword", "Keyword")}</span>
               </div>
-              <div style={{ textAlign: "center" }}>Search Intent</div>
-              <div style={{ textAlign: "right", paddingRight: "8px" }}>Actions</div>
+              <div style={{ textAlign: "center" }}>{t("keywordsPage.colIntent", "Search Intent")}</div>
+              <div style={{ textAlign: "right", paddingRight: "8px" }}>{t("keywordsPage.colActions", "Actions")}</div>
             </div>
 
             {/* Table Rows */}
@@ -1010,7 +908,7 @@ export default function Keywords() {
                         loading={isThisAnalyzing}
                         onClick={() => handleAnalyzeBrief(item)}
                       >
-                        Analyze Brief
+                        {t("keywordsPage.analyzeBrief", "Analyze Brief")}
                       </Button>
 
                       {isAdded ? (
@@ -1027,11 +925,11 @@ export default function Keywords() {
                           }}
                         >
                           <Icon source={CheckCircleIcon} tone="success" />
-                          <span>Added</span>
+                          <span>{t("keywordsPage.added", "Added")}</span>
                         </div>
                       ) : (
                         <Button size="slim" onClick={() => handleAddKeyword(item)}>
-                          Add
+                          {t("keywordsPage.add", "Add")}
                         </Button>
                       )}
                     </div>

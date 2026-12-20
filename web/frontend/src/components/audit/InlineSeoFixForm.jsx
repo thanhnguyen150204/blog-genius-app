@@ -1,4 +1,7 @@
+import { primaryKeywordOf } from "../../../../shared/articleKeywords.js";
 import { useState, useEffect, useMemo } from "react";
+import { useI18n } from "../../i18n/I18nContext";
+import { notifyAiUsageChanged } from "../../utils/aiUsage";
 import { useNavigate } from "react-router-dom";
 import {
   BlockStack,
@@ -267,7 +270,7 @@ async function requestGeoAiFix({
     body: JSON.stringify({
       ruleKey,
       title: postData.title || postData.seoTitle || "",
-      keyword: postData.keyword || "",
+      keyword: primaryKeywordOf(postData.keyword) || "",
       language: postData.language || "en",
       blocks,
       content: postData.bodyHtml || postData.content || "",
@@ -402,6 +405,7 @@ export function InlineSeoFixForm({
   onClose,
 }) {
   const navigate = useNavigate();
+  const { isVi } = useI18n();
   const ruleKey = item?.key || item?.id || "";
   const [saving, setSaving] = useState(false);
   const [themeWarning, setThemeWarning] = useState(null);
@@ -472,7 +476,7 @@ export function InlineSeoFixForm({
   const [faqList, setFaqList] = useState(initialFaqList);
 
   const existingSummaryIdx = useMemo(
-    () => blocks.findIndex((b) => b.type === "answer-block"),
+    () => blocks.findIndex((b) => b.type === "answer-block" && b.placement !== "section"),
     [blocks]
   );
   const [summaryTitle, setSummaryTitle] = useState(
@@ -521,11 +525,12 @@ export function InlineSeoFixForm({
     if (first && !first.trim().endsWith("?")) {
       return `${first.trim().replace(/[:.]+$/, "")}?`;
     }
-    return postData.keyword
-      ? `How do you choose the right ${postData.keyword}?`
+    return primaryKeywordOf(postData.keyword)
+      ? `How do you choose the right ${primaryKeywordOf(postData.keyword)}?`
       : "";
   });
 
+  const [webCitation, setWebCitation] = useState(null);
   const [factText, setFactText] = useState("");
   const [citationLabel, setCitationLabel] = useState("");
   const [citationUrl, setCitationUrl] = useState("");
@@ -534,8 +539,8 @@ export function InlineSeoFixForm({
     useState(true);
 
   const [expandHeading, setExpandHeading] = useState(
-    postData.keyword
-      ? `Key Guide to ${postData.keyword}`
+    primaryKeywordOf(postData.keyword)
+      ? `Key Guide to ${primaryKeywordOf(postData.keyword)}`
       : "Key Practical Recommendations"
   );
   const [expandParagraph, setExpandParagraph] = useState("");
@@ -553,7 +558,7 @@ export function InlineSeoFixForm({
   const [storeCollections, setStoreCollections] = useState([]);
   const [selectedTargetLink, setSelectedTargetLink] = useState("");
   const [anchorText, setAnchorText] = useState(
-    postData.keyword || postData.title || ""
+    primaryKeywordOf(postData.keyword) || postData.title || ""
   );
   const [sxoBlockType, setSxoBlockType] = useState("product-card");
   const [sxoCtaLabel, setSxoCtaLabel] = useState("View Product");
@@ -781,7 +786,7 @@ export function InlineSeoFixForm({
 
   const buildNextBlocksWithSummary = (titleVal, textVal) => {
     const next = JSON.parse(JSON.stringify(blocks));
-    const idx = next.findIndex((b) => b.type === "answer-block");
+    const idx = next.findIndex((b) => b.type === "answer-block" && b.placement !== "section");
     if (idx !== -1) {
       next[idx] = {
         ...next[idx],
@@ -1077,9 +1082,9 @@ export function InlineSeoFixForm({
               icon={DeleteIcon}
               loading={saving}
               onClick={() => {
-                const nextBlocks = blocks.filter((b) => b.type !== "answer-block");
+                const nextBlocks = blocks.filter((b) => b.type !== "answer-block" || b.placement === "section");
                 submitPatch({
-                  patchPostData: { hasAnswerBlock: false },
+                  patchPostData: { hasAnswerBlock: nextBlocks.some((b) => b.type === "answer-block") },
                   nextBlocks,
                   message: "Removed Summary Block from article.",
                 });
@@ -1506,6 +1511,8 @@ export function InlineSeoFixForm({
   }
 
   if (ruleKey === "fact_citation_density") {
+    const useQuote = webCitation && factText === webCitation.statement &&
+      citationUrl === webCitation.sourceUrl && citationLabel === webCitation.sourceLabel;
     const handleAiFact = async () => {
       setAiLoading(true);
       setAiError(null);
@@ -1516,13 +1523,21 @@ export function InlineSeoFixForm({
           postData,
           blocks,
         });
-        if (res?.data?.statement) setFactText(String(res.data.statement));
-        if (res?.data?.sourceLabel) setCitationLabel(String(res.data.sourceLabel));
-        if (res?.data?.sourceUrl) setCitationUrl(String(res.data.sourceUrl));
-        setAiSuccessNote("Drafted supporting fact block.");
+        const data = res?.data;
+        if (!data?.quote || !data.statement || !data.sourceUrl) {
+          throw new Error(isVi
+            ? "Chưa tìm được câu trích phù hợp trên trang nguồn. Bạn có thể nhập dẫn chứng và đường dẫn bên dưới."
+            : "No suitable quote could be verified. You can enter evidence and a source below.");
+        }
+        setWebCitation(data);
+        setFactText(data.statement);
+        setCitationLabel(data.sourceLabel);
+        setCitationUrl(data.sourceUrl);
+        setAiSuccessNote(isVi ? "Đã đối chiếu câu trích với trang nguồn." : "Quote matched to the source page.");
       } catch (err) {
         setAiError(err.message);
       } finally {
+        notifyAiUsageChanged();
         setAiLoading(false);
       }
     };
@@ -1537,7 +1552,7 @@ export function InlineSeoFixForm({
           loading={aiLoading}
           onClick={handleAiFact}
         >
-          Draft Supporting Insight with AI
+          {isVi ? "Tìm trích dẫn trên web" : "Find a quote on the web"}
         </Button>
 
         {aiError && (
@@ -1545,26 +1560,25 @@ export function InlineSeoFixForm({
             <p>{aiError}</p>
           </Banner>
         )}
-        {aiSuccessNote && (
+        {useQuote && aiSuccessNote && (
           <Text as="p" variant="bodyXs" tone="success" fontWeight="medium">
-            ✓ {aiSuccessNote}
+            {aiSuccessNote} <a href={webCitation.sourceUrl} target="_blank" rel="noopener noreferrer">{webCitation.sourceLabel}</a>
           </Text>
         )}
 
         <TextField
-          label="Verifiable Fact / Benchmark Statement"
+          label={isVi ? "Trích dẫn hoặc dữ kiện" : "Quote or verifiable fact"}
           value={factText}
           onChange={setFactText}
           multiline={2}
-          placeholder="e.g. Updated for 2026: Always check weight tolerance (15 kg) and 24-month warranty terms..."
           autoComplete="off"
-          helpText="Include real numbers/years/units or add an external authoritative source below."
+          helpText={isVi ? "Giữ nguyên câu trích và nguồn để chèn khối trích dẫn. Nội dung chỉnh sửa sẽ được chèn dưới dạng đoạn văn." : "Keep the original text and source to insert a quote. Edited text is inserted as a paragraph."}
         />
 
         <InlineStack gap="200">
           <div style={{ flex: 1 }}>
             <TextField
-              label="Citation Source URL (optional)"
+              label={isVi ? "URL nguồn" : "Source URL"}
               value={citationUrl}
               onChange={setCitationUrl}
               placeholder="https://example.org/study"
@@ -1573,7 +1587,7 @@ export function InlineSeoFixForm({
           </div>
           <div style={{ flex: 1 }}>
             <TextField
-              label="Source Name (optional)"
+              label={isVi ? "Tên nguồn" : "Source name"}
               value={citationLabel}
               onChange={setCitationLabel}
               placeholder="e.g. Industry Standard Guide"
@@ -1587,33 +1601,45 @@ export function InlineSeoFixForm({
             size="micro"
             variant="primary"
             loading={saving}
-            disabled={!factText.trim() && !citationUrl.trim()}
+            disabled={aiLoading || (!factText.trim() && !citationUrl.trim())}
             onClick={() => {
-              const cleanFact = factText.trim();
-              const cleanUrl = citationUrl.trim();
-              const cleanSource = citationLabel.trim() || cleanUrl;
+              const escape = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+              const cleanFact = escape(factText.trim());
+              let cleanUrl = "";
+              if (citationUrl.trim()) {
+                try {
+                  const url = new URL(citationUrl.trim());
+                  if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error();
+                  cleanUrl = escape(url.href);
+                } catch {
+                  setAiError(postData.language?.startsWith("vi")
+                    ? "Vui lòng nhập URL nguồn hợp lệ (http hoặc https)."
+                    : "Enter a valid HTTP or HTTPS source URL.");
+                  return;
+                }
+              }
+              const cleanSource = escape(citationLabel.trim()) || cleanUrl;
               const linkHtml = cleanUrl
                 ? ` <a href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${cleanSource}</a>`
                 : "";
               const fullHtml = cleanFact
                 ? `${cleanFact}${linkHtml ? ` (Source:${linkHtml})` : ""}`
                 : `Reference:${linkHtml}`;
-              const nextBlocks = [
-                ...blocks,
-                {
-                  id: `block-fact-${Date.now()}`,
-                  type: "paragraph",
-                  text: fullHtml,
-                  html: fullHtml,
-                },
-              ];
+              const nextBlocks = [...blocks];
+              const block = useQuote ? webCitation.quote : {
+                type: "paragraph", text: factText.trim(), html: fullHtml,
+              };
+              const position = useQuote && webCitation.afterIndex >= 0
+                ? webCitation.afterIndex + 1 : blocks.length;
+              nextBlocks.splice(position, 0, { ...block, id: `block-fact-${Date.now()}` });
               submitPatch({
                 nextBlocks,
-                message: "Inserted fact / external citation block & synced.",
+                message: isVi ? "Đã thêm dẫn chứng và đồng bộ." : "Inserted evidence and synced.",
               });
             }}
           >
-            Insert &amp; Sync
+            {isVi ? "Chèn và đồng bộ" : "Insert & Sync"}
           </Button>
         </InlineStack>
       </BlockStack>
@@ -2618,7 +2644,7 @@ export function InlineSeoFixForm({
       setAiSuccessNote(null);
       try {
         const primaryKw =
-          String(postData.keyword || "").split(",")[0].trim() ||
+          primaryKeywordOf(postData.keyword) ||
           seoTitle ||
           postData.title ||
           "";
@@ -2809,7 +2835,7 @@ export function InlineSeoFixForm({
       setAiError(null);
       try {
         const primaryKw =
-          String(postData.keyword || "").split(",")[0].trim() ||
+          primaryKeywordOf(postData.keyword) ||
           h1Title ||
           postData.title ||
           "";

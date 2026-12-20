@@ -117,22 +117,14 @@ async function callFineTunedKeywordEndpoint({
   }
 
   const data = await response.json();
-  const rawContent = String(
-    data.choices?.[0]?.message?.content || data.response || ""
-  )
-    .replace(/```(?:json)?|```/gi, "")
-    .trim();
-  const usage = data.usage || {};
-  const estPrompt =
-    usage.prompt_tokens ??
-    Math.ceil((FINETUNED_KEYWORD_SYSTEM_PROMPT.length + parts.join("\n").length) / 4);
-  const estComp = usage.completion_tokens ?? Math.ceil(rawContent.length / 4);
-  recordAiUsage({
+  const content = data.choices?.[0]?.message?.content || data.message?.content || data.response || "";
+  await recordAiUsage({
     provider: "qwen",
-    promptTokens: estPrompt,
-    completionTokens: estComp,
-    totalTokens: usage.total_tokens ?? estPrompt + estComp,
+    usage: data.usage || data,
+    prompt: [FINETUNED_KEYWORD_SYSTEM_PROMPT, parts.join("\n")],
+    completion: content,
   });
+  const rawContent = String(content).replace(/```(?:json)?|```/gi, "").trim();
   const match = rawContent.match(/\{[\s\S]*\}/);
   const parsed = JSON.parse(match ? match[0] : rawContent);
 

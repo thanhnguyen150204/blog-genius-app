@@ -155,11 +155,11 @@ export async function generateGeminiContent({
         console.log(
           `[Gemini] SUCCESS model=${model} | ${Date.now() - t0}ms | tokens=${usageMeta.totalTokenCount || 0} (in=${usageMeta.promptTokenCount || 0}, out=${usageMeta.candidatesTokenCount || 0})`
         );
-        recordAiUsage({
+        await recordAiUsage({
           provider: "gemini",
-          promptTokens: usageMeta.promptTokenCount || 0,
-          completionTokens: usageMeta.candidatesTokenCount || 0,
-          totalTokens: usageMeta.totalTokenCount || 0,
+          usage: usageMeta,
+          prompt: [config.systemInstruction, contents],
+          completion: response?.text,
         });
 
         return {
@@ -197,6 +197,7 @@ export async function generateOpenAiContent({
   temperature,
   maxOutputTokens,
   responseMimeType,
+  promptCacheKey,
   timeoutMs = 25000,
 }) {
   const cleanKey = getOpenAiApiKey(apiKey);
@@ -230,11 +231,13 @@ export async function generateOpenAiContent({
     messages.push({ role: "user", content: userText });
 
     const body = { model, messages };
+    if (promptCacheKey && baseUrl === "https://api.openai.com/v1") {
+      body.prompt_cache_key = promptCacheKey;
+    }
     if (wantJson) {
       body.response_format = { type: "json_object" };
     }
     if (reasoningModel) {
-      body.reasoning_effort = "high";
       if (maxOutputTokens) {
         body.max_completion_tokens = Math.max(Number(maxOutputTokens) * 4, 1500);
       }
@@ -275,12 +278,7 @@ export async function generateOpenAiContent({
       console.log(
         `[OpenAI] SUCCESS model=${resolvedModel} | ${Date.now() - t0}ms | tokens=${totalTokens} (in=${promptTokens}, out=${completionTokens})`
       );
-      recordAiUsage({
-        provider: "gpt",
-        promptTokens,
-        completionTokens,
-        totalTokens,
-      });
+      await recordAiUsage({ provider: "gpt", usage, prompt: messages, completion: text });
 
       return {
         text,
@@ -318,6 +316,7 @@ export async function generateAiContent({
   responseMimeType,
   timeoutMs = 25000,
   preferredProvider,
+  promptCacheKey,
   openAiModels,
   geminiModels,
   openAiApiKey,
@@ -349,6 +348,7 @@ export async function generateAiContent({
         return await generateOpenAiContent({
           apiKey: cleanOpenAiKey,
           models: openAiModels,
+          promptCacheKey,
           contents,
           systemInstruction,
           temperature,

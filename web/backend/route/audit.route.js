@@ -1,10 +1,12 @@
 import { Router } from "express";
+import { articleKeywords } from "../../shared/articleKeywords.js";
 import mongoose from "mongoose";
 import Blog from "../model/blog.model.js";
 import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
 import { runSeoGeoAudit } from "../services/seoGeoAudit.service.js";
 import { fetchDomainSignals } from "../services/audit/robotsAndDomain.helper.js";
-import { normalizeInputUrl } from "../services/audit/htmlAndSchemaParser.helper.js";
+import { normalizeInputUrl, isAuditHtml, MAX_AUDIT_HTML_BYTES } from "../../shared/auditInput.js";
+import { isPublicTarget } from "../services/audit/auditFetch.js";
 
 const router = Router();
 
@@ -18,9 +20,10 @@ router.post("/scan", async (req, res, next) => {
   try {
     const {
       url,
+      html,
       postData,
       blocks,
-      focusKeyword,
+      focusKeyword = "",
       pageType = "blog",
       blogId = null,
       shopifyArticleId = null,
@@ -36,14 +39,33 @@ router.post("/scan", async (req, res, next) => {
       });
     }
 
+    const target = normalizeInputUrl(url);
+    if ((url || html !== undefined) && (!target || !isPublicTarget(target))) {
+      return res.status(400).json({ success: false, code: "INVALID_URL", message: "Enter a public HTTP or HTTPS URL." });
+    }
+    if (html !== undefined && (postData || blocks || blogId || shopifyArticleId ||
+        !isAuditHtml(html) || Buffer.byteLength(html) > MAX_AUDIT_HTML_BYTES)) {
+      return res.status(400).json({ success: false, code: "INVALID_HTML", message: "Provide valid HTML up to 3 MB." });
+    }
+    if (typeof focusKeyword !== "string" || typeof includeBrokenLinks !== "boolean" ||
+        typeof includeCwv !== "boolean" || !["full", "core6"].includes(scoringMode) ||
+        (!postData && !["blog", "product", "about", "landing"].includes(pageType))) {
+      return res.status(400).json({ success: false, code: "INVALID_OPTIONS", message: "Invalid scan options." });
+    }
     const shopDomain = req.shopDomain || "";
     const resolvedShopifyArticleId =
       shopifyArticleId ||
       postData?.shopifyArticleId ||
       (String(blogId || "").startsWith("gid://shopify/Article/") ? String(blogId) : null);
 
+    const scan = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) scan.abort();
+    });
     const auditResult = await runSeoGeoAudit({
-      url,
+      signal: scan.signal,
+      url: target,
+      html,
       postData,
       blocks,
       focusKeyword,
@@ -55,9 +77,10 @@ router.post("/scan", async (req, res, next) => {
       includeCwv,
     });
 
+    if (scan.signal.aborted) return;
     let persistedBlogId = null;
     if (
-      auditResult.success &&
+      auditResult.success && html === undefined &&
       mongoose.connection.readyState === 1
     ) {
       try {
@@ -68,6 +91,7 @@ router.post("/scan", async (req, res, next) => {
           lastAudit: {
             success: true,
             mode: auditResult.mode,
+            focusKeyword: auditResult.focusKeyword,
             url: auditResult.url,
             fallbackNote: auditResult.fallbackNote || null,
             scannedAt: auditResult.scannedAt,
@@ -75,10 +99,13 @@ router.post("/scan", async (req, res, next) => {
             seo: auditResult.seo,
             geo: auditResult.geo,
           },
-          ...(url ? { liveUrl: auditResult.url } : {}),
+          ...(auditResult.mode === "url" ? {
+            liveUrl: auditResult.url,
+            themeArticleSchemaUrl: auditResult.summary.themeArticleSchema ? auditResult.url : null,
+          } : {}),
           ...(postData?.seoTitle ? { metaTitle: postData.seoTitle } : {}),
           ...(postData?.metaDescription ? { metaDescription: postData.metaDescription } : {}),
-          ...(postData?.keyword ? { keywords: [postData.keyword] } : {}),
+          ...(typeof postData?.keyword === "string" ? { keywords: articleKeywords(postData.keyword) } : {}),
           ...(Array.isArray(blocks) && blocks.length > 0 ? { blocks } : {}),
         };
 
@@ -134,7 +161,7 @@ router.post("/scan", async (req, res, next) => {
       ...(persistedBlogId ? { persistedBlogId } : {}),
     });
   } catch (error) {
-    next(error);
+    if (!res.destroyed) next(error);
   }
 });
 
@@ -146,7 +173,7 @@ router.get("/domain-signals", async (req, res, next) => {
   try {
     const rawUrl = req.query.url || req.query.domain;
     const normalized = normalizeInputUrl(rawUrl);
-    if (!normalized) {
+    if (!normalized || !isPublicTarget(normalized)) {
       return res.status(400).json({
         success: false,
         message: "Valid url or domain query parameter is required.",

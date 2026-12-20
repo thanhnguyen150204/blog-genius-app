@@ -1,6 +1,39 @@
-import { Modal, BlockStack, Text, Button, Icon } from "@shopify/polaris";
-import { MagicIcon, EditIcon, PlusIcon } from "@shopify/polaris-icons";
+import {
+  BlockStack,
+  Box,
+  Button,
+  Icon,
+  InlineGrid,
+  InlineStack,
+  Modal,
+  Text,
+} from "@shopify/polaris";
+import { EditIcon, MagicIcon } from "@shopify/polaris-icons";
 import { useI18n } from "../../i18n/I18nContext";
+
+function CreateOption({ icon, title, description, action, onSelect, primary = false }) {
+  return (
+    <div
+      className="studio-create-option"
+      onClick={(event) => {
+        if (!event.target.closest("button")) onSelect();
+      }}
+    >
+      <BlockStack gap="200" align="start">
+        <InlineStack gap="200" blockAlign="center">
+          <Box padding="150" background="bg-surface-secondary" borderRadius="200">
+            <Icon source={icon} />
+          </Box>
+          <Text as="h3" variant="headingSm">{title}</Text>
+        </InlineStack>
+        <Text as="p" variant="bodyMd" tone="subdued">{description}</Text>
+      </BlockStack>
+      <Button fullWidth variant={primary ? "primary" : "secondary"} onClick={onSelect}>
+        {action}
+      </Button>
+    </div>
+  );
+}
 
 export function CreatePostTypeModal({
   open,
@@ -14,228 +47,28 @@ export function CreatePostTypeModal({
       open={open}
       onClose={onClose}
       title={t("studio.createModal.title")}
-      secondaryActions={[
-        {
-          content: t("common.cancel"),
-          onAction: onClose,
-        },
-      ]}
+      secondaryActions={[{ content: t("common.cancel"), onAction: onClose }]}
     >
       <Modal.Section>
         <BlockStack gap="300">
-          <Text variant="bodySm" tone="subdued">
-            {t("studio.createModal.subtitle")}
-          </Text>
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "12px",
-              marginTop: "4px",
-            }}
-          >
-            {/* Card 1: Generate with AI */}
-            <div
-              onClick={onSelectAiGenerate}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelectAiGenerate();
-                }
-              }}
-              style={{
-                border: "1.5px solid #e4e4e7",
-                borderRadius: "10px",
-                padding: "16px",
-                backgroundColor: "#ffffff",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "space-between",
-                gap: "14px",
-                boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
-                cursor: "pointer",
-                transition: "all 0.18s ease",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = "#2563eb";
-                e.currentTarget.style.boxShadow = "0 4px 12px rgba(37,99,235,0.08)";
-                e.currentTarget.style.backgroundColor = "#fafcff";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "#e4e4e7";
-                e.currentTarget.style.boxShadow = "0 1px 2px rgba(0,0,0,0.03)";
-                e.currentTarget.style.backgroundColor = "#ffffff";
-              }}
-            >
-              <BlockStack gap="200">
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div
-                    style={{
-                      width: "34px",
-                      height: "34px",
-                      borderRadius: "8px",
-                      backgroundColor: "#eff6ff",
-                      color: "#2563eb",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon source={MagicIcon} tone="info" />
-                  </div>
-                  <Text variant="bodyMd" as="h3" fontWeight="bold">
-                    {t("studio.createModal.aiTitle")}
-                  </Text>
-                </div>
-
-                <p
-                  style={{
-                    fontSize: "12px",
-                    lineHeight: "1.45",
-                    color: "#71717a",
-                    margin: 0,
-                  }}
-                >
-                  {t("studio.createModal.aiDesc")}
-                </p>
-              </BlockStack>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectAiGenerate();
-                }}
-                style={{
-                  width: "100%",
-                  height: "34px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                  backgroundColor: "#18181b",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "7px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  transition: "background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#27272a")}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#18181b")}
-              >
-                <span style={{ display: "flex", alignItems: "center" }}>
-                  <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor">
-                    <path d="M10 2a1 1 0 011 1v1.323l.707.707 1.323.003a1 1 0 011 1v1.323l.707.707.003 1.323a1 1 0 01-1 1l-1.323.003-.707.707V12a1 1 0 01-1 1h-1.323l-.707-.707-1.323-.003a1 1 0 01-1-1v-1.323l-.707-.707-.003-1.323a1 1 0 011-1l1.323-.003.707-.707V3a1 1 0 011-1z" />
-                  </svg>
-                </span>
-                <span>{t("studio.createModal.aiButton")}</span>
-              </button>
-            </div>
-
-            {/* Card 2: Build from scratch */}
-            <div
-              onClick={onSelectScratch}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelectScratch();
-                }
-              }}
-              style={{
-                border: "1.5px solid #e4e4e7",
-                borderRadius: "10px",
-                padding: "16px",
-                backgroundColor: "#ffffff",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "space-between",
-                gap: "14px",
-                boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
-                cursor: "pointer",
-                transition: "all 0.18s ease",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = "#f97316";
-                e.currentTarget.style.boxShadow = "0 4px 12px rgba(249,115,22,0.08)";
-                e.currentTarget.style.backgroundColor = "#fffdfa";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "#e4e4e7";
-                e.currentTarget.style.boxShadow = "0 1px 2px rgba(0,0,0,0.03)";
-                e.currentTarget.style.backgroundColor = "#ffffff";
-              }}
-            >
-              <BlockStack gap="200">
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div
-                    style={{
-                      width: "34px",
-                      height: "34px",
-                      borderRadius: "8px",
-                      backgroundColor: "#f4f4f5",
-                      color: "#52525b",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon source={EditIcon} tone="subdued" />
-                  </div>
-                  <Text variant="bodyMd" as="h3" fontWeight="bold">
-                    {t("studio.createModal.scratchTitle")}
-                  </Text>
-                </div>
-
-                <p
-                  style={{
-                    fontSize: "12px",
-                    lineHeight: "1.45",
-                    color: "#71717a",
-                    margin: 0,
-                  }}
-                >
-                  {t("studio.createModal.scratchDesc")}
-                </p>
-              </BlockStack>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectScratch();
-                }}
-                style={{
-                  width: "100%",
-                  height: "34px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                  backgroundColor: "#ffffff",
-                  color: "#18181b",
-                  border: "1px solid #d4d4d8",
-                  borderRadius: "7px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  transition: "background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f4f4f5")}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
-              >
-                <span>{t("studio.createModal.scratchButton")}</span>
-              </button>
-            </div>
-          </div>
+          <Text as="p" variant="bodyMd">{t("studio.createModal.subtitle")}</Text>
+          <InlineGrid columns={{ xs: 1, sm: 2 }} gap="300">
+            <CreateOption
+              primary
+              icon={MagicIcon}
+              title={t("studio.createModal.aiTitle")}
+              description={t("studio.createModal.aiDesc")}
+              action={t("studio.createModal.aiButton")}
+              onSelect={onSelectAiGenerate}
+            />
+            <CreateOption
+              icon={EditIcon}
+              title={t("studio.createModal.scratchTitle")}
+              description={t("studio.createModal.scratchDesc")}
+              action={t("studio.createModal.scratchButton")}
+              onSelect={onSelectScratch}
+            />
+          </InlineGrid>
         </BlockStack>
       </Modal.Section>
     </Modal>

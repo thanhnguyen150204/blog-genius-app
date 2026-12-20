@@ -300,6 +300,7 @@ export function parseHtmlToBlocks(rawHtml = "") {
         blocks.push({
           id: nextId(),
           type: "answer-block",
+          ...(node.getAttribute("data-placement") === "section" ? { placement: "section", showTitle: false } : {}),
           title: "Direct Answer Summary Block",
           text,
         });

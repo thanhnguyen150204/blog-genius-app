@@ -1,3 +1,6 @@
+import * as cheerio from "cheerio";
+import { getFaqItems } from "../../../shared/faq.js";
+
 const escapeHtml = (str = "") =>
   String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -387,44 +390,53 @@ const SOCIAL_SHARE_SVGS = {
   tiktok: `<svg viewBox="0 0 24 24" fill="#111827" aria-hidden="true"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>`,
 };
 
-const SOCIAL_SHARE_SCRIPT = `<script>
+// This script runs in the storefront. Preserve its regex and string escapes verbatim.
+const SOCIAL_SHARE_SCRIPT = String.raw`<script>
 (function(){
   if (window.__spbSocialBound) return;
   window.__spbSocialBound = true;
-  function showToast(msg, anchor) {
+  function showToast(msg) {
     var old = document.getElementById('spb-share-toast');
     if (old) old.remove();
     var t = document.createElement('div');
     t.id = 'spb-share-toast';
+    t.setAttribute('role', 'status');
     t.textContent = msg;
     t.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;box-shadow:0 10px 28px rgba(15,23,42,0.28);z-index:99999;pointer-events:none;transition:opacity 0.25s ease;';
     document.body.appendChild(t);
     setTimeout(function(){ t.style.opacity = '0'; setTimeout(function(){ t.remove(); }, 280); }, 2400);
   }
-  function copyText(text) {
+  async function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).catch(function(){});
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (error) { /* Try the selection fallback below. */ }
     }
+    var ta = document.createElement('textarea');
     try {
-      var ta = document.createElement('textarea');
       ta.value = text;
       ta.style.cssText = 'position:fixed;opacity:0;';
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand('copy');
+      return document.execCommand('copy');
+    } catch (error) {
+      return false;
+    } finally {
       ta.remove();
-    } catch (e) {}
-    return Promise.resolve();
+    }
   }
   function openPopup(url) {
     var w = 620, h = 540;
     var left = Math.max(0, (window.screen.width - w) / 2);
     var top = Math.max(0, (window.screen.height - h) / 2);
-    window.open(url, 'spb_share_popup', 'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top + ',menubar=no,toolbar=no,resizable=yes,scrollbars=yes');
+    var popup = window.open(url, '_blank', 'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top + ',menubar=no,toolbar=no,resizable=yes,scrollbars=yes');
+    if (popup) popup.opener = null;
+    return popup;
   }
-  document.addEventListener('click', function(e) {
+  document.addEventListener('click', async function(e) {
     var btn = e.target && e.target.closest ? e.target.closest('.spb-social-btn[data-share-platform]') : null;
-    if (!btn) return;
+    if (!btn || e.defaultPrevented) return;
     var platform = btn.getAttribute('data-share-platform');
     var canonEl = document.querySelector('link[rel="canonical"]');
     var ogUrlEl = document.querySelector('meta[property="og:url"]');
@@ -459,14 +471,13 @@ const SOCIAL_SHARE_SCRIPT = `<script>
     var encUrl = encodeURIComponent(pageUrl);
     var encText = encodeURIComponent(shareText);
     var encDesc = encodeURIComponent(shortDesc || pageTitle);
-    var encFull = encodeURIComponent(shareText ? (shareText + '\n' + pageUrl) : pageUrl);
     var target = null;
     if (platform === 'facebook') {
       target = 'https://www.facebook.com/sharer/sharer.php?u=' + encUrl + (shareText ? '&quote=' + encText : '');
     } else if (platform === 'twitter') {
       target = 'https://x.com/intent/post?url=' + encUrl + '&text=' + encText;
     } else if (platform === 'linkedin') {
-      target = 'https://www.linkedin.com/feed/?shareActive=true&text=' + encFull;
+      target = 'https://www.linkedin.com/sharing/share-offsite/?url=' + encUrl;
     } else if (platform === 'pinterest') {
       var media = pageImg ? '&media=' + encodeURIComponent(pageImg) : '';
       target = 'https://www.pinterest.com/pin/create/button/?url=' + encUrl + media + '&description=' + encDesc;
@@ -474,20 +485,29 @@ const SOCIAL_SHARE_SCRIPT = `<script>
       target = 'https://t.me/share/url?url=' + encUrl + '&text=' + encText;
     }
     if (target) {
-      e.preventDefault();
-      openPopup(target);
+      // Keep normal link navigation for modified clicks and blocked popups.
+      btn.href = target;
+      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && openPopup(target)) {
+        e.preventDefault();
+      }
       return;
     }
     if (platform === 'instagram' || platform === 'tiktok') {
       e.preventDefault();
       var appName = platform === 'instagram' ? 'Instagram' : 'TikTok';
       if (navigator.share) {
-        navigator.share({ title: pageTitle, text: shortDesc || pageTitle, url: pageUrl }).catch(function(){});
+        try {
+          await navigator.share({ title: pageTitle, text: shortDesc || pageTitle, url: pageUrl });
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+        }
+      }
+      var copyPayload = shareText ? (shareText + '\n' + pageUrl) : pageUrl;
+      if (await copyText(copyPayload)) {
+        showToast('Đã sao chép tiêu đề và liên kết. Dán vào ' + appName + ' để chia sẻ.');
       } else {
-        var copyPayload = shareText ? (shareText + '\n' + pageUrl) : pageUrl;
-        copyText(copyPayload).then(function() {
-          showToast('Đã sao chép tiêu đề & link — dán lên ' + appName + ' để chia sẻ!', btn);
-        });
+        window.prompt('Sao chép liên kết để chia sẻ qua ' + appName, pageUrl);
       }
     }
   });
@@ -535,17 +555,16 @@ const compileSocialShareHtml = (
     },
     instagram: {
       label: "Instagram",
-      href: `https://www.instagram.com/`,
       bg: "#e1306c",
     },
     linkedin: {
       label: "LinkedIn",
-      href: `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(`${title || ""}\n${articleUrl || ""}`.trim())}`,
+      href: `https://www.linkedin.com/sharing/share-offsite/?url=${encUrl}`,
       bg: "#0a66c2",
     },
     pinterest: {
       label: "Pinterest",
-      href: `https://www.pinterest.com/pin/create/button/?url=${encUrl}&description=${encTitle}`,
+      href: `https://www.pinterest.com/pin/create/button/?url=${encUrl}&description=${encTitle}${imageUrl ? "&media=" + encodeURIComponent(imageUrl) : ""}`,
       bg: "#e60023",
     },
     telegram: {
@@ -555,23 +574,26 @@ const compileSocialShareHtml = (
     },
     tiktok: {
       label: "TikTok",
-      href: `https://www.tiktok.com/`,
       bg: "#111827",
     },
   };
 
   const linksHtml = platforms
     .map((pid) => {
+      if (!Object.hasOwn(linkConfigs, pid)) return "";
       const cfg = linkConfigs[pid];
-      if (!cfg) return "";
+      const tag = cfg.href ? "a" : "button";
+      const action = cfg.href
+        ? `href="${escapeHtml(cfg.href)}" target="_blank" rel="noopener noreferrer nofollow"`
+        : 'type="button"';
       const svgIcon = SOCIAL_SHARE_SVGS[pid] || "";
       const surfaceStyle = isOutline
         ? `background-color:transparent;color:${cfg.bg};border:1.5px solid ${cfg.bg};box-shadow:none;`
         : `background-color:#ffffff;color:#0f172a;border:none;box-shadow:0 1px 4px rgba(15,23,42,0.08),0 0 0 1px rgba(15,23,42,0.05);`;
-      return `<button type="button" data-share-platform="${pid}" data-share-url="${escapeHtml(articleUrl || "")}" data-share-title="${escapeHtml(title || "")}" data-share-description="${escapeHtml(description || "")}" data-share-image="${escapeHtml(imageUrl || "")}" title="${cfg.label}" class="spb-social-btn${isCircle ? " is-circle" : ""}" style="--brand-color:${cfg.bg};padding:${btnPadding};border-radius:${btnRadius};font-size:12.5px;font-weight:600;${surfaceStyle}">
+      return `<${tag} ${action} data-share-platform="${pid}" data-share-url="${escapeHtml(articleUrl || "")}" data-share-title="${escapeHtml(title || "")}" data-share-description="${escapeHtml(description || "")}" data-share-image="${escapeHtml(imageUrl || "")}" aria-label="${cfg.label}" title="${cfg.label}" class="spb-social-btn${isCircle ? " is-circle" : ""}" style="--brand-color:${cfg.bg};padding:${btnPadding};border-radius:${btnRadius};font-size:12.5px;font-weight:600;${surfaceStyle}">
     <span class="spb-social-btn__icon-wrap">${svgIcon}</span>
     ${!isCircle ? `<span class="spb-social-btn__label">${cfg.label}</span>` : ""}
-  </button>`;
+  </${tag}>`;
     })
     .filter(Boolean)
     .join("\n  ");
@@ -744,7 +766,7 @@ const compileProductCardHtml = (b, cleanHost = "example.myshopify.com") => {
                 i === 0 ? " is-active" : ""
               }" data-img-idx="${i}" aria-label="View image ${i + 1}"><img src="${escapeHtml(
                 u
-              )}" alt="${escapeHtml(title)} thumbnail ${i + 1}" loading="lazy" /></button>`
+              )}" alt="${escapeHtml(title)} thumbnail ${i + 1}" width="52" height="52" loading="lazy" /></button>`
           )
           .join("")}</div>`
       : "";
@@ -866,7 +888,7 @@ export const compileBlocksForStorefront = ({
 
   const faqItems = [];
   const tocHeadings = [];
-  const answerChunks = [];
+  const introChunks = [];
   const bodyChunks = [];
   let hasProductCard = false;
 
@@ -910,7 +932,8 @@ export const compileBlocksForStorefront = ({
           const styleAttr = b.align
             ? ` style="text-align:${escapeHtml(b.align)};"`
             : "";
-          bodyChunks.push(`<p${styleAttr}>${inner}</p>`);
+          const chunks = b.placement === "intro" && !bodyChunks.length ? introChunks : bodyChunks;
+          chunks.push(`<p${styleAttr}>${inner}</p>`);
         }
         break;
       }
@@ -1156,8 +1179,9 @@ export const compileBlocksForStorefront = ({
                 b.title || "Direct Answer Summary"
               )}</div>`
             : "";
-        answerChunks.push(
-          `<div class="tp-answer-block geo-answer-block" style="display:block;background:${escapeHtml(
+        const isSectionAnswer = b.placement === "section";
+        (isSectionAnswer ? bodyChunks : introChunks).push(
+          `<div class="tp-answer-block geo-answer-block" data-placement="${isSectionAnswer ? "section" : "intro"}" style="display:block;background:${escapeHtml(
             bgColor
           )};border:1px solid ${escapeHtml(
             borderColor
@@ -1172,36 +1196,23 @@ export const compileBlocksForStorefront = ({
 
       case "faq":
       case "faq-accordion": {
-        const rawItems =
-          Array.isArray(b.items) && b.items.length > 0
-            ? b.items
-            : [{ question: b.question || "", answer: b.answer || "" }];
-        const validItems = rawItems
-          .map((it) => ({
-            qPlain: stripHtmlTags(it?.questionHtml || it?.question || ""),
-            aPlain: stripHtmlTags(it?.answerHtml || it?.answer || ""),
-            qHtml: sanitizeRichHtml(
-              it?.questionHtml || escapeHtml(it?.question || "")
-            ),
-            aHtml: sanitizeRichHtml(
-              it?.answerHtml || escapeHtml(it?.answer || "")
-            ),
-          }))
-          .filter((it) => it.qPlain && it.aPlain);
-
-        if (validItems.length === 0) break;
-
-        for (const it of validItems) {
-          faqItems.push({ question: it.qPlain, answer: it.aPlain });
+        const validItems = getFaqItems(b, (html) =>
+          cheerio.load(sanitizeRichHtml(html), null, false).root().text()
+        );
+        if (!validItems.length) break;
+        for (const { question, answer } of validItems) {
+          faqItems.push({ question, answer });
         }
 
         const faqBaseId = String(b.id || `faq-${idx}`).replace(/[^a-zA-Z0-9_-]/g, "");
         const faqHtml = validItems
           .map((it, fIdx) => {
             const itemUid = `${faqBaseId}_faq_${fIdx}`;
-            const answerBlockHtml = /<(p|div|ul|ol|blockquote)\b/i.test(it.aHtml)
-              ? it.aHtml
-              : `<p style="margin:0;">${it.aHtml}</p>`;
+            const qHtml = sanitizeRichHtml(it.questionHtml || escapeHtml(it.question));
+            const aHtml = sanitizeRichHtml(it.answerHtml || escapeHtml(it.answer));
+            const answerBlockHtml = /<(p|div|ul|ol|blockquote)\b/i.test(aHtml)
+              ? aHtml
+              : `<p style="margin:0;">${aHtml}</p>`;
             return `<div class="tptb-faq-item ${fIdx === 0 ? "active" : ""}" id="${escapeHtml(
               itemUid
             )}" style="background-color:${escapeHtml(
@@ -1215,7 +1226,7 @@ export const compileBlocksForStorefront = ({
               b.questionColor || "#111827"
             )};">
     <h3 class="tptb-faq-question-text" style="margin:0;font-size:16px;font-weight:600;color:inherit;">${
-      it.qHtml
+      qHtml
     }</h3>
     <svg class="tptb-faq-icon" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
   </div>
@@ -1536,7 +1547,7 @@ export const compileBlocksForStorefront = ({
 
   const combinedParts = [
     ...(hasProductCard ? [PRODUCT_CARD_STYLES] : []),
-    ...answerChunks,
+    ...introChunks,
     ...(tocHtml ? [tocHtml] : []),
     ...(shareHtml && (sharePos === "top" || sharePos === "both") ? [shareHtml] : []),
     ...bodyChunks,

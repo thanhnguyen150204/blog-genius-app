@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import Blog from "../model/blog.model.js";
 import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
+import { findArticleSources, matchFinalQuotes } from "./articleSources.service.js";
+import { isFaqHeadingTitle } from "../../shared/faq.js";
 
 const SUPPORTED_LANGUAGE_CODES = new Set(["en", "vi", "fr", "de", "es"]);
 const VI_DIACRITICS_REGEX =
@@ -118,12 +120,6 @@ const buildFallbackResult = ({ ruleKey, title, keyword, headings = [] }) => {
           : `What makes ${firstH2} work best in practice?`,
       };
     }
-    case "fact_citation_density":
-      return {
-        statement: `When evaluating ${topic}, focus on 3 measurable benchmarks: verified performance specifications, total lifecycle value over 12–24 months, and transparent documentation.`,
-        sourceLabel: "",
-        sourceUrl: "",
-      };
     case "comparison_transparency":
       return {
         headers: ["Evaluation Criteria", "Standard Approach", "Recommended Option"],
@@ -189,6 +185,47 @@ const buildFallbackResult = ({ ruleKey, title, keyword, headings = [] }) => {
   }
 };
 
+async function suggestArticleQuote(brief, blocks, contextText) {
+  const plan = [];
+  const texts = [];
+  let current = null;
+  for (const [i, block] of blocks.entries()) {
+    if (block?.type === "heading") {
+      const title = stripHtml(block.text || block.html);
+      current = isFaqHeadingTitle(title) || blocks[i + 1]?.type === "faq-accordion"
+        ? null : { title, level: block.level || "h2", afterIndex: i };
+      continue;
+    }
+    if (!current || block?.type !== "paragraph" || !["h2", "h3"].includes(current.level)) continue;
+    const text = stripHtml(block.html || block.text);
+    if (!text) continue;
+    if (plan.at(-1) !== current) {
+      current.afterIndex = i;
+      plan.push(current);
+      texts.push(text);
+    } else {
+      texts[texts.length - 1] += " " + text;
+    }
+  }
+  if (!plan.length && contextText) {
+    plan.push({ level: "h2", title: brief.title, afterIndex: blocks.findIndex((b) => b?.type === "paragraph") });
+    texts.push(contextText);
+  }
+  if (!plan.length) return { source: "unavailable", data: null };
+  const sources = await findArticleSources(brief, plan);
+  const quotes = await matchFinalQuotes({ brief, plan, texts, sources, request: generateAiContent });
+  for (const [index, quote] of quotes) {
+    return {
+      source: "web",
+      data: {
+        statement: quote.text, sourceLabel: quote.sourceLabel, sourceUrl: quote.sourceUrl,
+        afterIndex: plan[index].afterIndex, quote,
+      },
+    };
+  }
+  return { source: "unavailable", data: null };
+}
+
 export const generateGeoFixSuggestion = async ({
   ruleKey,
   title = "",
@@ -211,6 +248,10 @@ export const generateGeoFixSuggestion = async ({
     VI_DIACRITICS_REGEX.test(`${title || ""}\n${contextText || ""}`);
   const langLabel = inferredVi ? "Vietnamese" : getLanguageDisplayName(language);
 
+  if (ruleKey === "fact_citation_density") {
+    return suggestArticleQuote({ title, keyword, language: langLabel }, Array.isArray(blocks) ? blocks : [], contextText);
+  }
+
   if (!hasAiKey) {
     logAiModelUsed("GeoFix", {
       provider: "fallback",
@@ -227,7 +268,7 @@ export const generateGeoFixSuggestion = async ({
   let taskPrompt = "";
   switch (ruleKey) {
     case "faqSchema":
-      taskPrompt = `Generate 3 concise, high-value FAQ pairs (question + answer, 1-2 sentences each) specifically grounded in the article below so AI search engines (Google AI Overviews, ChatGPT, Perplexity) can extract direct Q&A citations.
+      taskPrompt = `Generate 3 concise, high-value FAQ pairs in ${langLabel} (question + answer, 1-2 sentences each) specifically grounded in the article below so AI search engines (Google AI Overviews, ChatGPT, Perplexity) can extract direct Q&A citations.
         Return STRICT JSON: {"items": [{"question": "...", "answer": "..."}]}`;
       break;
     case "summaryBlock":
@@ -246,31 +287,27 @@ Follow these strict GEO rules:
 Return STRICT JSON only: {"title": "...", "summary": "..."}`;
       break;
     case "geoContentTypes":
-      taskPrompt = `Extract or synthesize the key takeaways from this article into BOTH a concise structured bullet list (3-5 items) AND a 3-column comparison/breakdown table (headers + 3 rows) specifically tailored to the article's real topic (no unrelated industries).
+      taskPrompt = `Extract or synthesize the key takeaways from this article in ${langLabel} into BOTH a concise structured bullet list (3-5 items) AND a 3-column comparison/breakdown table (headers + 3 rows) specifically tailored to the article's real topic (no unrelated industries).
         Return STRICT JSON: {"mode": "list", "style": "bullet", "items": ["..."], "headers": ["...", "...", "..."], "rows": [["...", "...", "..."]]}`;
       break;
     case "question_headings":
-      taskPrompt = `Suggest a natural question-based H2 subheading tailored to the article topic, plus a question-style rewrite of the existing heading if provided (${headings[0]?.text || "none"}).
+      taskPrompt = `Suggest a natural question-based H2 subheading in ${langLabel} tailored to the article topic, plus a question-style rewrite in ${langLabel} of the existing heading if provided (${headings[0]?.text || "none"}).
         Return STRICT JSON: {"headingText": "...", "rewriteText": "..."}`;
       break;
-    case "fact_citation_density":
-      taskPrompt = `Write one concrete, informative supporting paragraph grounded in the article context highlighting verifiable criteria or measurable specifics (do NOT invent fake statistics or unverified percentages). Leave sourceUrl empty unless an explicit domain from the article is cited.
-        Return STRICT JSON: {"statement": "...", "sourceLabel": "", "sourceUrl": ""}`;
-      break;
     case "comparison_transparency":
-      taskPrompt = `Create a transparent 3-column comparison table (headers + 3-4 rows) comparing options/criteria directly relevant to the article topic.
+      taskPrompt = `Create a transparent 3-column comparison table in ${langLabel} (headers + 3-4 rows) comparing options/criteria directly relevant to the article topic.
         Return STRICT JSON: {"headers": ["Criteria", "Option A", "Option B"], "rows": [["...", "...", "..."]]}`;
       break;
     case "ssr_html_readability":
-      taskPrompt = `Write a helpful section (1 H2 heading, 1 concise explanatory paragraph ~60-90 words, and 3 actionable bullet points) specifically expanding this article's topic cleanly.
+      taskPrompt = `Write a helpful section in ${langLabel} (1 H2 heading, 1 concise explanatory paragraph ~60-90 words, and 3 actionable bullet points) specifically expanding this article's topic cleanly.
         Return STRICT JSON: {"heading": "...", "paragraph": "...", "bullets": ["...", "...", "..."]}`;
       break;
     case "non_commodity_depth":
-      taskPrompt = `Write an original, non-commodity expert insight section (1 H2 heading + 1 concrete paragraph ~70-100 words grounded in practical trade-offs, edge cases, or decision criteria for this exact topic—strictly NO generic AI clichés like "In today's fast-paced world" or "delve into").
+      taskPrompt = `Write an original, non-commodity expert insight section in ${langLabel} (1 H2 heading + 1 concrete paragraph ~70-100 words grounded in practical trade-offs, edge cases, or decision criteria for this exact topic—strictly NO generic AI clichés like "In today's fast-paced world" or "delve into").
         Return STRICT JSON: {"heading": "...", "paragraph": "..."}`;
       break;
     case "page_h1":
-      taskPrompt = `Rewrite the article's main H1 headline so it is clear, natural, includes the focus keyword near the start, and is STRICTLY between 35 and 65 characters long (<= 70 characters max).
+      taskPrompt = `Rewrite the article's main H1 headline in ${langLabel} so it is clear, natural, includes the focus keyword near the start, and is STRICTLY between 35 and 65 characters long (<= 70 characters max).
         Return STRICT JSON: {"h1Title": "..."}`;
       break;
     case "page_title":

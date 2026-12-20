@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { Page, Layout, BlockStack, Tabs } from "@shopify/polaris";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { useShopBusinessInfo } from "../components/common/ShopBusinessInfo";
 import { useI18n } from "../i18n/I18nContext";
 import {
   AiInfoSection,
@@ -23,12 +24,6 @@ export default function Settings() {
 
   const [selectedTabIndex, setSelectedTabIndex] = useState(0);
 
-  const [businessDesc, setBusinessDesc] = useState(() => {
-    return localStorage.getItem("business_desc") || "";
-  });
-  const [targetCustomer, setTargetCustomer] = useState(() => {
-    return localStorage.getItem("target_customer") || "";
-  });
   const [businessDescLang, setBusinessDescLang] = useState("en-US");
   const [targetCustomerLang, setTargetCustomerLang] = useState("en-US");
   const [brandVoice, setBrandVoice] = useState(() => {
@@ -48,25 +43,12 @@ export default function Settings() {
   const [syncingStore, setSyncingStore] = useState(false);
   const [storeSyncStatus, setStoreSyncStatus] = useState(null);
 
-  useEffect(() => {
-    let active = true;
-    const authToken = localStorage.getItem("bg_auth_token") || "";
-    fetch("/api/shop/settings", {
-      headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data?.success) return;
-        setStorefrontPassword(data.settings?.storefrontPassword || "");
-        if (data.settings?.shopDomain) {
-          setSyncShopDomain((prev) => prev || data.settings.shopDomain);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+  const handleSettingsLoaded = useCallback((settings) => {
+    setStorefrontPassword(settings.storefrontPassword || "");
+    setSyncShopDomain((prev) => prev || settings.shopDomain);
   }, []);
+  const businessInfo = useShopBusinessInfo(handleSettingsLoaded);
+  const { setBusinessDesc, setTargetCustomer } = businessInfo;
 
   const handleSyncStore = async () => {
     setSyncingStore(true);
@@ -362,8 +344,6 @@ export default function Settings() {
   };
 
   const handleSaveSettings = () => {
-    localStorage.setItem("business_desc", businessDesc);
-    localStorage.setItem("target_customer", targetCustomer);
     localStorage.setItem("brand_voice", brandVoice);
     localStorage.setItem("claude_api_key", aiKeys.anthropic || "");
     localStorage.setItem("ai_provider", aiProvider);
@@ -427,12 +407,9 @@ export default function Settings() {
         {selectedTabIndex === 0 ? (
           <Layout>
             <AiInfoSection
-              businessDesc={businessDesc}
-              setBusinessDesc={setBusinessDesc}
+              businessInfo={businessInfo}
               businessDescLang={businessDescLang}
               setBusinessDescLang={setBusinessDescLang}
-              targetCustomer={targetCustomer}
-              setTargetCustomer={setTargetCustomer}
               targetCustomerLang={targetCustomerLang}
               setTargetCustomerLang={setTargetCustomerLang}
               brandVoice={brandVoice}

@@ -82,6 +82,7 @@ export default function Auth() {
                     return;
                 }
 
+                window.dispatchEvent(new Event("bloggenius:shop-updated"));
                 navigate("/");
             }
         } catch (err) {
@@ -106,7 +107,7 @@ export default function Auth() {
                 </div>
 
                 {/* Error Alert */}
-                {errorMessage && <div className="error-alert">⚠️ {errorMessage}</div>}
+                {errorMessage && <div className="error-alert">{errorMessage}</div>}
 
                 {/* Segmented Switcher */}
                 <div className="auth-tabs">

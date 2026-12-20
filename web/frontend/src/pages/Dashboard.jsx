@@ -1,226 +1,111 @@
-import { useState, useEffect, useRef } from "react";
-import { Page, BlockStack, Layout } from "@shopify/polaris";
-import { useAppBridge } from "@shopify/app-bridge-react";
-import {
-  CreditsBar,
-  RatingFeedbackCard,
-  DashboardHeader,
-  MetricScorecards,
-  AiPerformanceAnalyticsCard,
-  DashboardSkeleton,
-  TrendingIdeasCard,
-  GeoTechnicalHealthCard,
-  CreatePostCallout,
-  ContentCalendar,
-  AppEmbedsFooter,
-  FreshnessModal,
-  AiCitationsModal,
-} from "../components/dashboard";
+import { useEffect, useRef, useState } from "react";
+import { Banner, BlockStack, Button, Card, InlineStack, Page, Spinner, Text } from "@shopify/polaris";
+import { PlusIcon, RefreshIcon } from "@shopify/polaris-icons";
+import { useNavigate } from "react-router-dom";
+import { useI18n } from "../i18n/I18nContext";
+import { CitationCard, ContentCalendar, PostQueue, PostStatus, IssueList } from "../components/dashboard";
 
 export default function Dashboard() {
-  const shopify = useAppBridge();
-  const [isLoading, setIsLoading] = useState(true);
-  const [geoHealthScore, setGeoHealthScore] = useState(60);
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [filter, setFilter] = useState(null);
+  const queue = useRef(null);
 
   useEffect(() => {
-    // Initial data hydration simulation / network load
-    const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, []);
-  const [calendarStatus, setCalendarStatus] = useState("All");
-  const [calendarView, setCalendarView] = useState("Month");
-  const [showRatingBanner, setShowRatingBanner] = useState(true);
-  const [userRating, setUserRating] = useState(0);
-  const [hoverRating, setHoverRating] = useState(0);
-  const [showFreshnessModal, setShowFreshnessModal] = useState(false);
-  const [showAiCitationsModal, setShowAiCitationsModal] = useState(false);
-  const [trendingCardHeight, setTrendingCardHeight] = useState(null);
-  const trendingCardRef = useRef(null);
-
-  useEffect(() => {
-    if (!trendingCardRef.current) return;
-    const updateHeight = () => {
-      if (window.innerWidth > 768 && trendingCardRef.current) {
-        setTrendingCardHeight(trendingCardRef.current.offsetHeight);
-      } else {
-        setTrendingCardHeight(null);
+    const controller = new AbortController();
+    async function load() {
+      setFailed(false);
+      setLoading(true);
+      try {
+        const response = await fetch("/api/blogs/dashboard", { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (!Array.isArray(result.posts)) throw new Error();
+        if (!controller.signal.aborted) {
+          setData(result);
+          setFilter(null);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    };
-
-    updateHeight();
-
-    const resizeObserver = new ResizeObserver(() => {
-      updateHeight();
-    });
-
-    resizeObserver.observe(trendingCardRef.current);
-    window.addEventListener("resize", updateHeight);
-
-    return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", updateHeight);
-    };
-  }, []);
-
-  // 7 Core GEO Ranking Factors
-  const [geoFactors, setGeoFactors] = useState({
-    crawlers: true,    
-    freshness: true,    
-    tables: true,       
-    statistics: true,   
-    faq: false,         
-    summary: false,     
-    author: false,      
-  });
-
-  const [posts, setPosts] = useState([
-    {
-      id: "post-1",
-      title: "test",
-      intent: "Informational",
-      publishedAt: "Published 1m ago",
-      geoScore: 60,
-      status: "Published",
-      hasAnswerBlock: false,
-      hasFaqSchema: false,
-      hasAuthorBio: false,
-    },
-  ]);
-
-  const handleFixChecklist = (type) => {
-    if (type === "faq") {
-      setGeoFactors((prev) => ({ ...prev, faq: true }));
-      setGeoHealthScore((prev) => Math.min(100, prev + 15));
-      setPosts((prev) =>
-        prev.map((p) => ({ ...p, hasFaqSchema: true, geoScore: Math.min(100, p.geoScore + 15) })),
-      );
-      shopify.toast?.show("Applied schema.org/FAQPage JSON-LD schema (+15% GEO score)");
-    } else if (type === "summary") {
-      setGeoFactors((prev) => ({ ...prev, summary: true }));
-      setGeoHealthScore((prev) => Math.min(100, prev + 15));
-      setPosts((prev) =>
-        prev.map((p) => ({ ...p, hasAnswerBlock: true, geoScore: Math.min(100, p.geoScore + 15) })),
-      );
-      shopify.toast?.show("Injected Direct Answer block (TL;DR) into post (+15% GEO score)");
-    } else if (type === "author") {
-      setGeoFactors((prev) => ({ ...prev, author: true }));
-      setGeoHealthScore((prev) => Math.min(100, prev + 10));
-      setPosts((prev) =>
-        prev.map((p) => ({ ...p, hasAuthorBio: true, geoScore: Math.min(100, p.geoScore + 10) })),
-      );
-      shopify.toast?.show("Assigned Store Expert Author E-E-A-T profile (+10% GEO score)");
-    } else if (type === "statistics") {
-      shopify.toast?.show("Statistical proof verified: +41% citation boost (Princeton GEO bench)");
-    } else if (type === "tables") {
-      shopify.toast?.show("HTML comparison tables verified: +38% LLM extraction accuracy");
-    } else if (type === "crawlers") {
-      shopify.toast?.show("AI crawlers verified: robots.txt allows GPTBot, ClaudeBot, PerplexityBot");
     }
-  };
+    load();
+    return () => controller.abort();
+  }, [version]);
 
-  const handleAutoFixAll = () => {
-    setGeoFactors({
-      crawlers: true,
-      freshness: true,
-      tables: true,
-      statistics: true,
-      faq: true,
-      summary: true,
-      author: true,
-    });
-    setGeoHealthScore(100);
-    setPosts((prev) =>
-      prev.map((p) => ({
-        ...p,
-        hasFaqSchema: true,
-        hasAnswerBlock: true,
-        hasAuthorBio: true,
-        geoScore: 100,
-      })),
-    );
-    shopify.toast?.show("Auto-fixed all GEO technical & content factors! Score is now 100% Optimal.");
-  };
-
-  const isPostVisible = calendarStatus === "All" || calendarStatus === "Published";
-
-  if (isLoading) {
-    return <DashboardSkeleton />;
+  function refresh() {
+    setVersion((current) => current + 1);
   }
 
+  function showPosts(next) {
+    setFilter(next);
+    queue.current?.focus({ preventScroll: true });
+    queue.current?.scrollIntoView({ block: "nearest" });
+  }
+
+  const posts = data?.posts || [];
+  const published = posts.filter((post) => post.state !== "draft");
+  const openPost = ({ id, state, liveUrl }, edit = false) =>
+    navigate("/studio", { state: { dashboardPost: { id, state, liveUrl, edit } } });
+
   return (
-    <Page>
-      <div style={{ width: "100%", paddingBottom: "32px" }}>
+    <Page
+      title={t("dashboard.title")}
+      primaryAction={{
+        content: t("dashboard.create"), icon: PlusIcon,
+        onAction: () => navigate("/studio", { state: { createPost: true } }),
+      }}
+      secondaryActions={[{ content: t("dashboard.refresh"), icon: RefreshIcon, disabled: loading, onAction: refresh }]}
+    >
+      <div className="blog-overview" aria-busy={loading}>
         <BlockStack gap="500">
-          <DashboardHeader />
-
-          <MetricScorecards
-            geoHealthScore={geoHealthScore}
-            publishedCount={posts.length}
-            totalPosts={posts.length}
-            scheduledCount={0}
-            postsNeedingRefresh={0}
-            onOpenAiCitations={() => setShowAiCitationsModal(true)}
-            onOpenFreshness={() => setShowFreshnessModal(true)}
-          />
-
-          <AiPerformanceAnalyticsCard />
-
-          <div className="dashboard-layout-row">
-            <Layout>
-              <Layout.Section>
-                <div ref={trendingCardRef} style={{ height: "100%" }}>
-                  <TrendingIdeasCard />
-                </div>
-              </Layout.Section>
-              <Layout.Section variant="oneThird">
-                <GeoTechnicalHealthCard
-                  geoFactors={geoFactors}
-                  geoHealthScore={geoHealthScore}
-                  onFixChecklist={handleFixChecklist}
-                  onOpenFreshness={() => setShowFreshnessModal(true)}
-                  cardHeight={trendingCardHeight}
-                />
-              </Layout.Section>
-            </Layout>
-          </div>
-
-          <ContentCalendar
-            calendarView={calendarView}
-            onViewChange={setCalendarView}
-            calendarStatus={calendarStatus}
-            onStatusChange={setCalendarStatus}
-            isPostVisible={isPostVisible}
-          />
-
-          <RatingFeedbackCard
-            visible={showRatingBanner}
-            onDismiss={() => setShowRatingBanner(false)}
-            userRating={userRating}
-            onRate={setUserRating}
-            hoverRating={hoverRating}
-            onHoverRate={setHoverRating}
-          />
-
-          <CreditsBar
-            monthlyCredits={250}
-            lifetimeCredits={55}
-            resetDate="Nov 2, 2026"
-          />
-
-          <AppEmbedsFooter />
+          {failed && (
+            <Banner tone="critical" action={{ content: t("dashboard.retry"), onAction: refresh }}>
+              {t("dashboard.error")}
+            </Banner>
+          )}
+          {loading && (
+            <InlineStack align="center">
+              <Spinner size={data ? "small" : "large"} accessibilityLabel={t("dashboard.loading")} />
+            </InlineStack>
+          )}
+          {data && data.coverage !== "full" && (
+            <Banner tone="warning">{t("dashboard." + data.coverage)}</Banner>
+          )}
+          {data && !posts.length && (
+            <Card>
+              <BlockStack gap="300">
+                <Text as="h2" variant="headingMd">{t(data.coverage === "local" ? "dashboard.noLocal" : "dashboard.empty")}</Text>
+                <Text as="p" tone="subdued">{t("dashboard.startText")}</Text>
+                <InlineStack>
+                  <Button onClick={() => navigate("/content-ideas")}>{t("dashboard.ideas")}</Button>
+                </InlineStack>
+              </BlockStack>
+            </Card>
+          )}
+          {posts.length > 0 && (
+            <div className="blog-overview__grid">
+              <div ref={queue} tabIndex={-1} className="blog-overview__queue">
+                <PostQueue timeZone={data.timeZone} key={version} posts={posts} filter={filter} onFilter={setFilter} onOpen={openPost} />
+              </div>
+              <PostStatus posts={published} selected={filter?.state} onFilter={showPosts} />
+              {data.citations && (
+                <CitationCard data={data.citations} posts={published} timeZone={data.timeZone}
+                  onResult={(mode, history) => setData((current) => ({
+                    ...current, citations: { ...current.citations, [mode]: history },
+                  }))} />
+              )}
+            </div>
+          )}
+          {posts.length > 0 && <IssueList posts={published} onFilter={showPosts} />}
+          {data && <ContentCalendar timeZone={data.timeZone} posts={posts} onOpen={(post) => openPost(post, true)} />}
         </BlockStack>
-
-        <FreshnessModal
-          open={showFreshnessModal}
-          onClose={() => setShowFreshnessModal(false)}
-        />
-
-        <AiCitationsModal
-          open={showAiCitationsModal}
-          onClose={() => setShowAiCitationsModal(false)}
-        />
       </div>
     </Page>
   );

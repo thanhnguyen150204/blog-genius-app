@@ -1,5 +1,6 @@
 import { Select } from "@shopify/polaris";
 import { FieldNoteTooltip } from "./FieldNoteTooltip";
+import { useI18n } from "../../../i18n/I18nContext";
 
 export const WRITING_STYLES = [
   { label: "Default", value: "Default", note: "Standard natural editorial writing style." },
@@ -72,10 +73,42 @@ export function AiStyleToneSettings({
   complexity,
   onComplexityChange,
 }) {
+  const { t, isVi } = useI18n();
   const currentLangNote = LANGUAGES.find((l) => l.value === language)?.note;
   const currentStyleNote = WRITING_STYLES.find((s) => s.value === writingStyle)?.note;
   const currentToneNote = VOICE_TONES.find((t) => t.value === voiceTone)?.note;
   const currentComplexityNote = COMPLEXITIES.find((c) => c.value === complexity)?.note;
+
+  const translateOptionLabel = (val) => {
+    if (!isVi) return val;
+    const map = {
+      Default: "Mặc định",
+      Simple: "Đơn giản",
+      Complex: "Chuyên sâu",
+      Academic: "Học thuật",
+      Analytical: "Phân tích",
+      Argumentative: "Lập luận",
+      Conversational: "Trò chuyện gần gũi",
+      Creative: "Sáng tạo",
+      Critical: "Đánh giá phản biện",
+      Descriptive: "Mô tả chi tiết",
+      Expository: "Giải thích rõ ràng",
+      Informative: "Giàu thông tin",
+      Instructive: "Hướng dẫn từng bước",
+      Journalistic: "Báo chí",
+      Narrative: "Kể chuyện",
+      Persuasive: "Thuyết phục",
+      Technical: "Chuyên môn kỹ thuật",
+      Authoritative: "Chuyên gia uy tín",
+      Caring: "Tận tâm",
+      Casual: "Thoải mái tự nhiên",
+      Cheerful: "Tươi vui",
+      Formal: "Trang trọng",
+      Friendly: "Thân thiện",
+      Fun: "Vui vẻ",
+    };
+    return map[val] || val;
+  };
 
   return (
     <div
@@ -86,41 +119,46 @@ export function AiStyleToneSettings({
         width: "100%",
       }}
     >
-      {/* Language */}
       <FieldNoteTooltip text={currentLangNote}>
         <Select
-          label="Language"
+          label={t("aiGeneratorSetup.language", "Language")}
           options={LANGUAGES.map((l) => ({ label: l.label, value: l.value }))}
           value={language}
           onChange={onLanguageChange}
         />
       </FieldNoteTooltip>
 
-      {/* Writing style */}
       <FieldNoteTooltip text={currentStyleNote}>
         <Select
-          label="Writing style"
-          options={WRITING_STYLES.map((s) => ({ label: s.label, value: s.value }))}
+          label={t("aiGeneratorSetup.writingStyle", "Writing style")}
+          options={WRITING_STYLES.map((s) => ({
+            label: translateOptionLabel(s.label),
+            value: s.value,
+          }))}
           value={writingStyle}
           onChange={onWritingStyleChange}
         />
       </FieldNoteTooltip>
 
-      {/* Voice tone */}
       <FieldNoteTooltip text={currentToneNote}>
         <Select
-          label="Voice tone"
-          options={VOICE_TONES.map((t) => ({ label: t.label, value: t.value }))}
+          label={t("aiGeneratorSetup.voiceTone", "Voice tone")}
+          options={VOICE_TONES.map((vt) => ({
+            label: translateOptionLabel(vt.label),
+            value: vt.value,
+          }))}
           value={voiceTone}
           onChange={onVoiceToneChange}
         />
       </FieldNoteTooltip>
 
-      {/* Complexity */}
       <FieldNoteTooltip text={currentComplexityNote}>
         <Select
-          label="Complexity"
-          options={COMPLEXITIES.map((c) => ({ label: c.label, value: c.value }))}
+          label={t("aiGeneratorSetup.complexity", "Complexity")}
+          options={COMPLEXITIES.map((c) => ({
+            label: translateOptionLabel(c.label),
+            value: c.value,
+          }))}
           value={complexity}
           onChange={onComplexityChange}
         />

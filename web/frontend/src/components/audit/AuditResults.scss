@@ -1,0 +1,167 @@
+.audit-results {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+
+  &__scores,
+  &__details {
+    display: grid;
+    gap: var(--p-space-400);
+    grid-template-columns: minmax(0, 1fr);
+
+    > * { min-width: 0; }
+  }
+
+  &__details {
+    align-items: start;
+    margin-top: var(--p-space-400);
+
+    section {
+      scroll-margin-block-start: var(--p-space-400);
+      border-radius: var(--p-border-radius-300);
+    }
+  }
+
+  &__score {
+    display: grid;
+    grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--p-space-300);
+
+    > svg { justify-self: center; }
+  }
+
+  &__group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: var(--p-space-150);
+    align-items: center;
+    min-height: 2.5rem;
+    padding: var(--p-space-100) var(--p-space-150);
+    color: var(--p-color-text);
+    font: inherit;
+    text-align: start;
+    background: transparent;
+    border: 0;
+    border-radius: var(--p-border-radius-200);
+    cursor: pointer;
+
+    &:hover { background: var(--p-color-bg-surface-hover); }
+    &:active { background: var(--p-color-bg-surface-active); }
+  }
+
+  &__group:focus-visible,
+  section:focus-visible {
+    outline: 2px solid var(--p-color-border-focus);
+    outline-offset: 2px;
+  }
+
+  @container (min-width: 44rem) {
+    &__scores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @container (min-width: 52rem) {
+    &__details { grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr); }
+  }
+
+  @media (pointer: coarse) {
+    &__group { min-height: 2.75rem; }
+  }
+}
+
+.audit-outline {
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    list-style: none;
+    min-height: 2rem;
+
+    &::-webkit-details-marker { display: none; }
+    > span { margin: 0; }
+  }
+
+  &:not([open]) summary > span { transform: rotate(-90deg); }
+
+  ol {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--p-space-050);
+    list-style: none;
+    margin: var(--p-space-200) 0 0;
+    padding: var(--p-space-050) var(--p-space-200) var(--p-space-050) 0;
+    max-height: clamp(18rem, 45vh, 28rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+  }
+
+  li {
+    padding-inline-start: calc(var(--depth) * var(--p-space-200));
+  }
+
+  li[data-level="1"] {
+    padding-block-end: var(--p-space-100);
+    margin-block-end: var(--p-space-100);
+    border-block-end: 1px solid var(--p-color-border-secondary);
+
+    .audit-outline__level {
+      background: var(--p-color-bg-fill-info-secondary);
+      color: var(--p-color-text-info);
+    }
+  }
+
+  li:not([data-level="1"], [data-level="2"]) + li[data-level="2"] {
+    margin-block-start: var(--p-space-100);
+  }
+
+  &__row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--p-space-200);
+    padding: var(--p-space-100) var(--p-space-050);
+    border-radius: var(--p-border-radius-100);
+    color: var(--p-color-text);
+  }
+
+  &__level {
+    min-inline-size: 1.625rem;
+    padding-inline: var(--p-space-100);
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--p-font-size-275);
+    font-weight: var(--p-font-weight-medium);
+    line-height: var(--p-font-line-height-400);
+    border-radius: var(--p-border-radius-100);
+    background: var(--p-color-bg-surface-secondary);
+    color: var(--p-color-text-secondary);
+  }
+
+  a.audit-outline__row {
+    color: var(--p-color-text-link-hover);
+    text-decoration: none;
+
+    &:hover, &:focus-visible {
+      color: var(--p-color-text-link);
+
+      > :last-child {
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+      }
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--p-color-border-focus);
+      outline-offset: -2px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    &__row { padding-block: var(--p-space-200); }
+  }
+}

@@ -19,20 +19,32 @@ router.get("/current", (req, res) => {
   });
 });
 
+const serializeSettings = (shop) => ({
+  shopDomain: shop.shopDomain,
+  storefrontPassword: shop.storefrontPassword || "",
+  appLanguage: shop.appLanguage === "vi" ? "vi" : "en",
+  businessDesc: shop.businessDesc || "",
+  targetCustomer: shop.targetCustomer || "",
+});
+
 router.get("/settings", (req, res) => {
-  res.status(200).json({
-    success: true,
-    settings: {
-      shopDomain: req.shop?.shopDomain || req.shopDomain,
-      storefrontPassword: req.shop?.storefrontPassword || "",
-      appLanguage: req.shop?.appLanguage === "vi" ? "vi" : "en",
-    },
-  });
+  res.status(200).json({ success: true, settings: serializeSettings(req.shop) });
 });
 
 router.put("/settings", async (req, res, next) => {
   try {
     const patch = {};
+    if (req.body?.expectedShopDomain && req.body.expectedShopDomain !== req.shopDomain) {
+      return res.status(409).json({ success: false, message: "The active shop has changed." });
+    }
+    for (const field of ["businessDesc", "targetCustomer"]) {
+      const value = req.body?.[field];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || value.length > 500) {
+        return res.status(400).json({ success: false, message: `${field} must be a string of up to 500 characters.` });
+      }
+      patch[field] = value.trim();
+    }
     if (typeof req.body?.storefrontPassword === "string") {
       patch.storefrontPassword = req.body.storefrontPassword.trim();
     }
@@ -40,14 +52,8 @@ router.put("/settings", async (req, res, next) => {
       patch.appLanguage = req.body.appLanguage;
     }
     const updated = await shopRepo.updateSettings(req.shopDomain, patch);
-    res.status(200).json({
-      success: true,
-      settings: {
-        shopDomain: updated?.shopDomain || req.shopDomain,
-        storefrontPassword: updated?.storefrontPassword || "",
-        appLanguage: updated?.appLanguage === "vi" ? "vi" : "en",
-      },
-    });
+    if (!updated) return res.status(404).json({ success: false, message: "Shop not found." });
+    res.status(200).json({ success: true, settings: serializeSettings(updated) });
   } catch (error) {
     next(error);
   }

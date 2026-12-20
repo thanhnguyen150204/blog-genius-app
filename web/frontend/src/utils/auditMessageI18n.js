@@ -260,6 +260,25 @@ const REGEX_RULES = [
   [/^Low CWV \/ Performance \((.+)\)$/, (_, rest) => `Chỉ số CWV / Hiệu năng thấp (${rest})`],
 ];
 
+export function getBlockedScanMessage({ blockReason, httpStatus }, t) {
+  if (blockReason === "Storefront is password-protected") {
+    return t("researchPage.errPassword");
+  }
+  if (blockReason === "Blocked by anti-bot / CAPTCHA challenge") {
+    return t("researchPage.errChallenge");
+  }
+  switch (httpStatus) {
+    case 401:
+      return t("researchPage.errUnauthorized");
+    case 403:
+      return t("researchPage.errForbidden");
+    case 429:
+      return t("researchPage.errRateLimited");
+    default:
+      return t("researchPage.errBlocked");
+  }
+}
+
 export function translateAuditMessage(message = "", locale = "en") {
   if (!message || locale !== "vi") return message;
   const trimmed = String(message).trim();

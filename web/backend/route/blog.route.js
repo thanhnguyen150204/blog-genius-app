@@ -1,6 +1,9 @@
 import { Router } from "express";
+import { articleKeywords } from "../../shared/articleKeywords.js";
 import mongoose from "mongoose";
 import { verifyShopifySession } from "../middleware/shopifyAuth.middleware.js";
+import { runCitationCheck } from "../services/citationCheck.service.js";
+import { getDashboard } from "../services/dashboard.service.js";
 import * as blogService from "../services/blog.service.js";
 import * as blogRepo from "../repo/blog.repo.js";
 import * as authorService from "../services/author.service.js";
@@ -50,7 +53,7 @@ router.post("/sync-seo-fix", async (req, res, next) => {
       .catch(() => null);
 
     let finalBodyHtml = compiledBodyHtml;
-    if (!finalBodyHtml && shouldCompileBody) {
+    if ((Array.isArray(blocks) && blocks.length > 0) || (!finalBodyHtml && shouldCompileBody)) {
       const compiled = compileDraftToHtml({
         postData: mergedPostData,
         blocks: Array.isArray(blocks) ? blocks : mergedPostData.blocks || [],
@@ -61,6 +64,7 @@ router.post("/sync-seo-fix", async (req, res, next) => {
     }
 
     const dbPatch = {};
+    if (typeof mergedPostData.keyword === "string") dbPatch.keywords = articleKeywords(mergedPostData.keyword);
     if (typeof patchPostData.title === "string") dbPatch.title = patchPostData.title;
     if (typeof patchPostData.seoTitle === "string") dbPatch.metaTitle = patchPostData.seoTitle;
     if (typeof patchPostData.metaDescription === "string") {
@@ -148,7 +152,7 @@ router.post("/sync-seo-fix", async (req, res, next) => {
         .updateBlog(req.shopDomain, targetMongoId, dbPatch)
         .catch(() => null);
     }
-    // Sync to Shopify
+    if (savedBlog?.bodyHtml && shouldCompileBody) finalBodyHtml = savedBlog.bodyHtml;
     let shopifySynced = false;
     let shopifyArticle = null;
     let shopifyWarning = null;
@@ -166,7 +170,9 @@ router.post("/sync-seo-fix", async (req, res, next) => {
           articleInput.author = { name: patchPostData.author.trim() };
         }
         if (typeof finalBodyHtml === "string" && finalBodyHtml.trim()) {
-          articleInput.body = finalBodyHtml;
+          articleInput.body = savedBlog && savedBlog.shopifyArticleId === shopifyArticleId
+            ? shopifyGraphqlService.bodyForShopify(savedBlog, finalBodyHtml)
+            : finalBodyHtml;
         }
         if (typeof patchPostData.excerpt === "string") {
           articleInput.summary = patchPostData.excerpt;
@@ -268,9 +274,35 @@ router.get("/", async (req, res, next) => {
   }
 });
 
+router.post("/dashboard/citations", async (req, res) => {
+  try {
+    const history = await runCitationCheck(req.shopDomain, req.body);
+    res.set("Cache-Control", "private, no-store").json({ history });
+  } catch (error) {
+    const known = ["NO_SHOP", "INVALID_INPUT", "BUSY", "NO_ARTICLES", "NO_PUBLIC_URL",
+      "INVALID_RESULT", "NOT_CONFIGURED", "SEARCH_FAILED"].includes(error.code);
+    res.status(known ? error.status : 502).json({ code: known ? error.code : "CHECK_FAILED" });
+  }
+});
+
+router.get("/dashboard", async (req, res, next) => {
+  try {
+    const data = await getDashboard(req.shopDomain);
+    res.set("Cache-Control", "private, no-store").json(data);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/:id", async (req, res, next) => {
   try {
-    const blog = await blogService.getBlogById(req.shopDomain, req.params.id);
+    const id = req.params.id;
+    if (/^gid:\/\/shopify\/Article\/\d+$/.test(id)) {
+      const article = await shopifyGraphqlService.getShopArticleById(req.shopDomain, id);
+      if (!article) return res.status(404).json({ success: false });
+      return res.json({ success: true, blog: { ...article, id, metaTitle: article.seoTitle } });
+    }
+    const blog = await blogService.getBlogById(req.shopDomain, id);
     res.status(200).json({ success: true, blog });
   } catch (error) {
     next(error);
@@ -328,15 +360,18 @@ router.post("/:id/publish-public", async (req, res, next) => {
   try {
     const blog = await blogService.getBlogById(req.shopDomain, req.params.id);
     const deployRes = await publishBlogToPublicSite(blog, req.shopDomain);
-    const updatedBlog = await blogRepo.updateBlog(blog._id, {
-      publicUrl: deployRes.publicUrl,
-      publicPublishedAt: new Date(deployRes.deployedAt),
-    });
+    const updatedBlog = await blogRepo.savePublicPublication(req.shopDomain, blog._id, deployRes);
+    if (!updatedBlog?.publicUrl || updatedBlog.publicUrl !== deployRes.publicUrl || !updatedBlog.publicPublishedAt) {
+      return res.status(409).json({
+        success: false,
+        message: "The web upload finished, but the public URL could not be saved to this article.",
+      });
+    }
     res.status(200).json({
       success: true,
-      publicUrl: deployRes.publicUrl,
-      publicPublishedAt: deployRes.deployedAt,
-      blog: updatedBlog || blog,
+      publicUrl: updatedBlog.publicUrl,
+      publicPublishedAt: updatedBlog.publicPublishedAt,
+      blog: updatedBlog,
     });
   } catch (error) {
     next(error);

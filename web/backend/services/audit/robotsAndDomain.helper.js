@@ -1,3 +1,4 @@
+import { auditFetch, readAuditBody, scanTimeout } from "./auditFetch.js";
 const AI_CRAWLER_AGENTS = [
   "GPTBot",
   "OAI-SearchBot",
@@ -22,6 +23,7 @@ const getCached = (key) => {
 };
 
 const setCached = (key, value) => {
+  if (domainCache.size >= 1000) domainCache.delete(domainCache.keys().next().value);
   domainCache.set(key, { value, timestamp: Date.now() });
   return value;
 };
@@ -162,20 +164,18 @@ export const analyzeRobotsTxt = (
   };
 };
 
-const fetchTextResource = async (url, timeoutMs = 4000) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+const fetchTextResource = async (url, signal) => {
   try {
-    const res = await fetch(url, {
+    const res = await auditFetch(url, {
       method: "GET",
-      signal: controller.signal,
+      signal: scanTimeout(signal, 4000),
       headers: {
         "User-Agent": "BlogGeniusAuditBot/1.0 (+https://blog-genius.local)",
         Accept: "text/plain,text/markdown,*/*;q=0.8",
       },
     });
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    const text = await res.text();
+    const text = (await readAuditBody(res, 512 * 1024)).toString("utf8");
     const isHtml =
       contentType.includes("text/html") || /^\s*<(?:!doctype|html)/i.test(text);
     return {
@@ -187,8 +187,6 @@ const fetchTextResource = async (url, timeoutMs = 4000) => {
     };
   } catch (err) {
     return { ok: false, status: 0, error: err.message, text: "", isHtml: false };
-  } finally {
-    clearTimeout(timer);
   }
 };
 
@@ -241,30 +239,29 @@ const parseImageDimensions = (buffer, contentType = "") => {
   return null;
 };
 
-export const checkFavicon = async (origin, faviconHref = null) => {
+export const checkFavicon = async (origin, faviconHref = null, signal) => {
   const targetUrl = faviconHref || `${origin}/favicon.ico`;
   const cacheKey = `favicon:${targetUrl}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    const res = await fetch(targetUrl, {
+    const res = await auditFetch(targetUrl, {
       method: "GET",
-      signal: controller.signal,
+      signal: scanTimeout(signal, 4000),
       headers: { "User-Agent": "BlogGeniusAuditBot/1.0" },
     });
     if (!res.ok) {
-      return setCached(cacheKey, {
-        found: false,
-        url: targetUrl,
-        status: res.status,
-      });
+      await res.body?.cancel();
+      const missing = { found: false, url: targetUrl, status: res.status };
+      return res.status === 404 ? setCached(cacheKey, missing) : missing;
     }
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    const arrayBuf = await res.arrayBuffer();
-    const buf = Buffer.from(arrayBuf);
+    if (contentType.includes("text/html")) {
+      await res.body?.cancel();
+      return setCached(cacheKey, { found: false, url: targetUrl, status: res.status });
+    }
+    const buf = await readAuditBody(res, 1024 * 1024);
     const dims = parseImageDimensions(buf, contentType);
     const meetsGoogleSize = dims
       ? dims.isVector || (dims.width >= 48 && dims.height >= 48)
@@ -278,15 +275,14 @@ export const checkFavicon = async (origin, faviconHref = null) => {
     });
   } catch (err) {
     return { found: false, url: targetUrl, error: err.message };
-  } finally {
-    clearTimeout(timer);
   }
 };
 
 export const fetchDomainSignals = async (
   origin,
   targetPath = "/",
-  faviconHref = null
+  faviconHref = null,
+  signal
 ) => {
   if (!origin) {
     return {
@@ -299,15 +295,20 @@ export const fetchDomainSignals = async (
   const robotsCacheKey = `robots:${origin}`;
   const llmsCacheKey = `llms:${origin}`;
 
-  let robotsRaw = getCached(robotsCacheKey);
-  if (!robotsRaw) {
+  const [robotsResponse, llmsResponse, favicon] = await Promise.all([
+    getCached(robotsCacheKey) || fetchTextResource(`${origin}/robots.txt`, signal),
+    getCached(llmsCacheKey) || fetchTextResource(`${origin}/llms.txt`, signal),
+    checkFavicon(origin, faviconHref, signal),
+  ]);
+  let robotsRaw = robotsResponse;
+  if (!robotsRaw.robotsUrl) {
     const robotsUrl = `${origin}/robots.txt`;
-    const fetched = await fetchTextResource(robotsUrl, 4000);
+    const fetched = robotsResponse;
     robotsRaw =
       fetched.ok && !fetched.isHtml
         ? { exists: true, text: fetched.text, robotsUrl }
         : { exists: false, status: fetched.status, robotsUrl };
-    setCached(robotsCacheKey, robotsRaw);
+    if (fetched.ok || fetched.status === 404) setCached(robotsCacheKey, robotsRaw);
   }
 
   const robots = robotsRaw.exists
@@ -324,10 +325,10 @@ export const fetchDomainSignals = async (
         blockedAiBots: [],
       };
 
-  let llms = getCached(llmsCacheKey);
-  if (!llms) {
+  let llms = llmsResponse;
+  if (!llms.url) {
     const llmsUrl = `${origin}/llms.txt`;
-    const fetched = await fetchTextResource(llmsUrl, 4000);
+    const fetched = llmsResponse;
     const hasMarkdownHeading = /^#\s+\S+/m.test(fetched.text || "");
     const valid = Boolean(
       fetched.ok &&
@@ -341,12 +342,16 @@ export const fetchDomainSignals = async (
       hasMarkdownHeading,
       preview: valid ? fetched.text.slice(0, 240) : "",
     };
-    setCached(llmsCacheKey, llms);
+    if (fetched.ok || fetched.status === 404) setCached(llmsCacheKey, llms);
   }
 
-  const favicon = await checkFavicon(origin, faviconHref);
 
-  return { robots, llms, favicon };
+  const unavailable = (status) => !status || [401, 403, 429].includes(status) || status >= 500;
+  return {
+    robots: !robots.exists && unavailable(robots.status) ? null : robots,
+    llms: !llms.exists && unavailable(llms.status) ? null : llms,
+    favicon: !favicon.found && unavailable(favicon.status) ? null : favicon,
+  };
 };
 
 export { AI_CRAWLER_AGENTS, SEARCH_CRAWLER_AGENTS };

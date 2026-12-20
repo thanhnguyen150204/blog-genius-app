@@ -1,3 +1,4 @@
+import { auditFetch, scanTimeout } from "./auditFetch.js";
 import mongoose from "mongoose";
 import Blog from "../../model/blog.model.js";
 
@@ -56,47 +57,44 @@ const isSocialShareIntentUrl = (url = "") => {
   return SOCIAL_SHARE_HOST_REGEX.test(clean);
 };
 
-const checkBrokenLinks = async (links = [], { maxLinks = 25, concurrency = 6, timeoutMs = 3500 } = {}) => {
+const checkBrokenLinks = async (links = [], { maxLinks = 25, concurrency = 6, timeoutMs = 3500, signal } = {}) => {
   const uniqueUrls = Array.from(
     new Set(
       links
-        .map((l) => l.resolvedUrl)
+        .filter((link) => !link.rawHref?.startsWith("#"))
+        .map((link) => link.resolvedUrl?.split("#")[0])
         .filter((u) => Boolean(u) && !isSocialShareIntentUrl(u))
     )
   ).slice(0, maxLinks);
 
-  if (uniqueUrls.length === 0) return { checked: 0, broken: [] };
+  let unavailable = 0;
 
   const broken = [];
   let cursor = 0;
 
   const worker = async () => {
-    while (cursor < uniqueUrls.length) {
+    while (cursor < uniqueUrls.length && !signal?.aborted) {
       const targetUrl = uniqueUrls[cursor++];
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const linkSignal = scanTimeout(signal, timeoutMs);
       try {
-        let res = await fetch(targetUrl, {
-          method: "HEAD",
-          redirect: "follow",
-          signal: controller.signal,
+        const request = (method) => auditFetch(targetUrl, {
+          method,
+          signal: linkSignal,
           headers: { "User-Agent": "BlogGeniusAuditBot/1.0" },
         });
-        if (res.status === 405 || res.status === 403) {
-          res = await fetch(targetUrl, {
-            method: "GET",
-            redirect: "follow",
-            signal: controller.signal,
-            headers: { "User-Agent": "BlogGeniusAuditBot/1.0" },
-          });
+        let res = await request("HEAD");
+        if (res.status === 405 || res.status === 501) {
+          await res.body?.cancel();
+          res = await request("GET");
         }
-        if (res.status >= 400) {
+        await res.body?.cancel();
+        if ([401, 403, 408, 429, 503].includes(res.status)) {
+          unavailable++;
+        } else if (res.status >= 400) {
           broken.push({ href: targetUrl, status: res.status });
         }
-      } catch (err) {
-        broken.push({ href: targetUrl, status: err.name === "AbortError" ? "timeout" : "error" });
-      } finally {
-        clearTimeout(timer);
+      } catch {
+        unavailable++;
       }
     }
   };
@@ -107,10 +105,10 @@ const checkBrokenLinks = async (links = [], { maxLinks = 25, concurrency = 6, ti
   );
   await Promise.all(workers);
 
-  return { checked: uniqueUrls.length, broken };
+  return { checked: uniqueUrls.length - unavailable, broken, unavailable };
 };
 
-const fetchCoreWebVitals = async (targetUrl) => {
+const fetchCoreWebVitals = async (targetUrl, signal) => {
   const apiKey = process.env.GOOGLE_PAGESPEED_API_KEY || process.env.PSI_API_KEY;
   const endpoint = new URL("https://www.googleapis.com/pagespeedonline/v5/runPagespeed");
   endpoint.searchParams.set("url", targetUrl);
@@ -118,14 +116,16 @@ const fetchCoreWebVitals = async (targetUrl) => {
   endpoint.searchParams.set("category", "performance");
   if (apiKey) endpoint.searchParams.set("key", apiKey);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(endpoint.toString(), { signal: controller.signal });
-    if (!res.ok) return null;
+    const res = await fetch(endpoint.toString(), { signal: scanTimeout(signal, 15000) });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
     const json = await res.json();
     const lh = json?.lighthouseResult;
-    if (!lh) return null;
+    if (!Number.isFinite(lh?.categories?.performance?.score) || lh.runtimeError?.code) return null;
+    if (lh.audits?.["http-status-code"]?.score === 0) return null;
     const perfScore = Math.round((lh.categories?.performance?.score || 0) * 100);
     const audits = lh.audits || {};
     const fieldInpMs =
@@ -142,8 +142,6 @@ const fetchCoreWebVitals = async (targetUrl) => {
     };
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 };
 
@@ -203,7 +201,7 @@ export const evaluateSeoCriteria = async ({
 
   const [brokenResult, dupResult, cwvResult] = await Promise.all([
     isLiveUrl && includeBrokenLinks
-      ? checkBrokenLinks(signals.links)
+      ? checkBrokenLinks(signals.links, { signal: options.signal })
       : Promise.resolve({ checked: false, broken: [] }),
     checkDuplicatesInDb({
       shopDomain,
@@ -212,7 +210,7 @@ export const evaluateSeoCriteria = async ({
       description: signals.descriptions[0] || "",
     }),
     isLiveUrl && includeCwv
-      ? fetchCoreWebVitals(signals.finalUrl)
+      ? fetchCoreWebVitals(signals.finalUrl, options.signal)
       : Promise.resolve(null),
   ]);
 
@@ -802,8 +800,9 @@ export const evaluateSeoCriteria = async ({
     })
   );
 
+  // The cover is separate from the article body. Only the live theme renders its dimensions.
   const imagesWithoutDims = signals.images.filter(
-    (img) => !img.width || !img.height
+    (img) => !(mode === "draft" && img.draftCover) && (!img.width || !img.height)
   );
   const articleDimCount = imagesWithoutDims.filter(
     (img) => img.location === "article"
@@ -824,7 +823,7 @@ export const evaluateSeoCriteria = async ({
       passed: signals.images.length === 0 || imagesWithoutDims.length === 0,
       bucket: "other",
       lostScore: 3,
-      msgPass: "Images specify width and height attributes",
+      msgPass: mode === "draft" ? "No missing image dimensions in the article body. Check the cover on the live page." : "Images specify width and height attributes",
       msgFail: `${imagesWithoutDims.length} image(s) missing explicit width/height attributes${dimWhereText}`,
       hint: "Set explicit width and height attributes on every <img> tag (in theme Liquid files and article content) to prevent layout shift (CLS).",
       data: imagesWithoutDims.length
@@ -1078,7 +1077,7 @@ export const evaluateSeoCriteria = async ({
     makeSeoItem({
       key: "missing_blog_article",
       label: "Blog presence on domain",
-      passed: !isLiveUrl || signals.hasBlogLink || signals.pathname.includes("/blog"),
+      passed: signals.hasBlogLink || signals.pathname.includes("/blog"),
       bucket: "other",
       lostScore: 3,
       msgPass: "Blog navigation or article paths detected",
@@ -1091,7 +1090,7 @@ export const evaluateSeoCriteria = async ({
     makeSeoItem({
       key: "non_standard_policy_pages",
       label: "Standard policy pages",
-      passed: !isLiveUrl || (signals.hasPrivacyPolicy && signals.hasTermsPolicy),
+      passed: (signals.hasPrivacyPolicy && signals.hasTermsPolicy),
       bucket: "other",
       lostScore: 2,
       msgPass: "Privacy and Terms policy links detected",
@@ -1119,7 +1118,29 @@ export const evaluateSeoCriteria = async ({
     );
   }
 
-  const totalLost = criteria.reduce((sum, item) => sum + (item.lostScore || 0), 0);
+  const skipped = new Set();
+  if (mode === "html") {
+    for (const key of ["http_status", "page_redirect", "https_ssl", "robots_txt", "aiCrawlers", "favicon"]) {
+      skipped.add(key);
+    }
+  }
+  if (mode === "draft") {
+    for (const key of ["http_status", "page_redirect", "https_ssl", "missing_blog_article", "non_standard_policy_pages"]) {
+      skipped.add(key);
+    }
+  }
+  if (!dupResult.checked) {
+    skipped.add("duplicate_meta_title");
+    skipped.add("duplicate_meta_description");
+  }
+  if (!brokenResult.checked) skipped.add("page_link_status");
+  if (!robotsInfo) {
+    skipped.add("robots_txt");
+    skipped.add("aiCrawlers");
+  }
+  if (!favInfo) skipped.add("favicon");
+  const evaluated = criteria.filter((item) => !skipped.has(item.key));
+  const totalLost = evaluated.reduce((sum, item) => sum + (item.lostScore || 0), 0);
   const score = Math.max(0, Math.min(100, 100 - totalLost));
   const rank = score >= 90 ? "good" : score >= 50 ? "need_improve" : "bad";
 
@@ -1127,11 +1148,14 @@ export const evaluateSeoCriteria = async ({
     score,
     rank,
     checklist: {
-      common: criteria.filter((c) => !c.passed && c.bucket === "common"),
-      other: criteria.filter((c) => !c.passed && c.bucket === "other"),
-      good: criteria.filter((c) => c.passed),
+      common: evaluated.filter((c) => !c.passed && c.bucket === "common"),
+      other: evaluated.filter((c) => !c.passed && c.bucket === "other"),
+      good: evaluated.filter((c) => c.passed),
     },
-    criteriaList: criteria,
+    criteriaList: evaluated,
+    linkCheck: isLiveUrl && includeBrokenLinks
+      ? { checked: brokenResult.checked, unavailable: brokenResult.unavailable, broken: brokenResult.broken.length }
+      : null,
     cwv: cwvResult,
   };
 };

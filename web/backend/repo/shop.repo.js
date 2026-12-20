@@ -67,7 +67,7 @@ export const updatePlan = async (shopDomain, plan) => {
 
 export const updateSettings = async (
   shopDomain,
-  { storefrontPassword, appLanguage } = {}
+  { storefrontPassword, appLanguage, businessDesc, targetCustomer } = {}
 ) => {
   return Shop.findOneAndUpdate(
     { shopDomain: shopDomain.toLowerCase() },
@@ -79,8 +79,10 @@ export const updateSettings = async (
         ...(appLanguage === "en" || appLanguage === "vi"
           ? { appLanguage }
           : {}),
+        ...(businessDesc !== undefined && { businessDesc }),
+        ...(targetCustomer !== undefined && { targetCustomer }),
       },
     },
-    { new: true }
+    { new: true, runValidators: true }
   );
 };

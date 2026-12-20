@@ -1,10 +1,13 @@
 import { GENERATE_OUTLINE_PROMPT } from "../../graphql/constants/prompts/outlinePrompts.js";
 import { generateAiContent, logAiModelUsed } from "./geminiClient.service.js";
+import { isFaqSectionGroup } from "../../shared/faq.js";
 
-export const MAX_BODY_H2_SECTIONS = 5;
+export { isFaqHeadingTitle, isFaqSectionGroup } from "../../shared/faq.js";
+
+export const MAX_BODY_H2_SECTIONS = 10;
 export const MAX_H3_PER_BODY_H2 = 2;
 export const MAX_TOTAL_BODY_H3 = 8;
-export const MAX_FAQ_QUESTIONS = 4;
+export const MAX_FAQ_QUESTIONS = 8;
 
 function clampCleanText(text = "", maxLen = 100) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
@@ -14,26 +17,6 @@ function clampCleanText(text = "", maxLen = 100) {
   return (lastSpace >= Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced)
     .replace(/[,;:\-–—]+$/, "")
     .trim();
-}
-
-export function isFaqHeadingTitle(title = "") {
-  const lower = String(title || "").toLowerCase().trim();
-  return (
-    /\bfaq\b/.test(lower) ||
-    lower.includes("frequently asked") ||
-    lower.includes("common questions") ||
-    lower.includes("people also ask") ||
-    /^what\s+(?:do|should)\s+[\w\s]{1,28}\s+(?:ask|know\s+before)\b/.test(lower) ||
-    /^what\s+[\w\s]{1,24}\s+ask\b/.test(lower) ||
-    lower.includes("questions about") ||
-    lower.includes("câu hỏi thường gặp") ||
-    lower.includes("câu hỏi phổ biến") ||
-    lower.includes("giải đáp thắc mắc") ||
-    lower.includes("thắc mắc thường gặp") ||
-    lower.includes("thường thắc mắc gì") ||
-    lower.includes("thường hỏi gì") ||
-    lower.includes("cần biết thêm gì trước khi")
-  );
 }
 
 function isLiteralGenericFaqTitle(title = "") {
@@ -62,20 +45,6 @@ function buildNaturalFaqHeading(brief = {}, isVi = false) {
     : `What should you know before choosing ${topic}?`;
 }
 
-export function isFaqSectionGroup(group = {}) {
-  if (!group) return false;
-  if (group.isFaq) return true;
-  if (isFaqHeadingTitle(group.title)) return true;
-  const kids = Array.isArray(group.children) ? group.children : [];
-  if (kids.length >= 2) {
-    const qCount = kids.filter((c) => String(c.title || c || "").trim().endsWith("?")).length;
-    if (qCount >= 2 && qCount / kids.length >= 0.7) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function buildDefaultFaqQuestions(brief = {}, isVi = false) {
   const topic = clampCleanText(
     brief.primary_keyword || brief.keyword || brief.title || (isVi ? "chủ đề này" : "this topic"),
@@ -85,25 +54,29 @@ function buildDefaultFaqQuestions(brief = {}, isVi = false) {
     ? brief.faq_questions.map((q) => clampCleanText(q, 100)).filter(Boolean)
     : [];
 
-  if (briefFaqs.length >= 3) {
+  if (briefFaqs.length >= 5) {
     return briefFaqs.slice(0, MAX_FAQ_QUESTIONS).map((q) => (q.endsWith("?") ? q : `${q}?`));
   }
 
   const defaults = isVi
     ? [
         `Tiêu chí quan trọng nhất khi chọn ${topic} là gì?`,
+        `Khi nào nên cân nhắc một lựa chọn khác?`,
+        `Làm sao để kiểm tra lựa chọn có phù hợp với nhu cầu thực tế?`,
         `Người mới bắt đầu nên ưu tiên lựa chọn nào?`,
         `Có chi phí hoặc lưu ý nào cần kiểm tra trước khi quyết định?`,
       ]
     : [
         `What matters most when choosing ${topic}?`,
+        `When should you consider an alternative?`,
+        `How can you check that an option fits your needs?`,
         `Which option works best for first-time buyers?`,
         `Are there hidden costs or rules to check before deciding?`,
       ];
 
   const merged = [...briefFaqs];
   for (const d of defaults) {
-    if (merged.length >= 3) break;
+    if (merged.length >= 5) break;
     if (!merged.some((m) => m.toLowerCase() === d.toLowerCase())) {
       merged.push(d);
     }
@@ -114,7 +87,7 @@ function buildDefaultFaqQuestions(brief = {}, isVi = false) {
 export function normalizeOutlineSections(
   rawList = [],
   brief = {},
-  { replaceGenericFaqHeading = false } = {}
+  { replaceGenericFaqHeading = false, preserveBodySections = false } = {}
 ) {
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
   const cleanPostTitle = String(brief.title || brief.h1_title || "").trim().toLowerCase();
@@ -163,7 +136,7 @@ export function normalizeOutlineSections(
       groups.push({
         title: item.title,
         description: item.description,
-        isFaq: Boolean(item.markedFaq || isFaqHeadingTitle(item.title)),
+        isFaq: item.markedFaq,
         children: [],
       });
     } else {
@@ -188,7 +161,7 @@ export function normalizeOutlineSections(
     }
   }
 
-  const trimmedBodyGroups = bodyGroups.slice(0, MAX_BODY_H2_SECTIONS);
+  const trimmedBodyGroups = preserveBodySections ? bodyGroups : bodyGroups.slice(0, MAX_BODY_H2_SECTIONS);
   let bodyH3Total = 0;
   const finalSections = [];
 
@@ -200,7 +173,7 @@ export function normalizeOutlineSections(
     });
 
     const allowedHere = Math.min(MAX_H3_PER_BODY_H2, MAX_TOTAL_BODY_H3 - bodyH3Total);
-    const keptChildren = g.children.slice(0, Math.max(0, allowedHere));
+    const keptChildren = preserveBodySections ? g.children : g.children.slice(0, Math.max(0, allowedHere));
     for (const child of keptChildren) {
       bodyH3Total += 1;
       finalSections.push({
@@ -211,42 +184,44 @@ export function normalizeOutlineSections(
     }
   }
 
-  let faqHeadingTitle = faqGroup?.title ? clampCleanText(faqGroup.title, 105) : "";
-  if (!faqHeadingTitle || (replaceGenericFaqHeading && isLiteralGenericFaqTitle(faqHeadingTitle))) {
-    faqHeadingTitle = buildNaturalFaqHeading(brief, isVi);
-  }
+  if (brief.includeFaq !== false) {
+    let faqHeadingTitle = faqGroup?.title ? clampCleanText(faqGroup.title, 105) : "";
+    if (!faqHeadingTitle || (replaceGenericFaqHeading && isLiteralGenericFaqTitle(faqHeadingTitle))) {
+      faqHeadingTitle = buildNaturalFaqHeading(brief, isVi);
+    }
 
-  let faqChildren = (faqGroup?.children || [])
-    .map((c) => clampCleanText(c.title, 105))
-    .filter(Boolean)
-    .slice(0, MAX_FAQ_QUESTIONS);
-
-  if (faqChildren.length === 0 && faqGroup?.description) {
-    faqChildren = faqGroup.description
-      .split("|")
-      .map((q) => clampCleanText(q, 105))
-      .filter((q) => q.length >= 6)
+    let faqChildren = (faqGroup?.children || [])
+      .map((c) => clampCleanText(c.title, 105))
+      .filter(Boolean)
       .slice(0, MAX_FAQ_QUESTIONS);
-  }
 
-  if (faqChildren.length === 0) {
-    faqChildren = buildDefaultFaqQuestions(brief, isVi);
-  }
+    if (faqChildren.length === 0 && faqGroup?.description) {
+      faqChildren = faqGroup.description
+        .split("|")
+        .map((q) => clampCleanText(q, 105))
+        .filter((q) => q.length >= 6)
+        .slice(0, MAX_FAQ_QUESTIONS);
+    }
 
-  finalSections.push({
-    level: "h2",
-    title: faqHeadingTitle,
-    description: faqChildren.join(" | "),
-    isFaqSection: true,
-  });
+    if (faqChildren.length === 0) {
+      faqChildren = buildDefaultFaqQuestions(brief, isVi);
+    }
 
-  for (const q of faqChildren) {
     finalSections.push({
-      level: "h3",
-      title: q.endsWith("?") ? q : `${q}?`,
-      description: "",
-      isFaqQuestion: true,
+      level: "h2",
+      title: faqHeadingTitle,
+      description: faqChildren.join(" | "),
+      isFaqSection: true,
     });
+
+    for (const q of faqChildren) {
+      finalSections.push({
+        level: "h3",
+        title: q.endsWith("?") ? q : `${q}?`,
+        description: "",
+        isFaqQuestion: true,
+      });
+    }
   }
 
   return finalSections.map((sec, idx) => ({
@@ -259,13 +234,13 @@ export function normalizeOutlineSections(
   }));
 }
 
-export async function generateOutlineService(brief = {}) {
+export async function generateOutlineService(brief = {}, request = generateAiContent) {
   const startedAt = Date.now();
   const prompt = GENERATE_OUTLINE_PROMPT(brief);
-  const { text: rawContent, provider, model } = await generateAiContent({
+  const { text: rawContent, provider, model } = await request({
     contents: prompt,
     systemInstruction:
-      'Return ONLY valid JSON. If returning a JSON object, wrap the array of sections under the "outline" key.',
+      'Return only a JSON object with a non-empty "outline" array of sections.',
     responseMimeType: "application/json",
     temperature: 0.55,
     timeoutMs: 35000,
@@ -287,6 +262,12 @@ export async function generateOutlineService(brief = {}) {
   const normalized = normalizeOutlineSections(outlineArray, brief, {
     replaceGenericFaqHeading: true,
   });
+
+  if (!normalized.some((item) => item.level === "h2" && !item.isFaqSection)) {
+    throw new Error(String(brief.language || "").toLowerCase().startsWith("vi")
+      ? "AI chưa tạo được dàn ý có nội dung chính. Vui lòng thử lại."
+      : "The generated outline has no body sections. Please try again.");
+  }
 
   logAiModelUsed("Outline", {
     provider,

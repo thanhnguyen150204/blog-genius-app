@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { isEmbeddedInShopify } from "./components/layout/AppLayout";
+import { notifyAiUsageChanged } from "./utils/aiUsage";
 import "./App.css";
 
 if (typeof window !== "undefined" && typeof window.fetch === "function" && !window.__bgFetchPatched) {
@@ -31,7 +32,17 @@ if (typeof window !== "undefined" && typeof window.fetch === "function" && !wind
             if (!headers.has("Authorization")) {
               headers.set("Authorization", `Bearer ${authToken}`);
             }
-            return nativeFetch(input, { ...init, headers });
+            init = { ...init, headers };
+          }
+          const method = init.method || (input instanceof Request ? input.method : "GET");
+          const path = new URL(urlStr, window.location.origin).pathname;
+          if (method.toUpperCase() === "POST" && path.startsWith("/api/ai/") && path !== "/api/ai/validate-key") {
+            return nativeFetch(input, init).then((response) => {
+              if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
+                notifyAiUsageChanged();
+              }
+              return response;
+            });
           }
         }
       }

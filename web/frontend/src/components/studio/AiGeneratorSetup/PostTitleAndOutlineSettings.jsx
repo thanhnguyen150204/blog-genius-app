@@ -5,9 +5,9 @@ import {
   Text,
   Button,
   Checkbox,
+  Banner,
   Icon,
   Modal,
-  ProgressBar,
   Spinner,
 } from "@shopify/polaris";
 import {
@@ -17,50 +17,8 @@ import {
   DeleteIcon,
 } from "@shopify/polaris-icons";
 import { OutlineModal } from "./OutlineModal";
-
-const LIBRARY_IMAGES = [
-  {
-    id: "img-cat",
-    title: "Cat Reference",
-    url: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt:
-      "Place the product on a dark slate stone surface against a moody charcoal background, dramatic side lighting casting soft shadows, luxury aesthetic, high-end commercial photo.",
-  },
-  {
-    id: "img-sneaker",
-    title: "Sport Sneaker",
-    url: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt: "A sneaker made of colorful disco ball",
-  },
-  {
-    id: "img-watch",
-    title: "Minimal Watch",
-    url: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt:
-      "Luxury watch placed on polished white marble with soft morning shadows.",
-  },
-  {
-    id: "img-headphones",
-    title: "Studio Headphones",
-    url: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt:
-      "Modern headphones surrounded by vibrant geometric audio waves.",
-  },
-  {
-    id: "img-bottle",
-    title: "Cosmetic Bottle",
-    url: "https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt:
-      "Skincare bottle on smooth river stones with water ripple reflections.",
-  },
-  {
-    id: "img-backpack",
-    title: "Travel Backpack",
-    url: "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=500&auto=format&fit=crop&q=80",
-    suggestedPrompt:
-      "Durable backpack on a scenic mountain summit at golden hour.",
-  },
-];
+import { useI18n } from "../../../i18n/I18nContext";
+import { useShopCatalog } from "../../common/useShopCatalog";
 
 export function PostTitleAndOutlineSettings({
   title = "",
@@ -81,14 +39,18 @@ export function PostTitleAndOutlineSettings({
   featuredImageQuality = "Medium",
   onFeaturedImageQualityChange,
   onGenerate,
-  isGenerating = false,
-  generatingProgress = 0,
-  generatingStep = "",
+  generationProgress = null,
   error = false,
   onOutlineValidationError,
 }) {
+  const { t, isVi } = useI18n();
   const [isOutlineModalOpen, setIsOutlineModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
+  const library = useShopCatalog(isLibraryModalOpen, "products");
+  const libraryImages = library.items.flatMap((product) => {
+    const urls = product.images?.length ? product.images : [product.imageUrl];
+    return urls.filter(Boolean).map((url) => ({ id: product.id, title: product.title, url }));
+  });
   const formatOutlineProp = (val) => {
     if (typeof val === "string") return val;
     if (Array.isArray(val) && val.length > 0) {
@@ -112,7 +74,6 @@ export function PostTitleAndOutlineSettings({
 
   const [outlineText, setOutlineText] = useState(() => formatOutlineProp(outline));
 
-  // Keep local outlineText synced when parent updates or resets outline
   useEffect(() => {
     const next = formatOutlineProp(outline);
     if (next !== outlineText) {
@@ -147,9 +108,6 @@ export function PostTitleAndOutlineSettings({
     if (onProductImageChange) {
       onProductImageChange(item.url);
     }
-    if (!featuredImagePrompt && onFeaturedImagePromptChange && item.suggestedPrompt) {
-      onFeaturedImagePromptChange(item.suggestedPrompt);
-    }
     setIsLibraryModalOpen(false);
   };
 
@@ -168,7 +126,7 @@ export function PostTitleAndOutlineSettings({
           }}
         >
           <Text variant="bodySm" fontWeight="medium" as="label">
-            Post title <span style={{ color: "#9e2a2b" }}>*</span>
+            {t("aiGeneratorSetup.postTitle", "Post title")} <span style={{ color: "#9e2a2b" }}>*</span>
           </Text>
           <button
             type="button"
@@ -196,11 +154,11 @@ export function PostTitleAndOutlineSettings({
             {isGeneratingTitle ? (
               <>
                 <Spinner size="small" />
-                <span>Generating...</span>
+                <span>{t("aiGeneratorSetup.generating", "Generating...")}</span>
               </>
             ) : (
               <>
-                <span>Generate title</span>
+                <span>{t("aiGeneratorSetup.generateTitle", "Generate title")}</span>
                 <Icon source={MagicIcon} tone="subdued" />
               </>
             )}
@@ -230,7 +188,10 @@ export function PostTitleAndOutlineSettings({
             onChange={(e) => onTitleChange(e.target.value)}
             onFocus={() => setIsInputFocused(true)}
             onBlur={() => setIsInputFocused(false)}
-            placeholder="e.g. 10 Essential SEO & GEO Tactics for Shopify Success in 2026"
+            placeholder={t(
+              "aiGeneratorSetup.postTitlePlaceholder",
+              "e.g. 10 Essential SEO & GEO Tactics for Shopify Success in 2026"
+            )}
             style={{
               width: "100%",
               border: "none",
@@ -263,7 +224,7 @@ export function PostTitleAndOutlineSettings({
                     textAlign: "left",
                   }}
                 >
-                  #{idx + 1} {cand.title} ({cand.seoScore} SEO • {cand.length} chars)
+                  #{idx + 1} {cand.title} ({cand.seoScore} SEO • {cand.length} {t("aiGeneratorSetup.charsUnit", "chars")})
                 </button>
               );
             })}
@@ -303,7 +264,7 @@ export function PostTitleAndOutlineSettings({
                 fontWeight: 400,
               }}
             >
-              Post title is required!
+              {t("aiGeneratorSetup.postTitleRequired", "Post title is required!")}
             </span>
           </div>
         )}
@@ -316,14 +277,14 @@ export function PostTitleAndOutlineSettings({
       >
         {hasOutline
           ? briefContext?.hasBrief
-            ? "Edit outline (From Content Brief)"
-            : "Added outline"
-          : "Add outline"}
+            ? t("aiGeneratorSetup.editOutlineBrief", "Edit outline (From Content Brief)")
+            : t("aiGeneratorSetup.addedOutline", "Added outline")
+          : t("aiGeneratorSetup.addOutline", "Add outline")}
       </Button>
 
       <BlockStack gap="300">
         <Checkbox
-          label="Generate featured image"
+          label={t("aiGeneratorSetup.generateFeaturedImage", "Generate featured image")}
           checked={generateFeaturedImage}
           onChange={onToggleGenerateFeaturedImage}
         />
@@ -332,7 +293,7 @@ export function PostTitleAndOutlineSettings({
           <BlockStack gap="300">
             <BlockStack gap="150">
               <Text variant="bodySm" as="span" tone="base">
-                Product Reference Image (Optional)
+                {t("aiGeneratorSetup.productRefImage", "Product Reference Image (Optional)")}
               </Text>
 
               {productImage ? (
@@ -354,7 +315,7 @@ export function PostTitleAndOutlineSettings({
                     variant="secondary"
                     onClick={() => onProductImageChange && onProductImageChange(null)}
                   >
-                    Remove product image
+                    {t("aiGeneratorSetup.removeProductImage", "Remove product image")}
                   </Button>
                 </InlineStack>
               ) : (
@@ -371,14 +332,14 @@ export function PostTitleAndOutlineSettings({
                     variant="secondary"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    Upload image
+                    {t("aiGeneratorSetup.uploadImage", "Upload image")}
                   </Button>
                   <Button
                     icon={ImageIcon}
                     variant="secondary"
                     onClick={() => setIsLibraryModalOpen(true)}
                   >
-                    Select from library
+                    {t("aiGeneratorSetup.selectFromLibrary", "Select from library")}
                   </Button>
                 </InlineStack>
               )}
@@ -393,12 +354,12 @@ export function PostTitleAndOutlineSettings({
                 }}
               >
                 <Text variant="bodySm" as="span">
-                  Describe the featured image (optional)
+                  {t("aiGeneratorSetup.describeFeaturedImage", "Describe the featured image (optional)")}
                 </Text>
 
                 <InlineStack gap="200" align="center">
                   <Text variant="bodySm" as="span">
-                    Featured image quality
+                    {t("aiGeneratorSetup.featuredImageQuality", "Featured image quality")}
                   </Text>
                   <div
                     style={{
@@ -431,7 +392,11 @@ export function PostTitleAndOutlineSettings({
                             transition: "background-color 0.15s ease",
                           }}
                         >
-                          {q}
+                          {q === "Low"
+                            ? t("aiGeneratorSetup.qualityLow", "Low")
+                            : q === "Medium"
+                            ? t("aiGeneratorSetup.qualityMedium", "Medium")
+                            : t("aiGeneratorSetup.qualityHigh", "High")}
                         </button>
                       );
                     })}
@@ -454,7 +419,10 @@ export function PostTitleAndOutlineSettings({
                     onFeaturedImagePromptChange &&
                     onFeaturedImagePromptChange(e.target.value.slice(0, 300))
                   }
-                  placeholder="Describe the featured image, or leave empty for AI to generate automatically based on post title..."
+                  placeholder={t(
+                    "aiGeneratorSetup.featuredImagePromptPlaceholder",
+                    "Describe the featured image, or leave empty for AI to generate automatically based on post title..."
+                  )}
                   style={{
                     width: "100%",
                     border: "none",
@@ -484,23 +452,7 @@ export function PostTitleAndOutlineSettings({
         )}
       </BlockStack>
 
-      {isGenerating && (
-        <BlockStack gap="150">
-          <InlineStack align="space-between" blockAlign="center">
-            <Text variant="bodyXs" fontWeight="medium" tone="base">
-              {generatingStep || "Generating article..."}
-            </Text>
-            <Text variant="bodyXs" tone="subdued">
-              {`${generatingProgress ?? 0}%`}
-            </Text>
-          </InlineStack>
-          <ProgressBar
-            progress={generatingProgress ?? 0}
-            size="small"
-            tone="primary"
-          />
-        </BlockStack>
-      )}
+      {generationProgress}
 
       <div
         style={{
@@ -513,11 +465,13 @@ export function PostTitleAndOutlineSettings({
         <Button
           variant="primary"
           icon={MagicIcon}
-          loading={isGenerating}
+          loading={Boolean(generationProgress)}
           onClick={onGenerate}
           size="large"
         >
-          {isGenerating ? "Generating..." : "Generate"}
+          {generationProgress
+            ? t("aiGeneratorSetup.generating", "Generating...")
+            : t("aiGeneratorSetup.generateBtn", "Generate")}
         </Button>
       </div>
 
@@ -535,10 +489,10 @@ export function PostTitleAndOutlineSettings({
       <Modal
         open={isLibraryModalOpen}
         onClose={() => setIsLibraryModalOpen(false)}
-        title="Select Product Image from Library"
+        title={t("aiGeneratorSetup.selectLibraryModalTitle", "Select Product Image from Library")}
         secondaryActions={[
           {
-            content: "Cancel",
+            content: t("common.cancel", "Cancel"),
             onAction: () => setIsLibraryModalOpen(false),
           },
         ]}
@@ -546,8 +500,20 @@ export function PostTitleAndOutlineSettings({
         <Modal.Section>
           <BlockStack gap="300">
             <Text variant="bodySm" tone="subdued">
-              Choose a reference product image to guide the AI generated featured image composition:
+              {t(
+                "aiGeneratorSetup.selectLibraryModalDesc",
+                "Choose a reference product image to guide the AI generated featured image composition:"
+              )}
             </Text>
+            {library.loading && <Spinner size="small" accessibilityLabel={t("common.loading")} />}
+            {library.failed && (
+              <Banner tone="critical" action={{ content: t("common.refresh"), onAction: library.retry }}>
+                {t("catalog.error")}
+              </Banner>
+            )}
+            {!library.loading && !library.failed && !libraryImages.length && (
+              <Text tone="subdued">{t("catalog.empty.images")}</Text>
+            )}
             <div
               style={{
                 display: "grid",
@@ -555,11 +521,13 @@ export function PostTitleAndOutlineSettings({
                 gap: "12px",
               }}
             >
-              {LIBRARY_IMAGES.map((item) => (
-                <div
-                  key={item.id}
+              {libraryImages.map((item) => (
+                <button
+                  type="button"
+                  key={`${item.id}-${item.url}`}
                   onClick={() => handleSelectLibraryImage(item)}
                   style={{
+                    padding: 0,
                     border: "1px solid #e4e4e7",
                     borderRadius: "8px",
                     overflow: "hidden",
@@ -579,6 +547,7 @@ export function PostTitleAndOutlineSettings({
                 >
                   <img
                     src={item.url}
+                    loading="lazy"
                     alt={item.title}
                     style={{
                       width: "100%",
@@ -591,7 +560,7 @@ export function PostTitleAndOutlineSettings({
                       {item.title}
                     </Text>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </BlockStack>

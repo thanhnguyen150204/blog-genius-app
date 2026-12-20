@@ -1,4 +1,5 @@
 import { fetchDomainSignals } from "./audit/robotsAndDomain.helper.js";
+import { primaryKeywordOf } from "../../shared/articleKeywords.js";
 import {
   authenticateStorefrontPassword,
   compileDraftToHtml,
@@ -14,6 +15,8 @@ import * as shopRepo from "../repo/shop.repo.js";
 
 export const runSeoGeoAudit = async ({
   url = null,
+  html = null,
+  signal,
   postData = null,
   blocks = null,
   focusKeyword = "",
@@ -26,10 +29,7 @@ export const runSeoGeoAudit = async ({
 } = {}) => {
   const startedAt = Date.now();
   const normalizedUrl = url ? normalizeInputUrl(url) : null;
-  let mode = normalizedUrl ? "url" : "draft";
-  console.log(
-    `[SEO/GEO Audit] Start scan | mode=${mode} | shop=${shopDomain || "n/a"} | url=${normalizedUrl || "draft"} | keyword="${focusKeyword || postData?.keyword || ""}"`
-  );
+  let mode = html != null ? "html" : normalizedUrl ? "url" : "draft";
   let fetchMeta = {
     httpStatus: 200,
     redirectChain: [],
@@ -38,13 +38,14 @@ export const runSeoGeoAudit = async ({
     isBlocked: false,
     blockReason: null,
   };
-  let htmlToParse = "";
+  let htmlToParse = html || "";
   let finalUrl = normalizedUrl;
   let fallbackNote = null;
+  let draftData = postData;
 
   if (mode === "url") {
     try {
-      let fetched = await fetchUrlWithRedirects(normalizedUrl);
+      let fetched = await fetchUrlWithRedirects(normalizedUrl, { signal });
       let passwordAttempted = false;
       let passwordInvalid = false;
 
@@ -55,7 +56,9 @@ export const runSeoGeoAudit = async ({
       if (
         fetched.isBlocked &&
         fetched.blockReason === "Storefront is password-protected" &&
-        shopDomain
+        shopDomain &&
+        new URL(normalizedUrl).origin === `https://${shopDomain}` &&
+        new URL(fetched.finalUrl).origin === new URL(normalizedUrl).origin
       ) {
         const shopRecord = await shopRepo
           .findActiveByDomain(shopDomain)
@@ -69,11 +72,13 @@ export const runSeoGeoAudit = async ({
           const targetOrigin = new URL(normalizedUrl).origin;
           const cookieHeader = await authenticateStorefrontPassword(
             targetOrigin,
-            savedPassword
+            savedPassword,
+            { signal }
           );
           if (cookieHeader) {
             fetched = await fetchUrlWithRedirects(normalizedUrl, {
               cookieHeader,
+              signal,
             });
             console.log(
               `[SEO/GEO Audit] Storefront password auth SUCCESS | retry status=${fetched.httpStatus} | blocked=${fetched.isBlocked}`
@@ -91,6 +96,17 @@ export const runSeoGeoAudit = async ({
         }
       }
 
+      if (!fetched.isBlocked) {
+        const type = fetched.headers.contentType;
+        const code = fetched.redirectLoop ? "REDIRECT_ERROR"
+          : fetched.httpStatus < 200 || fetched.httpStatus >= 300 ? "HTTP_ERROR"
+          : !fetched.html.trim() || (type && !/^(text\/html|application\/xhtml\+xml)\b/.test(type)) ? "NOT_HTML"
+          : null;
+        if (code) {
+          if (postData || Array.isArray(blocks)) throw new Error(code);
+          return { success: false, code, httpStatus: fetched.httpStatus, url: fetched.finalUrl };
+        }
+      }
       fetchMeta = {
         httpStatus: fetched.httpStatus,
         redirectChain: fetched.redirectChain,
@@ -129,22 +145,7 @@ export const runSeoGeoAudit = async ({
             : `${fetched.blockReason || "Live URL blocked"}; audited via Shopify Admin API & editor content.`;
           console.log(`[SEO/GEO Audit] Fallback -> ${fallbackNote}`);
 
-          const resolvedAuthor = await resolveAuthorProfileForBlog(
-            shopDomain,
-            adminPostData
-          ).catch(() => null);
-          const compiled = compileDraftToHtml({
-            postData: adminPostData,
-            blocks: Array.isArray(blocks) ? blocks : [],
-            shopDomain,
-            authorProfile: resolvedAuthor,
-          });
-          htmlToParse =
-            compiled.html ||
-            (adminPostData.bodyHtml
-              ? `<html><head><title>${adminPostData.seoTitle || adminPostData.title || ""}</title><meta name="description" content="${adminPostData.metaDescription || ""}"></head><body><main><article>${adminPostData.bodyHtml}</article></main></body></html>`
-              : "");
-          finalUrl = adminPostData.liveUrl || finalUrl || compiled.syntheticUrl;
+          draftData = adminPostData;
         } else {
           console.warn(
             `[SEO/GEO Audit] Blocked in ${Date.now() - startedAt}ms | reason=${fetched.blockReason} | url=${finalUrl}`
@@ -160,13 +161,13 @@ export const runSeoGeoAudit = async ({
         }
       }
     } catch (err) {
+      signal?.throwIfAborted();
       if (postData || Array.isArray(blocks)) {
         mode = "draft";
         fallbackNote = `Could not reach live URL (${err.message}); audited current draft instead.`;
       } else {
-        const error = new Error(`Failed to fetch URL: ${err.message}`);
-        error.status = 422;
-        throw error;
+        const timeout = ["TimeoutError", "AbortError"].includes(err.name);
+        return { success: false, code: timeout ? "TIMEOUT" : "FETCH_ERROR", url: normalizedUrl };
       }
     }
   }
@@ -174,10 +175,10 @@ export const runSeoGeoAudit = async ({
   if (mode === "draft") {
     const resolvedAuthor = await resolveAuthorProfileForBlog(
       shopDomain,
-      postData || {}
+      draftData || {}
     ).catch(() => null);
     const compiled = compileDraftToHtml({
-      postData: postData || {},
+      postData: { ...draftData, liveUrl: null },
       blocks: Array.isArray(blocks) ? blocks : [],
       shopDomain,
       authorProfile: resolvedAuthor,
@@ -186,39 +187,40 @@ export const runSeoGeoAudit = async ({
     finalUrl = compiled.syntheticUrl;
   }
 
+  signal?.throwIfAborted();
   const signals = extractPageSignals(htmlToParse, {
     finalUrl,
     headers: fetchMeta.headers,
   });
 
-  const isSyntheticPlaceholder =
-    mode === "draft" &&
-    (!shopDomain ||
-      signals.host === "example.myshopify.com" ||
-      signals.host.includes("quickstart-test-store"));
-
-  const domainSignals = isSyntheticPlaceholder
+  // The synthetic URL only supplies a base for resolving links in the editor.
+  const domainSignals = mode !== "url"
     ? { robots: null, llms: null, favicon: null }
     : await fetchDomainSignals(
         signals.origin,
         signals.pathname,
-        signals.faviconHref
+        signals.faviconHref,
+        signal
       );
 
+  signal?.throwIfAborted();
   const rawHtmlStats = {
     wordCount: signals.wordCount,
     hasH1: signals.h1List.length > 0,
   };
 
   const evalOptions = {
+    signal,
     mode,
-    focusKeyword: focusKeyword || postData?.keyword || "",
+    focusKeyword: postData || blogId
+      ? primaryKeywordOf(focusKeyword || postData?.keyword || postData?.keywords)
+      : focusKeyword,
     pageType,
-    shopDomain,
+    shopDomain: postData || blogId ? shopDomain : "",
     blogId,
     scoringMode,
-    includeBrokenLinks,
-    includeCwv,
+    includeBrokenLinks: mode === "url" && includeBrokenLinks,
+    includeCwv: mode === "url" && includeCwv,
   };
 
   const [seo, geo] = await Promise.all([
@@ -239,6 +241,7 @@ export const runSeoGeoAudit = async ({
     ),
   ]);
 
+  signal?.throwIfAborted();
   const seoIssuesCount = Array.isArray(seo?.criteriaList)
     ? seo.criteriaList.filter((c) => !c.passed).length
     : "?";
@@ -256,18 +259,32 @@ export const runSeoGeoAudit = async ({
     fallbackNote,
     url: finalUrl,
     pageType,
+    scoringMode,
+    focusKeyword: evalOptions.focusKeyword,
+    includeBrokenLinks: evalOptions.includeBrokenLinks,
+    includeCwv: evalOptions.includeCwv,
     scannedAt: new Date().toISOString(),
     summary: {
       title: signals.titles[0] || "",
+      ...(mode === "url" ? {
+        themeArticleSchema: signals.articleNodes.some((node, index) =>
+          signals.articleSchemaSources[index]?.source === "theme" &&
+          !!node.author && !!(node.datePublished || node.dateModified) &&
+          typeof node.headline === "string" && node.headline.trim() !== "" &&
+          node.headline.trim() === signals.h1List[0]
+        ),
+      } : {}),
       metaDescription: signals.descriptions[0] || "",
       h1: signals.h1List[0] || "",
+      contentHeadingCount: signals.headings.filter((heading) => heading.location === "article").length,
       wordCount: signals.wordCount,
-      httpStatus: fetchMeta.httpStatus,
-      redirectCount: fetchMeta.redirectChain.length,
+      httpStatus: mode === "url" ? fetchMeta.httpStatus : null,
+      redirectCount: mode === "url" ? fetchMeta.redirectChain.length : null,
       imageCount: signals.images.length,
       internalLinkCount: signals.links.filter((l) => l.isInternal).length,
       externalLinkCount: signals.links.filter((l) => l.isExternal).length,
-      robotsBlockedAiBots: domainSignals.robots?.blockedAiBots || [],
+      robotsBlockedAiBots: domainSignals.robots?.blockedAiBots ?? null,
+      faviconFound: domainSignals.favicon?.found ?? null,
       hasLlmsTxt: domainSignals.llms?.exists ?? null,
     },
     seo,

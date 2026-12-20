@@ -403,24 +403,30 @@ body:has(.bg-app-shell) {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 7px;
+    margin-bottom: 2px;
 
     .usage-label {
       font-size: 11.5px;
       font-weight: 500;
       color: #64748b;
     }
+  }
 
-    .usage-stat {
-      font-size: 11.5px;
-      color: #64748b;
-      font-variant-numeric: tabular-nums;
+  .usage-stat {
+    font-size: 12px;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
 
-      strong {
-        color: #0f172a;
-        font-weight: 700;
-      }
+    strong {
+      color: #0f172a;
+      font-size: 14px;
+      font-weight: 650;
     }
+  }
+
+  .usage-error {
+    font-size: 11.5px;
+    color: var(--p-color-text-critical, #8e1f0b);
   }
 
   .usage-track {
@@ -583,9 +589,6 @@ body:has(.bg-app-shell) {
   border-color: #fecaca;
 }
 
-// --------------------------------------------------------------------------
-// Main Content Area Shell (Dedicated scrolling viewport)
-// --------------------------------------------------------------------------
 .bg-main-content {
   flex: 1;
   min-width: 0;
@@ -625,7 +628,7 @@ body:has(.bg-app-shell) {
 }
 
 .usage-limit {
-  color: #94a3b8;
+  color: #64748b;
   font-weight: 500;
 }
 
@@ -708,12 +711,6 @@ body:has(.bg-app-shell) {
   }
 }
 
-
-.usage-label-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
 
 .usage-refresh-btn {
   display: inline-flex;

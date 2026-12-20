@@ -189,34 +189,54 @@ const exchangeSessionTokenForOfflineAccess = async (
   }
 };
 
+// Resolve the same linked shop for Shopify operations and AI requests, even
+// when a standalone session still carries the domain from before a store switch.
+async function resolveShopSession(req) {
+  let { shopDomain, sessionToken, appAccountId, tokenInvalid } =
+    extractShopDomainFromRequest(req);
+  let linkedAccount = null;
+  if (appAccountId) {
+    linkedAccount = await Account.findById(appAccountId);
+    const accountShop = normalizeShopDomain(linkedAccount?.shopDomain);
+    const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
+    if (
+      !sessionToken &&
+      accountShop &&
+      !(
+        process.env.NODE_ENV !== "production" &&
+        isPlaceholderShop(accountShop) &&
+        !isPlaceholderShop(devShop)
+      )
+    ) {
+      shopDomain = accountShop;
+    }
+  }
+  return { shopDomain, sessionToken, linkedAccount, tokenInvalid };
+}
+
+// AI calls need the shop identity, but do not need a Shopify access token exchange.
+export const withAiShopContext = async (req, res, next) => {
+  try {
+    const { shopDomain, tokenInvalid } = await resolveShopSession(req);
+    if (!shopDomain || (tokenInvalid && process.env.NODE_ENV === "production")) {
+      return res.status(401).json({ success: false, message: "Missing or invalid shop session" });
+    }
+    req.shopDomain = shopDomain;
+    return runWithShopContext(shopDomain, next);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const verifyShopifySession = async (req, res, next) => {
   try {
-    let { shopDomain, sessionToken, appAccountId, tokenInvalid } =
-      extractShopDomainFromRequest(req);
+    const { shopDomain, sessionToken, linkedAccount, tokenInvalid } = await resolveShopSession(req);
 
     if (tokenInvalid && process.env.NODE_ENV === "production") {
       return res.status(401).json({
         success: false,
         message: "Invalid or expired Shopify session token",
       });
-    }
-
-    let linkedAccount = null;
-    if (appAccountId) {
-      linkedAccount = await Account.findById(appAccountId);
-      const accountShop = normalizeShopDomain(linkedAccount?.shopDomain);
-      const devShop = normalizeShopDomain(process.env.DEV_SHOP_DOMAIN);
-      if (
-        !sessionToken &&
-        accountShop &&
-        !(
-          process.env.NODE_ENV !== "production" &&
-          isPlaceholderShop(accountShop) &&
-          !isPlaceholderShop(devShop)
-        )
-      ) {
-        shopDomain = accountShop;
-      }
     }
 
     if (!shopDomain) {

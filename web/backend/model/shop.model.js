@@ -52,6 +52,8 @@ const shopSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    businessDesc: { type: String, trim: true, maxlength: 500, default: "" },
+    targetCustomer: { type: String, trim: true, maxlength: 500, default: "" },
     appLanguage: {
       type: String,
       enum: ["en", "vi"],

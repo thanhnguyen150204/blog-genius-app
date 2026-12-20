@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { I18nProvider } from "../../i18n/I18nContext";
 import AppSidebar from "./AppSidebar";
 import NavigationMenuShopify from "../../NavigationMenuShopify";
 import "./AppSidebar.scss";
@@ -55,33 +56,6 @@ export default function AppLayout({ children }) {
     return () => window.removeEventListener("popstate", handleCheck);
   }, []);
 
-  useEffect(() => {
-    if (!isEmbedded) return;
-    let cancelled = false;
-    const syncEmbeddedSession = async () => {
-      try {
-        const headers = {};
-        if (typeof window.shopify?.idToken === "function") {
-          const idToken = await window.shopify.idToken();
-          if (idToken) {
-            headers.Authorization = `Bearer ${idToken}`;
-          }
-        }
-        if (!cancelled) {
-          await fetch("/api/shop/current", { headers });
-        }
-      } catch {
-        if (!cancelled) {
-          fetch("/api/shop/current").catch(() => {});
-        }
-      }
-    };
-    syncEmbeddedSession();
-    return () => {
-      cancelled = true;
-    };
-  }, [isEmbedded]);
-
   const handleToggleCollapse = () => {
     setIsCollapsed((prev) => {
       const next = !prev;
@@ -95,10 +69,10 @@ export default function AppLayout({ children }) {
   }
   if (isEmbedded) {
     return (
-      <>
+      <I18nProvider embedded>
         <NavigationMenuShopify />
         {children}
-      </>
+      </I18nProvider>
     );
   }
   const isAuthenticated = Boolean(localStorage.getItem("bg_auth_token"));
@@ -106,14 +80,16 @@ export default function AppLayout({ children }) {
     return <Navigate to="/login" replace />;
   }
   return (
-    <div className="bg-app-shell">
-      <AppSidebar
-        isCollapsed={isCollapsed}
-        onToggleCollapse={handleToggleCollapse}
-      />
-      <main className={`bg-main-content ${isCollapsed ? "sidebar-collapsed" : ""}`}>
-        {children}
-      </main>
-    </div>
+    <I18nProvider>
+      <div className="bg-app-shell">
+        <AppSidebar
+          isCollapsed={isCollapsed}
+          onToggleCollapse={handleToggleCollapse}
+        />
+        <main className={`bg-main-content ${isCollapsed ? "sidebar-collapsed" : ""}`}>
+          {children}
+        </main>
+      </div>
+    </I18nProvider>
   );
 }

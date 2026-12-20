@@ -84,16 +84,26 @@ const mapShopifyProductNode = (node) => {
     compareAtPrice: firstVariant?.compareAtPrice || "",
     rawCompareAtPrice: firstVariant?.rawCompareAtPrice || null,
     currency,
-    imageUrl:
-      images[0] ||
-      node.featuredImage?.url ||
-      "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=600&auto=format&fit=crop&q=80",
+    imageUrl: images[0] || node.featuredImage?.url || "",
     imageAlt: node.featuredImage?.altText || node.title,
     images,
     variants,
-    inventory: node.totalInventory ?? 10,
+    inventory: node.totalInventory ?? null,
   };
 };
+
+// Never return or persist development fixtures as a shop's catalog.
+async function fetchCatalog(shopDomain, query, variables, field) {
+  const result = await executeShopifyGraphQL(shopDomain, query, variables);
+  const resource = result?.data?.[field];
+  const valid = field === "productByHandle" ? resource !== undefined : Array.isArray(resource?.edges);
+  if (result?._source !== "shopify_graphql" || result.errors?.length || !valid) {
+    const error = new Error("Unable to load the Shopify catalog. Check the store connection and product permissions.");
+    error.status = 502;
+    throw error;
+  }
+  return resource;
+}
 
 export const getShopProducts = async (
   shopDomain,
@@ -104,73 +114,26 @@ export const getShopProducts = async (
     query: query || null,
   };
 
-  try {
-    const result = await executeShopifyGraphQL(
-      shopDomain,
-      GET_STORE_PRODUCTS_QUERY,
-      variables
+  const { edges } = await fetchCatalog(shopDomain, GET_STORE_PRODUCTS_QUERY, variables, "products");
+  const products = edges.map(({ node }) => mapShopifyProductNode(node)).filter(Boolean);
+  if (products.length && mongoose.connection.readyState === 1) {
+    productRepo.upsertManyProducts(shopDomain, products).catch((err) =>
+      console.warn("[ProductSync] Failed to persist products list:", err.message)
     );
-    const edges = result?.data?.products?.edges || [];
-    const mapped = edges.map(({ node }) => mapShopifyProductNode(node)).filter(Boolean);
-
-    if (mapped.length > 0 && mongoose.connection.readyState === 1) {
-      productRepo
-        .upsertManyProducts(shopDomain, mapped)
-        .catch((err) =>
-          console.warn("[ProductSync] Failed to persist products list:", err.message)
-        );
-    }
-
-    return mapped;
-  } catch (err) {
-    if (mongoose.connection.readyState === 1) {
-      const cached = await productRepo.findProductsByShop(shopDomain, {
-        limit,
-        query,
-      });
-      if (cached.length > 0) {
-        return cached.map((doc) => ({
-          ...doc.toObject(),
-          id: doc.shopifyProductId || String(doc._id),
-        }));
-      }
-    }
-    throw err;
   }
+  return products;
 };
 
 export const getShopProductByHandle = async (shopDomain, handle) => {
   if (!handle) return null;
-
-  try {
-    const result = await executeShopifyGraphQL(
-      shopDomain,
-      GET_PRODUCT_BY_HANDLE_QUERY,
-      { handle }
+  const node = await fetchCatalog(shopDomain, GET_PRODUCT_BY_HANDLE_QUERY, { handle }, "productByHandle");
+  const product = mapShopifyProductNode(node);
+  if (product && mongoose.connection.readyState === 1) {
+    await productRepo.upsertProduct(shopDomain, product).catch((err) =>
+      console.warn("[ProductSync] Failed to save product by handle:", err.message)
     );
-    const mapped = mapShopifyProductNode(result?.data?.productByHandle || null);
-
-    if (mapped && mongoose.connection.readyState === 1) {
-      await productRepo
-        .upsertProduct(shopDomain, mapped)
-        .catch((err) =>
-          console.warn("[ProductSync] Failed to save product by handle:", err.message)
-        );
-    }
-
-    return mapped;
-  } catch (err) {
-    if (mongoose.connection.readyState === 1) {
-      const cached = await productRepo.findProductByHandle(shopDomain, handle);
-      if (cached) {
-        return {
-          ...cached.toObject(),
-          id: cached.shopifyProductId || String(cached._id),
-        };
-      }
-    }
-    throw err;
   }
+  return product;
 };
 
 export const getShopCollections = async (
@@ -182,12 +145,7 @@ export const getShopCollections = async (
     query: query || null,
   };
 
-  const result = await executeShopifyGraphQL(
-    shopDomain,
-    GET_STORE_COLLECTIONS_QUERY,
-    variables
-  );
-  const edges = result?.data?.collections?.edges || [];
+  const { edges } = await fetchCatalog(shopDomain, GET_STORE_COLLECTIONS_QUERY, variables, "collections");
   return edges
     .map(({ node }) => {
       if (!node) return null;
@@ -235,7 +193,7 @@ export const getShopAuthors = async (shopDomain) => {
 
 export const getAllShopArticles = async (
   shopDomain,
-  { limit = 250, query = "", maxPages = 10 } = {}
+  { limit = 250, query = "", maxPages = 10, compact = false } = {}
 ) => {
   const pageSize = Math.min(250, Math.max(1, Number(limit) || 250));
   const allNodes = [];
@@ -245,6 +203,8 @@ export const getAllShopArticles = async (
   let authWarning = null;
   let after = null;
 
+  let timeZone;
+  let hasMore = false;
   for (let page = 0; page < maxPages; page++) {
     const result = await executeShopifyGraphQL(
       shopDomain,
@@ -253,17 +213,23 @@ export const getAllShopArticles = async (
         first: pageSize,
         after,
         query: query || null,
+        compact,
       }
     );
+    if (result?._source !== "shopify_graphql" || result.errors?.length || !result.data?.articles?.edges) {
+      return { articles: [], source: "error", authWarning: result?._authWarning || "Shopify articles unavailable" };
+    }
     source = result?._source || source;
     authWarning = result?._authWarning || authWarning;
 
     const shopNode = result?.data?.shop;
+    timeZone = shopNode?.ianaTimezone || timeZone;
     if (shopNode?.primaryDomain?.host || shopNode?.myshopifyDomain) {
       primaryHost = shopNode.primaryDomain?.host || shopNode.myshopifyDomain;
     }
 
     const articlesConn = result?.data?.articles;
+    hasMore = Boolean(articlesConn.pageInfo?.hasNextPage);
     const edges = articlesConn?.edges || [];
     for (const edge of edges) {
       if (edge?.node) allNodes.push(edge.node);
@@ -322,7 +288,7 @@ export const getAllShopArticles = async (
       };
     });
 
-  return { articles, primaryHost, source, authWarning };
+  return { articles, primaryHost, source, authWarning, hasMore, timeZone };
 };
 
 export const getShopArticleById = async (shopDomain, articleId) => {
@@ -333,7 +299,7 @@ export const getShopArticleById = async (shopDomain, articleId) => {
     { id: String(articleId) }
   );
   const node = result?.data?.article;
-  if (!node) return null;
+  if (result?._source !== "shopify_graphql" || result.errors?.length || !node) return null;
 
   const shopNode = result?.data?.shop;
   const primaryHost =
@@ -348,6 +314,12 @@ export const getShopArticleById = async (shopDomain, articleId) => {
 
   return {
     shopifyArticleId: node.id,
+    shopifyBlogId: node.blog?.id,
+    status: node.isPublished ? "published" : "draft",
+    publishedAt: node.publishedAt,
+    updatedAt: node.updatedAt,
+    createdAt: node.createdAt,
+    tags: node.tags?.join(", ") || "",
     title: node.title || "",
     bodyHtml: node.body || "",
     excerpt: node.summary || "",
@@ -639,10 +611,39 @@ export const inspectMainThemeArticleSchema = async (shopDomain) => {
   }
 };
 
+// Only omit our own article node when a live scan confirmed a matching theme node.
+// Never change the theme, the stored editor HTML or any FAQ/other JSON-LD.
+export function bodyForShopify(article, body) {
+  const audit = article.lastAudit;
+  const url = article.liveUrl;
+  if (!url || !article.shopifyArticleId || !body.includes('author="blog-genus"')) return body;
+  let confirmed = article.themeArticleSchemaUrl === url;
+  if (audit?.mode === "url" && audit.url === url) {
+    // Older audits kept the raw duplicate nodes but no explicit source flag.
+    const nodes = audit.seo?.criteriaList?.find((rule) => rule.key === "duplicate_article_schema")?.data?.value;
+    confirmed = audit.summary?.themeArticleSchema ?? (
+      Array.isArray(nodes) &&
+      nodes.some((node) => node?.["@type"] === "BlogPosting" && node.headline === article.title) &&
+      nodes.some((node) => node?.["@type"] === "Article" && node.headline === article.title &&
+        node.author && node.datePublished && node.articleBody)
+    );
+  }
+  if (!confirmed) return body;
+  return body.replace(/<script type="application\/ld\+json" author="blog-genus">([\s\S]*?)<\/script>/g,
+    (script, json) => {
+      try {
+        return JSON.parse(json)?.["@type"] === "BlogPosting" ? "" : script;
+      } catch {
+        return script;
+      }
+    }
+  );
+}
+
 export const syncArticleWithShopify = async (
   shopDomain,
   articleData = {},
-  { oldHandle = "", createRedirect = false } = {}
+  { oldHandle = "", createRedirect = false, scheduledAt, requestedStatus, wasScheduled = false } = {}
 ) => {
   if (!shopDomain) {
     return {
@@ -696,7 +697,7 @@ export const syncArticleWithShopify = async (
       articleData.bodyHtml || articleData.content || ""
     ).trim();
     if (compiledBody) {
-      articleInput.body = compiledBody;
+      articleInput.body = bodyForShopify(articleData, compiledBody);
     }
 
     if (typeof articleData.excerpt === "string") {
@@ -716,9 +717,17 @@ export const syncArticleWithShopify = async (
       articleInput.tags = cleanTags;
     }
 
-    const isPublished =
-      String(articleData.status || "").toLowerCase() === "published";
-    articleInput.isPublished = isPublished;
+    const isPublished = !scheduledAt &&
+      String(requestedStatus || articleData.status || "").toLowerCase() === "published";
+    if (scheduledAt) {
+      if (!(Date.parse(scheduledAt) > Date.now())) throw new Error("Publication time must be in the future.");
+      articleInput.isPublished = false;
+      articleInput.publishDate = scheduledAt;
+    } else if (!isUpdate || requestedStatus !== undefined || scheduledAt === null) {
+      articleInput.isPublished = isPublished;
+      if (isUpdate && !isPublished && scheduledAt === null) articleInput.publishDate = null;
+      if (isPublished && wasScheduled) articleInput.publishDate = new Date().toISOString();
+    }
 
     const cleanAuthor = String(articleData.author || "").trim();
     if (cleanAuthor && cleanAuthor !== "Default (Store Default)") {

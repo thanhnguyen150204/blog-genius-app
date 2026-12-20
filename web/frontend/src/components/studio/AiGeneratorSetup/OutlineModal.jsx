@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Modal, Text, BlockStack, Spinner, Badge, InlineStack } from "@shopify/polaris";
 import Quill from "quill";
 import "quill/dist/quill.snow.css";
+import { useI18n } from "../../../i18n/I18nContext";
+import { PREVIEW_GENERATION, previewOutline } from "./generationPreview";
 
 function escapeHtml(str = "") {
   return String(str || "")
@@ -109,6 +111,7 @@ export function OutlineModal({
   briefContext = null,
   onValidationError,
 }) {
+  const { t, isVi } = useI18n();
   const editorContainerRef = useRef(null);
   const quillInstanceRef = useRef(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -128,7 +131,7 @@ export function OutlineModal({
 
         const quill = new Quill(editorContainerRef.current, {
           theme: "snow",
-          placeholder: "Enter your article outline (H2 sections, H3 subpoints, and FAQ questions)...",
+          placeholder: isVi ? "Nhập dàn ý với các đề mục H2 và H3…" : "Enter your H2 and H3 headings…",
           modules: {
             toolbar: [
               [{ header: [2, 3, false] }],
@@ -162,7 +165,9 @@ export function OutlineModal({
     const primaryKw = (briefContext?.primary_keyword || kwList[0] || "").trim();
 
     if (!cleanTitle || !primaryKw) {
-      setValidationError("Please enter both Post Title and Keywords to generate outline.");
+      setValidationError(
+        t("aiGeneratorSetup.outlineMissingTitleKw", "Please enter both Post Title and Keywords to generate outline.")
+      );
       if (onValidationError) onValidationError();
       return;
     }
@@ -173,36 +178,22 @@ export function OutlineModal({
       const secondaryKws = kwList.filter(
         (k) => k.toLowerCase() !== primaryKw.toLowerCase()
       );
-      const response = await fetch("/api/ai/generate-outline", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          brief: {
-            title: cleanTitle,
-            h1_title: cleanTitle,
-            keyword: primaryKw,
-            primary_keyword: primaryKw,
-            secondary_keywords: secondaryKws,
-            search_intent: briefContext?.search_intent || "Informational",
-            funnel_stage: briefContext?.funnel_stage || "TOFU",
-            recommended_content_type:
-              briefContext?.recommended_content_type || "Informational",
-            target_audience: briefContext?.target_audience || "General Readers",
-            tone_of_voice: briefContext?.tone_of_voice || "Professional & Informative",
-            writing_style: briefContext?.writing_style || "Informative",
-            complexity: briefContext?.complexity || "Default",
-            language: briefContext?.language || "English(US)",
-            business_desc: briefContext?.business_desc || "",
-            target_word_count: briefContext?.target_word_count || 1800,
-            answer_block_focus: briefContext?.answer_block_focus || "",
-            comparison_table_idea: briefContext?.comparison_table_idea || "",
-            faq_questions: Array.isArray(briefContext?.faq_questions)
-              ? briefContext.faq_questions
-              : [],
-            referenceContext: briefContext?.referenceContext || "",
-          },
-        }),
-      });
+      const response = PREVIEW_GENERATION
+        ? await previewOutline(primaryKw, briefContext || {})
+        : await fetch("/api/ai/generate-outline", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              brief: {
+                ...briefContext,
+                title: cleanTitle,
+                h1_title: cleanTitle,
+                keyword: primaryKw,
+                primary_keyword: primaryKw,
+                secondary_keywords: secondaryKws,
+              },
+            }),
+          });
 
       const text = await response.text();
       let data = {};
@@ -257,15 +248,15 @@ export function OutlineModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Outline"
+      title={t("aiGeneratorSetup.outlineModalTitle", "Outline")}
       size="large"
       primaryAction={{
-        content: "Save",
+        content: t("common.save", "Save"),
         onAction: handleSave,
       }}
       secondaryActions={[
         {
-          content: "Cancel",
+          content: t("common.cancel", "Cancel"),
           onAction: onClose,
         },
       ]}
@@ -284,10 +275,12 @@ export function OutlineModal({
           >
             <InlineStack gap="200" blockAlign="center">
               <Text variant="bodySm" fontWeight="medium" as="label">
-                Outline (H2 → H3 • Post title is H1)
+                {isVi ? "Dàn ý (H2 → H3 • Tiêu đề bài viết là H1)" : "Outline (H2 → H3 • Post title is H1)"}
               </Text>
               {briefContext?.hasBrief && (
-                <Badge tone="success">Grounded from Content Brief</Badge>
+                <Badge tone="success">
+                  {isVi ? "Chuẩn hóa từ Content Brief" : "Grounded from Content Brief"}
+                </Badge>
               )}
             </InlineStack>
 
@@ -295,7 +288,7 @@ export function OutlineModal({
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <Spinner size="small" />
                 <Text variant="bodyXs" tone="subdued">
-                  Generating outline...
+                  {t("aiGeneratorSetup.generating", "Generating outline...")}
                 </Text>
               </div>
             ) : (
@@ -317,8 +310,10 @@ export function OutlineModal({
               >
                 <span>
                   {briefContext?.hasBrief
-                    ? "Regenerate with AI (from Brief)"
-                    : "Generate outline"}
+                    ? isVi
+                      ? "Tạo lại bằng AI (từ Brief)"
+                      : "Regenerate with AI (from Brief)"
+                    : t("aiGeneratorSetup.generateOutlineBtn", "Generate outline")}
                 </span>
               </button>
             )}

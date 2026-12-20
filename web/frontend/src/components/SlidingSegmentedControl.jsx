@@ -85,6 +85,7 @@ export function SlidingSegmentedControl({
           const val = typeof opt === "string" ? opt : opt.value;
           const label = typeof opt === "string" ? opt : opt.label;
           const isActive = val === value;
+          const disabled = Boolean(opt.disabled);
           const activeTextColor = (opt && typeof opt === "object" && opt.activeColor) || "#18181b";
           const inactiveColor = (opt && typeof opt === "object" && opt.inactiveColor) || "#71717a";
 
@@ -92,7 +93,9 @@ export function SlidingSegmentedControl({
             <button
               key={val}
               type="button"
-              className={!isActive ? "sliding-seg-btn" : ""}
+              className={!isActive && !disabled ? "sliding-seg-btn" : ""}
+              aria-pressed={isActive}
+              disabled={disabled}
               data-segmented-option="true"
               onClick={() => onChange && onChange(val)}
               style={{
@@ -104,10 +107,11 @@ export function SlidingSegmentedControl({
                 fontSize: size === "sm" ? "12px" : "13px",
                 fontWeight: isActive ? "600" : "500",
                 color: isActive ? activeTextColor : inactiveColor,
-                cursor: "pointer",
+                cursor: disabled ? "default" : "pointer",
+                opacity: disabled ? 0.6 : 1,
                 borderRadius: "6px",
                 transition: "color 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
-                outline: "none",
+                outlineOffset: "-2px",
                 whiteSpace: "nowrap",
                 display: "inline-flex",
                 alignItems: "center",

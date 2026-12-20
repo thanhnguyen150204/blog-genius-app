@@ -565,6 +565,278 @@ export function ScratchCanvas({
   const titleFontSize =
     viewport === "mobile" ? "24px" : viewport === "tablet" ? "28px" : "32px";
 
+  const renderAnswer = (block, index) => {
+    const blockKey = block.id || index;
+    const isEditing = editingBlockId === blockKey;
+    const isSelected = selectedBlockIndex === index;
+    const isHiddenOnCurrentViewport =
+      (block.hideDesktop && viewport === "desktop") ||
+      (block.hideTablet && viewport === "tablet") ||
+      (block.hideMobile && viewport === "mobile");
+
+    const variantStyle = block.variantStyle || "blog-builder";
+    const bgColor = block.bgColor || "#f4f6f8";
+    const borderColor = block.borderColor || "#e2e8f0";
+    const accentColor = block.accentColor || "#2563eb";
+    const titleColor = block.titleColor || "#111827";
+    const textColor = block.textColor || "#202223";
+    const borderRadius = block.borderRadius ?? 6;
+    const paddingV = block.paddingVertical ?? 14;
+    const paddingH = block.paddingHorizontal ?? 18;
+    const fontSize = block.fontSize ?? 15;
+
+    return (
+      <div
+        key={blockKey}
+        data-block-index={block.placement === "section" ? index : undefined}
+        id={block.id || `b-${index}`}
+        className={`ba-sortitem-wrapper ${isSelected ? "is-selected" : ""} ${
+          isEditing ? "is-text-editing" : ""
+        }`}
+        style={{ opacity: isHiddenOnCurrentViewport ? 0.4 : 1 }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsEditingTitle(false);
+          setIsEditingFeaturedImage(false);
+          setInsertMenuTargetIndex(null);
+          if (onSelectBlock) onSelectBlock(index);
+        }}
+      >
+        <div className="drag-and-add" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="ba-gutter-btn is-danger"
+            title="Delete summary block"
+            onClick={() => onDeleteBlock && onDeleteBlock(index)}
+          >
+            <Icon source={DeleteIcon} />
+          </button>
+        </div>
+
+        <div className="ba-sortitem">
+          <div
+            className={`spb-item type_answer_block ${
+              isSelected || isEditing ? "editing-item" : ""
+            }`}
+          >
+            <div className="spb-item-inner">
+              <div
+                className="tp-answer-block geo-answer-block"
+                style={{
+                  backgroundColor: bgColor,
+                  border: `1px solid ${borderColor}`,
+                  ...(variantStyle === "left-accent"
+                    ? { borderLeft: `4px solid ${accentColor}` }
+                    : {}),
+                  borderRadius: `${borderRadius}px`,
+                  padding:
+                    viewport === "mobile"
+                      ? `${Math.max(10, paddingV - 2)}px ${Math.max(12, paddingH - 4)}px`
+                      : `${paddingV}px ${paddingH}px`,
+                }}
+              >
+                {block.showTitle !== false && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      color: titleColor,
+                      fontWeight: 700,
+                      fontSize: "13.5px",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    {variantStyle === "ai-green" && (
+                      <Icon source={MagicIcon} tone="success" />
+                    )}
+                    <span>{block.title || "Direct Answer Summary"}</span>
+                  </div>
+                )}
+                <AutoGrowTextarea
+                  value={block.text || ""}
+                  onChange={(e) =>
+                    onUpdateBlock(index, { ...block, text: e.target.value })
+                  }
+                  onFocus={() => {
+                    setEditingBlockId(blockKey);
+                    if (onSelectBlock) onSelectBlock(index);
+                  }}
+                  onBlur={() => setEditingBlockId(null)}
+                  placeholder="Enter direct answer summary..."
+                  style={{
+                    fontSize:
+                      viewport === "mobile"
+                        ? `${Math.max(13, fontSize - 1)}px`
+                        : `${fontSize}px`,
+                    color: textColor,
+                    lineHeight: "1.6",
+                    fontWeight: 400,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderContents = () => {
+    const toc = postData.tableOfContents;
+    const excluded = (toc.excludedHeadingTypes || []).map((t) => t.toLowerCase());
+    const detectedHeadings = blocks
+      .filter(
+        (b) =>
+          b.type === "heading" &&
+          b.text?.trim() &&
+          !excluded.includes((b.level || "h2").toLowerCase())
+      )
+      .map((b, i) => ({
+        id: b.id || `h-${i}`,
+        level: b.level || "h2",
+        text: b.text,
+      }));
+
+    const layoutClass =
+      toc.layout === "3-col"
+        ? "toc-columns-3"
+        : toc.layout === "2-col"
+        ? "toc-columns-2"
+        : "";
+
+    return (
+      <div
+        key="article-contents"
+        className={`tpt-toc-card-outer ${isTocSelected ? "is-editing" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsEditingFeaturedImage(false);
+          setIsEditingTitle(false);
+          setInsertMenuTargetIndex(null);
+          if (onSelectToc) onSelectToc();
+        }}
+      >
+        <div className="tpt-toc-canvas-wrapper">
+          {detectedHeadings.length === 0 ? (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "16px",
+                padding: "4px 0",
+              }}
+            >
+              <span style={{ fontStyle: "italic", fontSize: "13px", color: "#64748b" }}>
+                Table of contents is empty. Click <strong>Update ToC</strong> to add headings.
+              </span>
+              <Button
+                size="slim"
+                icon={RefreshIcon}
+                onClick={() => {
+                  onInsertBlock({
+                    type: "heading",
+                    level: "h2",
+                    text: "1. Strategic Overview & Objectives",
+                  });
+                  onInsertBlock({
+                    type: "heading",
+                    level: "h2",
+                    text: "2. Key Ecommerce Tactics for 2026",
+                  });
+                }}
+              >
+                Update ToC
+              </Button>
+            </div>
+          ) : (
+            <div>
+              <div
+                className={`tpt-toc-collapsible ${toc.collapsible ? "is-collapsible" : ""}`}
+                onClick={() => toc.collapsible && setIsTocCollapsed((prev) => !prev)}
+              >
+                <span>{toc.title || "Table of Contents"}</span>
+                {toc.collapsible && (
+                  <span className={`tpt-toc-chevron ${isTocCollapsed ? "is-collapsed" : ""}`}>
+                    <Icon source={ChevronDownIcon} tone="base" />
+                  </span>
+                )}
+              </div>
+
+              <div className={`tpt-toc-collapse-body ${isTocCollapsed ? "is-collapsed" : ""}`}>
+                <div className="tpt-toc-collapse-inner">
+                  <div className={`tpt-toc-list ${layoutClass}`}>
+                    {detectedHeadings.map((h, i) => {
+                      let prefix = "";
+                      if (toc.listStyle === "numbered") prefix = `${i + 1}. `;
+                      else if (toc.listStyle === "bulleted") prefix = "• ";
+                      else if (toc.listStyle === "roman") prefix = `${toRoman(i + 1)}. `;
+
+                      const indentPadding =
+                        toc.indentation === "hierarchical"
+                          ? h.level === "h3"
+                            ? "20px"
+                            : h.level === "h4"
+                            ? "36px"
+                            : h.level === "h5"
+                            ? "52px"
+                            : "0px"
+                          : "0px";
+
+                      const linkColor =
+                        toc.textColor && toc.textColor !== "#000000"
+                          ? toc.textColor
+                          : h.level === "h2" || h.level === "h1"
+                          ? "#1f2937"
+                          : "#4b5563";
+
+                      return (
+                        <div key={h.id || i} style={{ paddingLeft: indentPadding }}>
+                          <a
+                            href={`#${h.id}`}
+                            className="tpt-toc-link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              const el = document.getElementById(h.id);
+                              if (el) {
+                                el.scrollIntoView({ behavior: "smooth", block: "center" });
+                              }
+                            }}
+                            style={{
+                              color: linkColor,
+                              fontWeight: h.level === "h2" || h.level === "h1" ? 500 : 400,
+                            }}
+                          >
+                            {prefix && (
+                              <span style={{ color: "#6b7280", marginRight: "4px" }}>
+                                {prefix}
+                              </span>
+                            )}
+                            <span>{h.text}</span>
+                          </a>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Use original block indices for editing and drag/drop. The TOC is not an editable block.
+  const entries = blocks.map((block, index) => ({ block, index }));
+  if (postData.tableOfContents?.enabled) {
+    const firstBody = entries.findIndex(({ block }) =>
+      block?.placement !== "intro" && block?.type !== "answer-block"
+    );
+    entries.splice(firstBody < 0 ? entries.length : firstBody, 0, { isToc: true });
+  }
+
   return (
     <div
       ref={mainColRef}
@@ -704,284 +976,14 @@ export function ScratchCanvas({
           )}
         </div>
 
-        {(() => {
-          const summaryEntries = blocks
-            .map((b, i) => ({ block: b, index: i }))
-            .filter(({ block }) => block?.type === "answer-block");
-          if (summaryEntries.length === 0) return null;
-
-          return (
-            <div className="ba-sortable" style={{ marginTop: "14px", marginBottom: "6px" }}>
-              {summaryEntries.map(({ block, index }) => {
-                const blockKey = block.id || index;
-                const isEditing = editingBlockId === blockKey;
-                const isSelected = selectedBlockIndex === index;
-                const isHiddenOnCurrentViewport =
-                  (block.hideDesktop && viewport === "desktop") ||
-                  (block.hideTablet && viewport === "tablet") ||
-                  (block.hideMobile && viewport === "mobile");
-
-                const variantStyle = block.variantStyle || "blog-builder";
-                const bgColor = block.bgColor || "#f4f6f8";
-                const borderColor = block.borderColor || "#e2e8f0";
-                const accentColor = block.accentColor || "#2563eb";
-                const titleColor = block.titleColor || "#111827";
-                const textColor = block.textColor || "#202223";
-                const borderRadius = block.borderRadius ?? 6;
-                const paddingV = block.paddingVertical ?? 14;
-                const paddingH = block.paddingHorizontal ?? 18;
-                const fontSize = block.fontSize ?? 15;
-
-                return (
-                  <div
-                    key={blockKey}
-                    id={block.id || `b-${index}`}
-                    className={`ba-sortitem-wrapper ${isSelected ? "is-selected" : ""} ${
-                      isEditing ? "is-text-editing" : ""
-                    }`}
-                    style={{ opacity: isHiddenOnCurrentViewport ? 0.4 : 1 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsEditingTitle(false);
-                      setIsEditingFeaturedImage(false);
-                      setInsertMenuTargetIndex(null);
-                      if (onSelectBlock) onSelectBlock(index);
-                    }}
-                  >
-                    <div className="drag-and-add" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        className="ba-gutter-btn is-danger"
-                        title="Delete summary block"
-                        onClick={() => onDeleteBlock && onDeleteBlock(index)}
-                      >
-                        <Icon source={DeleteIcon} />
-                      </button>
-                    </div>
-
-                    <div className="ba-sortitem">
-                      <div
-                        className={`spb-item type_answer_block ${
-                          isSelected || isEditing ? "editing-item" : ""
-                        }`}
-                      >
-                        <div className="spb-item-inner">
-                          <div
-                            className="tp-answer-block geo-answer-block"
-                            style={{
-                              backgroundColor: bgColor,
-                              border: `1px solid ${borderColor}`,
-                              ...(variantStyle === "left-accent"
-                                ? { borderLeft: `4px solid ${accentColor}` }
-                                : {}),
-                              borderRadius: `${borderRadius}px`,
-                              padding:
-                                viewport === "mobile"
-                                  ? `${Math.max(10, paddingV - 2)}px ${Math.max(12, paddingH - 4)}px`
-                                  : `${paddingV}px ${paddingH}px`,
-                            }}
-                          >
-                            {block.showTitle !== false && (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "6px",
-                                  color: titleColor,
-                                  fontWeight: 700,
-                                  fontSize: "13.5px",
-                                  marginBottom: "6px",
-                                }}
-                              >
-                                {variantStyle === "ai-green" && (
-                                  <Icon source={MagicIcon} tone="success" />
-                                )}
-                                <span>{block.title || "Direct Answer Summary"}</span>
-                              </div>
-                            )}
-                            <AutoGrowTextarea
-                              value={block.text || ""}
-                              onChange={(e) =>
-                                onUpdateBlock(index, { ...block, text: e.target.value })
-                              }
-                              onFocus={() => {
-                                setEditingBlockId(blockKey);
-                                if (onSelectBlock) onSelectBlock(index);
-                              }}
-                              onBlur={() => setEditingBlockId(null)}
-                              placeholder="Enter direct answer summary..."
-                              style={{
-                                fontSize:
-                                  viewport === "mobile"
-                                    ? `${Math.max(13, fontSize - 1)}px`
-                                    : `${fontSize}px`,
-                                color: textColor,
-                                lineHeight: "1.6",
-                                fontWeight: 400,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()}
-
-        {postData.tableOfContents?.enabled && (() => {
-          const toc = postData.tableOfContents;
-          const excluded = (toc.excludedHeadingTypes || []).map((t) => t.toLowerCase());
-          const detectedHeadings = blocks
-            .filter(
-              (b) =>
-                b.type === "heading" &&
-                b.text?.trim() &&
-                !excluded.includes((b.level || "h2").toLowerCase())
-            )
-            .map((b, i) => ({
-              id: b.id || `h-${i}`,
-              level: b.level || "h2",
-              text: b.text,
-            }));
-
-          const layoutClass =
-            toc.layout === "3-col"
-              ? "toc-columns-3"
-              : toc.layout === "2-col"
-              ? "toc-columns-2"
-              : "";
-
-          return (
-            <div
-              className={`tpt-toc-card-outer ${isTocSelected ? "is-editing" : ""}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsEditingFeaturedImage(false);
-                setIsEditingTitle(false);
-                setInsertMenuTargetIndex(null);
-                if (onSelectToc) onSelectToc();
-              }}
-            >
-              <div className="tpt-toc-canvas-wrapper">
-                {detectedHeadings.length === 0 ? (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "16px",
-                      padding: "4px 0",
-                    }}
-                  >
-                    <span style={{ fontStyle: "italic", fontSize: "13px", color: "#64748b" }}>
-                      Table of contents is empty. Click <strong>Update ToC</strong> to add headings.
-                    </span>
-                    <Button
-                      size="slim"
-                      icon={RefreshIcon}
-                      onClick={() => {
-                        onInsertBlock({
-                          type: "heading",
-                          level: "h2",
-                          text: "1. Strategic Overview & Objectives",
-                        });
-                        onInsertBlock({
-                          type: "heading",
-                          level: "h2",
-                          text: "2. Key Ecommerce Tactics for 2026",
-                        });
-                      }}
-                    >
-                      Update ToC
-                    </Button>
-                  </div>
-                ) : (
-                  <div>
-                    <div
-                      className={`tpt-toc-collapsible ${toc.collapsible ? "is-collapsible" : ""}`}
-                      onClick={() => toc.collapsible && setIsTocCollapsed((prev) => !prev)}
-                    >
-                      <span>{toc.title || "Table of Contents"}</span>
-                      {toc.collapsible && (
-                        <span className={`tpt-toc-chevron ${isTocCollapsed ? "is-collapsed" : ""}`}>
-                          <Icon source={ChevronDownIcon} tone="base" />
-                        </span>
-                      )}
-                    </div>
-
-                    <div className={`tpt-toc-collapse-body ${isTocCollapsed ? "is-collapsed" : ""}`}>
-                      <div className="tpt-toc-collapse-inner">
-                        <div className={`tpt-toc-list ${layoutClass}`}>
-                          {detectedHeadings.map((h, i) => {
-                            let prefix = "";
-                            if (toc.listStyle === "numbered") prefix = `${i + 1}. `;
-                            else if (toc.listStyle === "bulleted") prefix = "• ";
-                            else if (toc.listStyle === "roman") prefix = `${toRoman(i + 1)}. `;
-
-                            const indentPadding =
-                              toc.indentation === "hierarchical"
-                                ? h.level === "h3"
-                                  ? "20px"
-                                  : h.level === "h4"
-                                  ? "36px"
-                                  : h.level === "h5"
-                                  ? "52px"
-                                  : "0px"
-                                : "0px";
-
-                            const linkColor =
-                              toc.textColor && toc.textColor !== "#000000"
-                                ? toc.textColor
-                                : h.level === "h2" || h.level === "h1"
-                                ? "#1f2937"
-                                : "#4b5563";
-
-                            return (
-                              <div key={h.id || i} style={{ paddingLeft: indentPadding }}>
-                                <a
-                                  href={`#${h.id}`}
-                                  className="tpt-toc-link"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    const el = document.getElementById(h.id);
-                                    if (el) {
-                                      el.scrollIntoView({ behavior: "smooth", block: "center" });
-                                    }
-                                  }}
-                                  style={{
-                                    color: linkColor,
-                                    fontWeight: h.level === "h2" || h.level === "h1" ? 500 : 400,
-                                  }}
-                                >
-                                  {prefix && (
-                                    <span style={{ color: "#6b7280", marginRight: "4px" }}>
-                                      {prefix}
-                                    </span>
-                                  )}
-                                  <span>{h.text}</span>
-                                </a>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
         <div
           ref={sortableRef}
           className={`ba-sortable ${draggingIndex !== null ? "is-dragging-active" : ""}`}
         >
-          {blocks.map((block, index) => {
-            if (!block || block.type === "answer-block") return null;
+          {entries.map(({ block, index, isToc }) => {
+            if (isToc) return renderContents();
+            if (!block) return null;
+            if (block.type === "answer-block") return renderAnswer(block, index);
             const blockKey = block.id || index;
             const isEditing = editingBlockId === blockKey;
             const isSelected = selectedBlockIndex === index;

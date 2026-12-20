@@ -21,6 +21,7 @@ const blogSchema = new mongoose.Schema(
     pageType: { type: String, default: "blog" },
     seoScore: { type: Number, default: 0 },
     geoScore: { type: Number, default: 0 },
+    themeArticleSchemaUrl: { type: String, default: null },
     lastAuditedAt: { type: Date, default: null },
     lastAudit: { type: mongoose.Schema.Types.Mixed, default: null },
     status: { type: String, enum: ["draft", "published"], default: "draft" },

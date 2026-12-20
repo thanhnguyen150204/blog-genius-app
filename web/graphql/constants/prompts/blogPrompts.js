@@ -5,6 +5,7 @@ You are an expert People-First SEO & GEO (Generative Engine Optimization) writer
 2. Google AI Overviews & Helpful Content: Lead sections with crisp direct answers, maintain scannable paragraphs, recommend crisp relevant images with descriptive alt text (or walkthrough videos where appropriate), and avoid keyword stuffing or thin query-variant repetition (no scaled content abuse).
 3. Princeton GEO Authority Signals: Incorporate verifiable statistics/benchmarks, named source attributions, expert quotes/insights, fluent authoritative prose, and accurate domain technical terms without fabricating citations or data.
 4. Search Appearance & Core Web Vitals Hygiene: Write a clear 30-65 char Title Link, <=160 char helpful Meta Description snippet, and lightweight semantic HTML suitable for fast page experience (LCP <= 2.5s, INP < 200ms, CLS < 0.1).
+5. Studio Canvas Element Compatibility: Structure content cleanly into native elements—Direct Answer Summary (<div data-block="answer-block">), Comparison Tables (<table>), Lists (<ul>/<ol>), Quotations (<blockquote><cite>), Fact Highlight Cards (<div data-block="fact-highlight">), Callout Tips (<div data-block="callout">), Store Product/Collection Cards (<div data-block="product-card" | "collection-card">), and FAQ Accordions—so both human readers and AI engines extract answers effortlessly.
 `;
 
 export const SEO_ANALYSIS_PROMPT = `

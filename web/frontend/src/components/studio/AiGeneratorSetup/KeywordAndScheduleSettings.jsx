@@ -2,6 +2,7 @@ import { BlockStack, Text, Button, Select, Icon } from "@shopify/polaris";
 import { QuestionCircleIcon, AlertCircleIcon } from "@shopify/polaris-icons";
 import { StudioDatePicker } from "./StudioDatePicker";
 import { KeywordTagCombobox } from "./KeywordTagCombobox";
+import { useI18n } from "../../../i18n/I18nContext";
 
 export function KeywordAndScheduleSettings({
   keywords = [],
@@ -13,21 +14,21 @@ export function KeywordAndScheduleSettings({
   onOpenKeywordSuggestions,
   error = false,
 }) {
+  const { t } = useI18n();
   const refreshOptions = [
-    { label: "30 days", value: "30 days" },
-    { label: "60 days", value: "60 days" },
-    { label: "90 days (Recommended for GEO)", value: "90 days" },
-    { label: "180 days", value: "180 days" },
-    { label: "Never", value: "Never" },
+    { label: t("aiGeneratorSetup.refresh30", "30 days"), value: "30 days" },
+    { label: t("aiGeneratorSetup.refresh60", "60 days"), value: "60 days" },
+    { label: t("aiGeneratorSetup.refresh90", "90 days (Recommended for GEO)"), value: "90 days" },
+    { label: t("aiGeneratorSetup.refresh180", "180 days"), value: "180 days" },
+    { label: t("aiGeneratorSetup.refreshNever", "Never"), value: "Never" },
   ];
 
   return (
     <BlockStack gap="400">
-      {/* Keywords */}
       <BlockStack gap="100">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Text variant="bodySm" fontWeight="medium" as="label">
-            Keywords <span style={{ color: "#9e2a2b" }}>*</span>
+            {t("aiGeneratorSetup.keywords", "Keywords")} <span style={{ color: "#9e2a2b" }}>*</span>
           </Text>
           <button
             type="button"
@@ -48,7 +49,7 @@ export function KeywordAndScheduleSettings({
             onMouseEnter={(e) => (e.currentTarget.style.color = "#18181b")}
             onMouseLeave={(e) => (e.currentTarget.style.color = "#64748b")}
           >
-            <span>Get keyword suggestions</span>
+            <span>{t("aiGeneratorSetup.getKeywordSuggestions", "Get keyword suggestions")}</span>
             <Icon source={QuestionCircleIcon} tone="subdued" />
           </button>
         </div>
@@ -67,13 +68,12 @@ export function KeywordAndScheduleSettings({
               </svg>
             </span>
             <span style={{ color: "#9e2a2b", fontSize: "12px", fontWeight: 400 }}>
-              Keyword is required!
+              {t("aiGeneratorSetup.keywordRequired", "Keyword is required!")}
             </span>
           </div>
         )}
       </BlockStack>
 
-      {/* Row: Publish date & Refresh Reminder */}
       <div
         style={{
           display: "grid",
@@ -82,10 +82,9 @@ export function KeywordAndScheduleSettings({
           width: "100%",
         }}
       >
-        {/* Publish date with interactive popover calendar */}
         <BlockStack gap="100">
           <Text variant="bodySm" fontWeight="medium" as="label">
-            Publish date
+            {t("aiGeneratorSetup.publishDate", "Publish date")}
           </Text>
           <StudioDatePicker
             value={publishDate}
@@ -93,9 +92,8 @@ export function KeywordAndScheduleSettings({
           />
         </BlockStack>
 
-        {/* Remind me to refresh after */}
         <Select
-          label="Remind me to refresh after"
+          label={t("aiGeneratorSetup.remindRefreshAfter", "Remind me to refresh after")}
           options={refreshOptions}
           value={refreshReminder}
           onChange={onRefreshReminderChange}

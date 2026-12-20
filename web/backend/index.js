@@ -34,8 +34,8 @@ import authorRoutes from "./route/author.route.js";
 
 app.use("/api/blogs", blogRoutes);
 app.use("/api/shop", shopRoutes);
-app.use("/api/ai", aiRoutes);
 app.use("/api/ai/research", aiResearchRoutes);
+app.use("/api/ai", aiRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/authors", authorRoutes);

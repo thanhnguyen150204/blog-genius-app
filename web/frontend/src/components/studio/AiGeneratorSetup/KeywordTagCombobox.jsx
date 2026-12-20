@@ -1,19 +1,20 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Tag, Text, Checkbox, BlockStack } from "@shopify/polaris";
 import { getSavedKeywords, addSavedKeyword } from "../../../utils/savedKeywordsStorage";
+import { useI18n } from "../../../i18n/I18nContext";
 
 export function KeywordTagCombobox({
   tags = [],
   onChange,
   hasError = false,
 }) {
+  const { t } = useI18n();
   const [inputText, setInputText] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [savedKeywords, setSavedKeywords] = useState(getSavedKeywords);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Sync with saved keywords storage updates
   useEffect(() => {
     const handleStorageUpdate = (e) => {
       if (Array.isArray(e.detail)) {
@@ -28,7 +29,6 @@ export function KeywordTagCombobox({
     };
   }, []);
 
-  // Normalize active tags to array of strings
   const currentTags = useMemo(() => {
     return Array.isArray(tags)
       ? tags
@@ -37,13 +37,11 @@ export function KeywordTagCombobox({
       : [];
   }, [tags]);
 
-  // Combined pool of keywords (saved + currently selected)
   const allAvailableKeywords = useMemo(() => {
     const set = new Set([...currentTags, ...savedKeywords]);
     return Array.from(set);
   }, [currentTags, savedKeywords]);
 
-  // Toggle keyword checked/unchecked in active post selection
   const handleToggleKeyword = useCallback(
     (kw) => {
       const isSelected = currentTags.some(
@@ -63,7 +61,6 @@ export function KeywordTagCombobox({
     [currentTags, onChange]
   );
 
-  // Add new tag from input text
   const handleAddCustomTag = useCallback(
     (newKw) => {
       const trimmed = (newKw || "").trim();
@@ -81,7 +78,6 @@ export function KeywordTagCombobox({
     [currentTags, onChange]
   );
 
-  // Remove tag from active selection
   const handleRemoveTag = useCallback(
     (tagToRemove) => {
       const nextTags = currentTags.filter((t) => t !== tagToRemove);
@@ -90,7 +86,6 @@ export function KeywordTagCombobox({
     [currentTags, onChange]
   );
 
-  // Keydown handler (Enter to add, Backspace to remove last)
   const handleKeyDown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -104,7 +99,6 @@ export function KeywordTagCombobox({
     }
   };
 
-  // Click outside listener
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
@@ -117,7 +111,6 @@ export function KeywordTagCombobox({
     };
   }, []);
 
-  // Filter available keywords by query if typing
   const query = inputText.trim().toLowerCase();
   const visibleKeywords = useMemo(() => {
     return query
@@ -131,7 +124,6 @@ export function KeywordTagCombobox({
 
   return (
     <div ref={containerRef} style={{ position: "relative", width: "100%" }}>
-      {/* Interactive Tag Container & Input */}
       <div
         onClick={() => {
           setIsOpen(true);
@@ -156,14 +148,12 @@ export function KeywordTagCombobox({
           transition: "border-color 0.15s ease, background-color 0.15s ease",
         }}
       >
-        {/* Rendered Tags */}
         {currentTags.map((tag) => (
           <Tag key={tag} onRemove={() => handleRemoveTag(tag)}>
             {tag}
           </Tag>
         ))}
 
-        {/* Inline Input Field */}
         <input
           ref={inputRef}
           type="text"
@@ -174,7 +164,11 @@ export function KeywordTagCombobox({
           }}
           onFocus={() => setIsOpen(true)}
           onKeyDown={handleKeyDown}
-          placeholder={currentTags.length === 0 ? "Select keywords" : "Add keyword..."}
+          placeholder={
+            currentTags.length === 0
+              ? t("aiGeneratorSetup.selectKeywords", "Select keywords")
+              : t("aiGeneratorSetup.addKeyword", "Add keyword...")
+          }
           style={{
             flex: 1,
             minWidth: "120px",
@@ -189,7 +183,6 @@ export function KeywordTagCombobox({
         />
       </div>
 
-      {/* Popover Dropdown matching sample screenshot with toggleable checkboxes */}
       {isOpen && (
         <div
           style={{
@@ -208,12 +201,10 @@ export function KeywordTagCombobox({
           }}
         >
           <BlockStack gap="300">
-            {/* Header */}
             <Text variant="headingSm" as="h4" fontWeight="bold">
-              Your keywords
+              {t("aiGeneratorSetup.yourKeywords", "Your keywords")}
             </Text>
 
-            {/* Option to Add new keyword if user is typing */}
             {inputText.trim() && !isExactMatch && (
               <div
                 onClick={() => handleAddCustomTag(inputText.trim())}
@@ -234,12 +225,13 @@ export function KeywordTagCombobox({
                 onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#eff6ff")}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#f8fafc")}
               >
-                <span>Add "{inputText.trim()}"</span>
-                <span style={{ fontSize: "11px", color: "#64748b" }}>Press Enter ↵</span>
+                <span>{t("aiGeneratorSetup.addTagPrompt", "Add \"{tag}\"").replace("{tag}", inputText.trim())}</span>
+                <span style={{ fontSize: "11px", color: "#64748b" }}>
+                  {t("aiGeneratorSetup.pressEnter", "Press Enter ↵")}
+                </span>
               </div>
             )}
 
-            {/* List of Keywords with Checkboxes */}
             {visibleKeywords.length > 0 ? (
               <BlockStack gap="200">
                 {visibleKeywords.map((kw) => (
@@ -271,8 +263,11 @@ export function KeywordTagCombobox({
                 }}
               >
                 {inputText.trim()
-                  ? `No tags found matching "${inputText.trim()}"`
-                  : "No keywords yet. Type a keyword above and press Enter to add."}
+                  ? t("aiGeneratorSetup.noMatchingTags", "No tags found matching \"{query}\"").replace(
+                      "{query}",
+                      inputText.trim()
+                    )
+                  : t("aiGeneratorSetup.noKeywordsYet", "No keywords yet. Type a keyword above and press Enter to add.")}
               </div>
             )}
           </BlockStack>

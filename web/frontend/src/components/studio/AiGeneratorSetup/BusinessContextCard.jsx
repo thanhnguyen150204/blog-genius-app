@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BlockStack, Text, Button, Modal, InlineStack, Icon } from "@shopify/polaris";
 import { DatabaseIcon, CollectionIcon, MagicIcon } from "@shopify/polaris-icons";
+import { useI18n } from "../../../i18n/I18nContext";
 
 export function BusinessContextCard({
   businessDesc = "",
@@ -10,7 +11,7 @@ export function BusinessContextCard({
   onInsertProduct,
   onInsertCollection,
 }) {
-  // Modal state: null | 'business' | 'customer'
+  const { t } = useI18n();
   const [activeModal, setActiveModal] = useState(null);
   const [draftText, setDraftText] = useState("");
 
@@ -42,11 +43,10 @@ export function BusinessContextCard({
         width: "100%",
       }}
     >
-      {/* Column 1: Business description */}
       <BlockStack gap="150">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Text variant="bodySm" fontWeight="medium" as="label">
-            Business description
+            {t("aiGeneratorSetup.businessDesc", "Business description")}
           </Text>
           <button
             type="button"
@@ -61,11 +61,10 @@ export function BusinessContextCard({
               fontWeight: 500,
             }}
           >
-            Edit
+            {t("common.edit", "Edit")}
           </button>
         </div>
 
-        {/* Readonly preview box matching sample */}
         <div
           style={{
             position: "relative",
@@ -88,7 +87,7 @@ export function BusinessContextCard({
               minHeight: "44px",
             }}
           >
-            {businessDesc || "Enter your business description for better AI content generation"}
+            {businessDesc || t("aiGeneratorSetup.businessDescPlaceholder", "Enter your business description for better AI content generation")}
           </div>
           <div
             style={{
@@ -110,15 +109,14 @@ export function BusinessContextCard({
           icon={DatabaseIcon}
           onClick={onInsertProduct}
         >
-          Insert a product into the post
+          {t("aiGeneratorSetup.insertProduct", "Insert a product into the post")}
         </Button>
       </BlockStack>
 
-      {/* Column 2: Target customer */}
       <BlockStack gap="150">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Text variant="bodySm" fontWeight="medium" as="label">
-            Target customer
+            {t("aiGeneratorSetup.targetCustomer", "Target customer")}
           </Text>
           <button
             type="button"
@@ -133,11 +131,10 @@ export function BusinessContextCard({
               fontWeight: 500,
             }}
           >
-            Edit
+            {t("common.edit", "Edit")}
           </button>
         </div>
 
-        {/* Readonly preview box matching sample */}
         <div
           style={{
             position: "relative",
@@ -160,7 +157,7 @@ export function BusinessContextCard({
               minHeight: "44px",
             }}
           >
-            {targetCustomer || "Enter your target customer description for better AI content generation"}
+            {targetCustomer || t("aiGeneratorSetup.targetCustomerPlaceholder", "Enter your target customer description for better AI content generation")}
           </div>
           <div
             style={{
@@ -182,22 +179,25 @@ export function BusinessContextCard({
           icon={CollectionIcon}
           onClick={onInsertCollection}
         >
-          Insert a collection into the post
+          {t("aiGeneratorSetup.insertCollection", "Insert a collection into the post")}
         </Button>
       </BlockStack>
 
-      {/* Edit Modal matching sample screenshot */}
       <Modal
         open={Boolean(activeModal)}
         onClose={handleCloseModal}
-        title={activeModal === "business" ? "Edit Business description" : "Edit Target customer"}
+        title={
+          activeModal === "business"
+            ? t("aiGeneratorSetup.editBusinessTitle", "Edit Business description")
+            : t("aiGeneratorSetup.editCustomerTitle", "Edit Target customer")
+        }
         primaryAction={{
-          content: "Save",
+          content: t("common.save", "Save"),
           onAction: handleSaveModal,
         }}
         secondaryActions={[
           {
-            content: "Cancel",
+            content: t("common.cancel", "Cancel"),
             onAction: handleCloseModal,
           },
         ]}
@@ -206,11 +206,16 @@ export function BusinessContextCard({
           <BlockStack gap="300">
             <Text variant="bodySm" tone="subdued">
               {activeModal === "business"
-                ? "Describe your business to help generate better AI content. This will be used to create more relevant and targeted content."
-                : "Describe your target customer to help generate better AI content. This will be used to create more relevant and targeted content."}
+                ? t(
+                    "aiGeneratorSetup.editBusinessHelper",
+                    "Describe your business to help generate better AI content. This will be used to create more relevant and targeted content."
+                  )
+                : t(
+                    "aiGeneratorSetup.editCustomerHelper",
+                    "Describe your target customer to help generate better AI content. This will be used to create more relevant and targeted content."
+                  )}
             </Text>
 
-            {/* Input textarea box */}
             <div
               style={{
                 position: "relative",
@@ -229,8 +234,8 @@ export function BusinessContextCard({
                 }}
                 placeholder={
                   activeModal === "business"
-                    ? "Enter your business description for better AI content generation"
-                    : "Enter your target customer description for better AI content generation"
+                    ? t("aiGeneratorSetup.businessDescPlaceholder", "Enter your business description for better AI content generation")
+                    : t("aiGeneratorSetup.targetCustomerPlaceholder", "Enter your target customer description for better AI content generation")
                 }
                 rows={5}
                 style={{
@@ -258,7 +263,6 @@ export function BusinessContextCard({
               </div>
             </div>
 
-            {/* Generate with AI helper info */}
             <BlockStack gap="100">
               <Text variant="bodyXs" tone="subdued">
                 Remove password to generate with AI

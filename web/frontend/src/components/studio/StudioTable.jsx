@@ -196,7 +196,8 @@ export function StudioTable({
   };
 
   const renderScorePill = (score) => {
-    const val = parseInt(score, 10) || 85;
+    if (!Number.isFinite(score)) return "—";
+    const val = score;
     const tone = val >= 80 ? "success" : val >= 60 ? "warning" : "critical";
 
     return (
@@ -297,11 +298,11 @@ export function StudioTable({
             </IndexTable.Cell>
 
             <IndexTable.Cell>
-              {renderScorePill(post.seoScore)}
+              {renderScorePill(post.lastAudit?.seo?.score)}
             </IndexTable.Cell>
 
             <IndexTable.Cell>
-              {renderScorePill(post.geoScore)}
+              {renderScorePill(post.lastAudit?.geo?.score)}
             </IndexTable.Cell>
 
             <IndexTable.Cell>

@@ -1,3 +1,5 @@
+import { primaryKeywordOf, selectArticleTitle } from "../../../shared/articleKeywords.js";
+
 const trimAtWordBoundary = (str = "", maxLen = 60) => {
   const clean = String(str || "").replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
@@ -59,7 +61,6 @@ export const AUTO_FIXABLE_RULE_KEYS = new Set([
   "summaryBlock",
   "geoContentTypes",
   "question_headings",
-  "fact_citation_density",
   "author_eeat_signals",
   "postRefreshed",
   "comparison_transparency",
@@ -88,6 +89,7 @@ export const isManualOnlyRule = (key) => MANUAL_ONLY_RULE_KEYS.has(key);
 
 export const INLINE_FIXABLE_RULE_KEYS = new Set([
   ...AUTO_FIXABLE_RULE_KEYS,
+  "fact_citation_density",
   "page_heading",
   "image_technical",
   "duplicate_article_schema",
@@ -98,7 +100,7 @@ export const isInlineFixableRule = (key) =>
 
 export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
   const title = postData.title || "Complete Store Guide";
-  const keyword = (postData.keyword || "").trim();
+  const keyword = primaryKeywordOf(postData.keyword);
   const nextBlocks = JSON.parse(JSON.stringify(Array.isArray(blocks) ? blocks : []));
   const patchPostData = {};
   const makeId = (prefix) => `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -109,17 +111,12 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       const base = keyword && !title.toLowerCase().includes(keyword.toLowerCase())
         ? `${keyword}: ${title}`
         : title;
-      let fixed = trimAtWordBoundary(base, 48);
-      if (fixed.length < 30) {
-        fixed = trimAtWordBoundary(`${fixed} | Store Guide`, 48);
-      }
-      if (ruleKey === "duplicate_meta_title") {
-        fixed = trimAtWordBoundary(`${fixed.replace(/\s*\|\s*2026$/i, "")} | 2026`, 48);
-      }
+      const fixed = selectArticleTitle({ title, keyword }) ||
+        trimAtWordBoundary(base, Math.max(48, Math.min(keyword.length, 70)));
       patchPostData.seoTitle = fixed;
       return {
         patchPostData,
-        message: `Updated SEO Meta Title (${fixed.length} chars — leaves room for store suffix).`,
+        message: `Updated SEO Meta Title (${fixed.length} chars).`,
       };
     }
 
@@ -264,50 +261,12 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
         keyword || trimAtWordBoundary(title.split(":")[0], 35) || "featured guide";
       if (!keyword) patchPostData.keyword = targetKw;
 
+      // A stale audit can flag a whole keyword list. Do not stuff the intro, H1 or description.
       const curSeoTitle = postData.seoTitle || title;
-      if (!curSeoTitle.toLowerCase().includes(targetKw.toLowerCase())) {
-        patchPostData.seoTitle = trimAtWordBoundary(`${targetKw} — ${curSeoTitle}`, 58);
-      }
-      const curDesc = postData.metaDescription || "";
-      if (!curDesc.toLowerCase().includes(targetKw.toLowerCase())) {
-        patchPostData.metaDescription = trimAtWordBoundary(
-          `${targetKw}: ${curDesc || title}`,
-          155
-        );
-      }
-      let updatedH1 = false;
-      const updated = nextBlocks.map((b) => {
-        if (
-          !updatedH1 &&
-          b.type === "heading" &&
-          String(b.level || "").toLowerCase() === "h1"
-        ) {
-          updatedH1 = true;
-          if (!String(b.text || "").toLowerCase().includes(targetKw.toLowerCase())) {
-            const newH1 = trimAtWordBoundary(`${targetKw}: ${b.text}`, 68);
-            return { ...b, text: newH1, html: newH1 };
-          }
-        }
-        return b;
-      });
-      const firstParaIdx = updated.findIndex((b) => b.type === "paragraph");
-      if (
-        firstParaIdx !== -1 &&
-        !String(updated[firstParaIdx].text || "").toLowerCase().includes(targetKw.toLowerCase())
-      ) {
-        const p = updated[firstParaIdx];
-        const introPrefix = `When planning around ${targetKw}, `;
-        updated[firstParaIdx] = {
-          ...p,
-          text: `${introPrefix}${p.text || ""}`,
-          html: p.html ? `${introPrefix}${p.html}` : undefined,
-        };
-      }
-      return {
-        patchPostData,
-        nextBlocks: updated,
-        message: `Placed focus keyword "${targetKw}" in Title, Meta, H1, and Intro.`,
-      };
+      const aligned = selectArticleTitle({ title, seoTitle: curSeoTitle, keyword: targetKw });
+      if (aligned && aligned !== curSeoTitle) patchPostData.seoTitle = aligned;
+      if (!Object.keys(patchPostData).length) return null;
+      return { patchPostData, message: "Aligned the title and focus keyword." };
     }
 
     case "page_internal_link":
@@ -360,7 +319,7 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
     }
 
     case "title_h1_consistency": {
-      const alignedSeo = trimAtWordBoundary(postData.seoTitle || title, 48);
+      const alignedSeo = selectArticleTitle({ title, keyword }) || trimAtWordBoundary(postData.seoTitle || title, 70);
       const alignedH1 = trimAtWordBoundary(title || postData.seoTitle, 66);
       patchPostData.seoTitle = alignedSeo;
       patchPostData.title = alignedH1;
@@ -604,19 +563,6 @@ export function applySeoQuickFix(ruleKey, postData = {}, blocks = []) {
       return {
         nextBlocks,
         message: "Added question-style H2 heading.",
-      };
-    }
-
-    case "fact_citation_density": {
-      const topic = keyword || title || "this category";
-      nextBlocks.push({
-        id: makeId("fact"),
-        type: "paragraph",
-        text: `2026 Evaluation Note: When reviewing ${topic}, benchmark core criteria across a 30 days evaluation window and verify concrete specifications before making a final decision.`,
-      });
-      return {
-        nextBlocks,
-        message: "Added concrete 2026 benchmark details for fact density.",
       };
     }
 

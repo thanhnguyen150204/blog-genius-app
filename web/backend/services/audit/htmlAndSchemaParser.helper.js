@@ -1,5 +1,10 @@
+import { normalizeInputUrl } from "../../../shared/auditInput.js";
+import { auditFetch, readAuditBody, scanTimeout } from "./auditFetch.js";
 import * as cheerio from "cheerio";
+import { buildFaqSchema } from "../../../shared/faq.js";
 import { compileBlocksForStorefront } from "./storefrontHtmlCompiler.helper.js";
+
+export { normalizeInputUrl };
 
 const BLOCKED_STATUS_CODES = new Set([401, 403, 429]);
 
@@ -16,36 +21,18 @@ const escapeHtml = (str = "") =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-export const normalizeInputUrl = (rawUrl) => {
-  if (!rawUrl || typeof rawUrl !== "string") return null;
-  let trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  if (!/^https?:\/\//i.test(trimmed)) {
-    trimmed = `https://${trimmed}`;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (!["http:", "https:"].includes(parsed.protocol)) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-};
-
-export const authenticateStorefrontPassword = async (origin, password, { timeoutMs = 10000 } = {}) => {
+export const authenticateStorefrontPassword = async (origin, password, { timeoutMs = 10000, signal } = {}) => {
   if (!origin || !password) return "";
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const body = new URLSearchParams({
       form_type: "storefront_password",
       utf8: "✓",
       password: String(password),
     });
-    const response = await fetch(`${origin.replace(/\/$/, "")}/password`, {
+    const response = await auditFetch(`${origin.replace(/\/$/, "")}/password`, {
       method: "POST",
       redirect: "manual",
-      signal: controller.signal,
+      signal: scanTimeout(signal, timeoutMs),
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         "User-Agent":
@@ -54,6 +41,7 @@ export const authenticateStorefrontPassword = async (origin, password, { timeout
       body: body.toString(),
     });
 
+    await response.body?.cancel();
     const getSetCookie =
       typeof response.headers?.getSetCookie === "function"
         ? response.headers.getSetCookie()
@@ -76,14 +64,12 @@ export const authenticateStorefrontPassword = async (origin, password, { timeout
     return pairs.join("; ");
   } catch {
     return "";
-  } finally {
-    clearTimeout(timer);
   }
 };
 
 export const fetchUrlWithRedirects = async (
   rawUrl,
-  { maxHops = 5, timeoutMs = 10000, cookieHeader = "" } = {}
+  { maxHops = 5, timeoutMs = 10000, cookieHeader = "", signal: parent } = {}
 ) => {
   const startUrl = normalizeInputUrl(rawUrl);
   if (!startUrl) {
@@ -93,37 +79,24 @@ export const fetchUrlWithRedirects = async (
   let currentUrl = startUrl;
   const redirectChain = [];
   const visited = new Set([currentUrl]);
+  const signal = scanTimeout(parent, timeoutMs);
 
   for (let hop = 0; hop <= maxHops; hop++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    let response;
-    try {
-      const headers = {
-        "User-Agent":
-          "Mozilla/5.0 (compatible; BlogGeniusAuditBot/1.0; +https://blog-genius.local)",
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      };
-      if (cookieHeader) {
-        headers.Cookie = cookieHeader;
-      }
-      response = await fetch(currentUrl, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers,
-      });
-    } finally {
-      clearTimeout(timer);
+    const headers = {
+      "User-Agent": "BlogGeniusAuditBot/1.0",
+      Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+    };
+    if (cookieHeader && new URL(currentUrl).origin === new URL(startUrl).origin) {
+      headers.Cookie = cookieHeader;
     }
-
+    const response = await auditFetch(currentUrl, { redirect: "manual", signal, headers });
     const status = response.status;
     const location = response.headers.get("location");
 
     if (status >= 300 && status < 400 && location) {
-      const nextUrl = new URL(location, currentUrl).toString();
+      await response.body?.cancel();
+      const nextUrl = normalizeInputUrl(new URL(location, currentUrl).href);
+      if (!nextUrl) throw new Error("Invalid redirect");
       redirectChain.push({ from: currentUrl, to: nextUrl, status });
       if (visited.has(nextUrl)) {
         return {
@@ -149,14 +122,17 @@ export const fetchUrlWithRedirects = async (
       lastModified: response.headers.get("last-modified") || null,
     };
 
-    const html = await response.text();
+    const html = (await readAuditBody(response, 6 * 1024 * 1024)).toString("utf8");
     const lowerHtml = html.slice(0, 4000).toLowerCase();
     const isPasswordPage =
-      currentUrl.includes("/password") ||
+      new URL(currentUrl).pathname === "/password" ||
       lowerHtml.includes('id="login_form"') ||
       lowerHtml.includes("storefront-password") ||
       lowerHtml.includes("enter store using password");
     const isCaptchaChallenge =
+      response.headers.get("cf-mitigated") === "challenge" ||
+      /<title[^>]*>\s*(just a moment|verify you are human)\b/i.test(lowerHtml) ||
+      (status === 200 && /<title[^>]*>\s*access denied\b/i.test(lowerHtml)) ||
       (BLOCKED_STATUS_CODES.has(status) || status === 503) &&
       (lowerHtml.includes("cf-browser-verification") ||
         lowerHtml.includes("just a moment") ||
@@ -336,7 +312,7 @@ export const compileDraftToHtml = ({
       payload,
       null,
       2
-    )}\n</script>`;
+    ).replace(/</g, "\\u003c")}\n</script>`;
 
   if (postData.enableArticleSchema !== false) {
     scripts.push(wrapSchemaScript(articleJsonLd));
@@ -391,24 +367,13 @@ export const compileDraftToHtml = ({
     );
   }
 
-  if (faqItems.length > 0) {
-    const faqJsonLd = {
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      mainEntity: faqItems.map((it) => ({
-        "@type": "Question",
-        name: it.question,
-        acceptedAnswer: {
-          "@type": "Answer",
-          text: it.answer,
-        },
-      })),
-    };
-    scripts.push(wrapSchemaScript(faqJsonLd));
-  }
+  const faqSchema = buildFaqSchema(faqItems);
+  if (faqSchema) scripts.push(wrapSchemaScript(faqSchema));
 
   const rawBodyHtml =
-    compiledFromBlocks || postData.bodyHtml || postData.content || "";
+    Array.isArray(blocks) && blocks.length > 0
+      ? compiledFromBlocks
+      : postData.bodyHtml || postData.content || "";
   const cleanBodyHtml = rawBodyHtml
     .replace(/<!--\s*bloggenius-schema-start\s*-->[\s\S]*?<!--\s*bloggenius-schema-end\s*-->/gi, "")
     .trim();
@@ -421,7 +386,7 @@ export const compileDraftToHtml = ({
   const featuredImageAuditHtml =
     postData.featuredImage &&
     !cleanBodyHtml.includes(String(postData.featuredImage))
-      ? `<img src="${escapeHtml(postData.featuredImage)}" alt="${escapeHtml(
+      ? `<img data-draft-cover src="${escapeHtml(postData.featuredImage)}" alt="${escapeHtml(
           postData.imageAlt || ""
         )}" />`
       : "";
@@ -454,7 +419,7 @@ export const compileDraftToHtml = ({
     postData.featuredImage || postData.enableOgTags
       ? `<meta property="og:title" content="${escapeHtml(title)}" />
   <meta property="og:description" content="${escapeHtml(metaDesc)}" />
-  <meta property="og:image" content="${escapeHtml(postData.featuredImage || `https://${cleanHost}/cdn/shop/files/default-og.png`)}" />
+  ${postData.featuredImage ? `<meta property="og:image" content="${escapeHtml(postData.featuredImage)}" />` : ""}
   <meta property="og:url" content="${escapeHtml(syntheticUrl)}" />
   <meta name="twitter:card" content="summary_large_image" />`
       : ""
@@ -471,18 +436,14 @@ export const compileDraftToHtml = ({
             : `<div class="author" rel="author">${escapeHtml(rawAuthorName)}</div>`
           : ""
       }
-      ${
-        postData.hasAnswerBlock && !bodyHtml.includes("tp-answer-block")
-          ? `<div class="tp-answer-block"><p><strong>Summary:</strong> Direct summary answer block.</p></div>`
-          : ""
-      }
+      ${articleTitle && !/<h1\b/i.test(cleanBodyHtml) ? `<h1>${escapeHtml(articleTitle)}</h1>` : ""}
       ${bodyHtml}
     </article>
   </main>
 </body>
 </html>`;
 
-  return { html, syntheticUrl, articleBodyWithSchemas, schemaBlock };
+  return { html, syntheticUrl, articleBodyWithSchemas, schemaBlock, hasFaqSchema: Boolean(faqSchema) };
 };
 
 const flattenJsonLdNodes = (parsed) => {
@@ -509,6 +470,90 @@ const getNodeTypes = (node) => {
   if (!raw) return [];
   return (Array.isArray(raw) ? raw : [raw]).map((t) => String(t).toLowerCase());
 };
+
+// Work on the original DOM so the audit can still inspect all theme headings.
+function findContentHeadings($, headings, pageTitle) {
+  if (!headings.length) return new Set();
+  const main = 'main, [role="main"]';
+  const article = 'article, [role="article"], [itemprop~="articleBody" i]';
+  const excluded = new Set($([
+    "nav", "aside", "footer", "dialog", "template", "noscript", "[hidden]", "[inert]",
+    '[aria-hidden="true"]', '[aria-modal="true"]', '[role="navigation"]', '[role="banner"]',
+    '[role="contentinfo"]', '[role="complementary"]', '[role="dialog"]', '[role="menu"]',
+    '[role="search"]', '[role="alertdialog"]',
+  ].join(",")).get());
+  const widget = /(?:^|[\s_-])(?:drawer|modal|popup|newsletter|sidebar|breadcrumb[s]?|localization|cookie-banner|site-header|site-footer|related-(?:posts|articles|products)|product-recommendations|share-buttons|comments)(?:[\s_-]|$)/i;
+  // Document order guarantees that a wrapper is checked before its descendants.
+  $("body *").each((_, node) => {
+    const { id = "", class: className = "", style = "" } = node.attribs;
+    if (excluded.has(node.parent) ||
+        (!/^h[1-6]$/.test(node.tagName) && widget.test(`${node.tagName} ${id} ${className}`)) ||
+        /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(style)) {
+      excluded.add(node);
+    }
+  });
+
+  const visible = headings.filter((el) => !excluded.has(el));
+  if (!visible.length) return new Set();
+  const ancestors = new Set();
+  for (const el of visible) {
+    for (let node = el.parent; node?.tagName && !ancestors.has(node); node = node.parent) {
+      ancestors.add(node);
+    }
+  }
+  const prose = new Map();
+  // Give paragraphs more weight than lists of links, irrespective of wrapper names.
+  $("p, blockquote, pre, td, li").each((_, el) => {
+    if (excluded.has(el) || $(el).find("p, blockquote, pre, td, li").length) return;
+    const text = $(el).text().trim();
+    const length = text.length - $(el).find("a").text().trim().length;
+    if (length <= 0) return;
+    const weight = Math.min(length, 500);
+    for (let parent = el.parent; parent?.tagName; parent = parent.parent) {
+      prose.set(parent, (prose.get(parent) || 0) + weight);
+    }
+  });
+
+  const contains = (parent, el) => parent === el || $.contains(parent, el);
+  const weight = (el) => prose.get(el) || 0;
+  const strongest = (nodes) => nodes.reduce((best, el) =>
+    !best || weight(el) > weight(best) ? el : best, null);
+  const candidates = (selector) => $(selector).get().filter((node) => ancestors.has(node));
+  const landmark = strongest(candidates(main));
+  const scope = landmark || $("body")[0];
+  const articles = candidates(article).filter((node) => contains(scope, node));
+  const primary = strongest(articles);
+  let root = scope;
+  if (primary && (weight(primary) > weight(scope) / 2 ||
+      (!weight(scope) && articles.length === 1))) {
+    root = primary;
+  } else if (!landmark && weight(scope)) {
+    // Classless pages: follow the dominant prose branch, keeping sibling sections together.
+    for (let node = scope; node;) {
+      node = $(node).children().get().find((child) => weight(child) >= weight(scope) * 0.7);
+      if (ancestors.has(node)) root = node;
+    }
+  }
+
+  const content = new Set(visible.filter((el) => {
+    if (!contains(root, el)) return false;
+    const header = $(el).closest("header");
+    return !header.length || header.closest(article).length > 0 || header.closest(main).length > 0;
+  }));
+  // Many themes put the post title in a sibling header above the rich text.
+  if (content.size && ![...content].some((el) => el.tagName === "h1")) {
+    const title = pageTitle.toLowerCase();
+    const preceding = visible.slice(0, visible.findIndex((el) => content.has(el)));
+    const h1 = preceding.reverse().find((el) => {
+      if (el.tagName !== "h1") return false;
+      const text = $(el).text().trim().toLowerCase();
+      return (contains(scope, el) && (landmark || !$(el).closest("header").length)) ||
+        (text && title.startsWith(text));
+    });
+    if (h1) content.add(h1);
+  }
+  return content;
+}
 
 export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
   const $ = cheerio.load(html || "");
@@ -584,6 +629,9 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     .find("script, style, noscript, nav, header, footer, aside")
     .remove();
 
+  // Preserve word boundaries between adjacent block elements in minified HTML.
+  contentContainer.find("br").replaceWith(" ");
+  contentContainer.find("p, div, li, h1, h2, h3, h4, h5, h6, td, th, section").append(" ");
   const mainText = contentContainer.text().replace(/\s+/g, " ").trim();
   const wordCount = mainText ? mainText.split(/\s+/).filter(Boolean).length : 0;
 
@@ -613,6 +661,7 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
   };
 
   const headingElements = $("h1, h2, h3, h4, h5, h6").get();
+  const contentHeadings = findContentHeadings($, headingElements, titles[0] || "");
   const headings = [];
   let prevLevel = 0;
   let seenH1 = false;
@@ -623,14 +672,12 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     const className = ($(el).attr("class") || "").trim();
     const id = ($(el).attr("id") || "").trim();
     const parentSelector = resolveParentSelector(el);
-    const location =
-      $(el).closest("article, .article-template__content, .rte").length > 0
-        ? "article"
-        : "theme";
+    const location = contentHeadings.has(el) ? "article" : "theme";
     if (level === 1) seenH1 = true;
     const beforeH1 = !seenH1 && level > 1;
     const isSequence = prevLevel === 0 || level <= prevLevel + 1;
     headings.push({
+      sourceIndex: headings.length,
       tagName,
       level,
       text,
@@ -707,6 +754,7 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
       alt: alt === undefined ? null : alt.trim(),
       hasAltAttr,
       isDecorative,
+      draftCover: $(el).is("[data-draft-cover]"),
       width,
       height,
       className,
@@ -894,8 +942,10 @@ export const extractPageSignals = (html, { finalUrl, headers = {} } = {}) => {
     mainText.match(
       /\b\d+(?:[.,]\d+)?%|\b20[12]\d\b|\$\d+|\d+(?:[.,]\d+)?\s?(?:₫|vnđ|vnd|triệu|nghìn|kg|g|mg|ml|l|cm|mm|km|ms|hours|days|minutes|giờ|ngày|phút|tuần|tháng|năm|°c|spf)\b/gi
     ) || [];
+  // Sharing links navigate to social networks. They are not editorial sources.
   const articleOutboundCitations = contentContainer
     .find("a[href]")
+    .not(".spb-social-btn, [data-share-platform], .type_social_share a")
     .get()
     .filter((el) => {
       try {

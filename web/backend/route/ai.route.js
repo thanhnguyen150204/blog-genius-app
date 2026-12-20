@@ -9,16 +9,8 @@ import {
   detectArticleLanguage,
 } from "../services/geoFixAi.service.js";
 import { getAiUsageSummary } from "../services/aiUsage.service.js";
-import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
+import { withAiShopContext } from "../middleware/shopifyAuth.middleware.js";
 const router = Router();
-
-router.get("/usage", optionalShopifySession, (req, res) => {
-  const shopDomain = req.shopDomain || process.env.DEV_SHOP_DOMAIN || "default";
-  res.status(200).json({
-    success: true,
-    usage: getAiUsageSummary(shopDomain),
-  });
-});
 
 router.post("/validate-key", async (req, res, next) => {
   try {
@@ -36,6 +28,17 @@ router.post("/validate-key", async (req, res, next) => {
       success: true,
       ...result,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.use(withAiShopContext);
+
+router.get("/usage", async (req, res, next) => {
+  try {
+    const usage = await getAiUsageSummary(req.shopDomain);
+    res.set("Cache-Control", "private, no-store").json({ success: true, usage });
   } catch (error) {
     next(error);
   }
@@ -109,6 +112,7 @@ router.post("/generate-outline", async (req, res, next) => {
 const buildArticleResponse = (result) => ({
   success: true,
   blocks: result.blocks,
+  normalizedOutline: result.normalizedOutline,
   totalSections: result.totalSections,
   autoMetaDescription: result.autoMetaDescription || "",
   featuredImage: result.featuredImage,
@@ -125,10 +129,10 @@ router.post("/generate-article", async (req, res, next) => {
       error: "Brief with primary keyword is required.",
     });
   }
-  if (!outline || !Array.isArray(outline) || outline.length === 0) {
+  if (outline != null && !Array.isArray(outline)) {
     return res.status(400).json({
       success: false,
-      error: "Non-empty outline array is required for section chaining.",
+      error: "Outline must be an array when supplied.",
     });
   }
 

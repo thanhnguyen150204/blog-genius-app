@@ -13,6 +13,10 @@ import {
 } from "@shopify/polaris";
 import { LanguageTranslateIcon, RefreshIcon, MagicIcon } from "@shopify/polaris-icons";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { AuditScoreGauge } from "../../audit/AuditScoreGauge";
+import { GeoCriteriaSummary } from "../../audit/GeoCriteriaSummary";
+import { findGeoComparison } from "../../../../../shared/geoComparison.js";
+import { primaryKeywordOf } from "../../../../../shared/articleKeywords.js";
 import { AuditChecklistView } from "../../audit/AuditChecklistView";
 import { InlineSeoFixForm } from "../../audit/InlineSeoFixForm";
 import {
@@ -22,55 +26,20 @@ import {
 } from "../../../utils/seoQuickFixer";
 import { SkeletonBox, SkeletonCircle, SkeletonPill } from "../../common/Skeleton";
 import { useI18n } from "../../../i18n/I18nContext";
+import { getBlockedScanMessage } from "../../../utils/auditMessageI18n";
+import { getEditorFaqSchema } from "../../../utils/faq";
+import { SidebarLanguageBar } from "./SidebarLanguageBar";
 
 const ScoreGaugeCard = ({
   title,
   shortLabel,
   score = 0,
+  rank,
   issueCount = 0,
   active = false,
   onClick,
 }) => {
-  const radius = 40;
-  const strokeWidth = 9;
-  const circumference = 2 * Math.PI * radius;
-  const arcLength = (270 / 360) * circumference;
-  const safeScore = Math.max(0, Math.min(100, Number(score) || 0));
-  const [displayScore, setDisplayScore] = useState(0);
-  const currentScoreRef = useRef(0);
-
-  useEffect(() => {
-    const startVal = currentScoreRef.current;
-    const endVal = safeScore;
-    if (startVal === endVal) return;
-
-    const duration = 850;
-    const startTime = performance.now();
-    let frameId;
-
-    const animate = (now) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const nextVal = Math.round(startVal + (endVal - startVal) * eased);
-
-      currentScoreRef.current = nextVal;
-      setDisplayScore(nextVal);
-
-      if (progress < 1) {
-        frameId = requestAnimationFrame(animate);
-      }
-    };
-
-    frameId = requestAnimationFrame(animate);
-    return () => {
-      if (frameId) cancelAnimationFrame(frameId);
-    };
-  }, [safeScore]);
-
-  const progressOffset = arcLength - (displayScore / 100) * arcLength;
-  const color = displayScore >= 80 ? "#16a34a" : displayScore >= 50 ? "#f59e0b" : "#ef4444";
-
+  const { t } = useI18n();
   return (
     <button
       type="button"
@@ -86,7 +55,6 @@ const ScoreGaugeCard = ({
         flexDirection: "column",
         alignItems: "center",
         cursor: "pointer",
-        outline: "none",
         transition: "border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease",
         boxShadow: active ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
       }}
@@ -95,74 +63,7 @@ const ScoreGaugeCard = ({
         {title}
       </Text>
 
-      <div style={{ position: "relative", width: "96px", height: "90px" }}>
-        <svg
-          width="96"
-          height="90"
-          viewBox="0 0 100 100"
-          style={{ transform: "rotate(135deg)", overflow: "visible" }}
-        >
-          <circle
-            cx="50"
-            cy="50"
-            r={radius}
-            fill="transparent"
-            stroke="#e4e4e7"
-            strokeWidth={strokeWidth}
-            strokeDasharray={`${arcLength} ${circumference}`}
-            strokeLinecap="round"
-          />
-          <circle
-            cx="50"
-            cy="50"
-            r={radius}
-            fill="transparent"
-            stroke={color}
-            strokeWidth={strokeWidth}
-            strokeDasharray={`${arcLength} ${circumference}`}
-            strokeDashoffset={progressOffset}
-            strokeLinecap="round"
-            style={{
-              transition: "stroke 0.25s ease",
-            }}
-          />
-        </svg>
-
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            pointerEvents: "none",
-            paddingTop: "4px",
-          }}
-        >
-          <span
-            style={{
-              fontSize: "10.5px",
-              fontWeight: 600,
-              color: "#71717a",
-              marginBottom: "1px",
-            }}
-          >
-            {shortLabel}
-          </span>
-          <span
-            style={{
-              fontSize: "22px",
-              fontWeight: 800,
-              color: "#18181b",
-              lineHeight: "1",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {displayScore}
-          </span>
-        </div>
-      </div>
+      <AuditScoreGauge label={shortLabel} score={score} rank={rank} />
 
       <Text
         as="span"
@@ -171,8 +72,8 @@ const ScoreGaugeCard = ({
         tone={issueCount > 0 ? "critical" : "success"}
       >
         {issueCount > 0
-          ? `${issueCount} ${issueCount === 1 ? "issue" : "issues"}`
-          : "All passed"}
+          ? `${issueCount} ${t(issueCount === 1 ? "seoPanel.issue" : "seoPanel.issues")}`
+          : t("seoPanel.noIssues")}
       </Text>
     </button>
   );
@@ -196,15 +97,25 @@ export function ScratchSidebarSeo({
   const [storefrontPasswordInput, setStorefrontPasswordInput] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
   const [scanNotice, setScanNotice] = useState(null);
-  const [customScanUrl, setCustomScanUrl] = useState(postData.liveUrl || "");
+  const isPublished = postData.status?.toLowerCase() === "published";
+  const liveUrl = isPublished ? postData.liveUrl || "" : "";
+  const [customScanUrl, setCustomScanUrl] = useState(liveUrl);
   const [showLiveUrlInput, setShowLiveUrlInput] = useState(false);
-  const [serverAudit, setServerAudit] = useState(() => postData?.lastAudit || null);
+  const savedAudit = isPublished || postData.lastAudit?.mode === "draft" ? postData.lastAudit : null;
+  const [serverAudit, setServerAudit] = useState(savedAudit);
+  const autoScannedId = useRef(null);
 
   useEffect(() => {
-    setServerAudit(postData?.lastAudit || null);
-    setCustomScanUrl(postData?.liveUrl || "");
+    setServerAudit(savedAudit);
+  }, [savedAudit]);
+
+  useEffect(() => {
+    setCustomScanUrl(liveUrl);
+    setShowLiveUrlInput(false);
     setRecentlyFixedKeys([]);
-  }, [postData?.id]);
+  }, [postData.id, liveUrl, isPublished]);
+
+  const faqSchema = useMemo(() => getEditorFaqSchema(blocks), [blocks]);
 
   // Real-time local preview before/between server scans
   const localPreview = useMemo(() => {
@@ -214,7 +125,8 @@ export function ScratchSidebarSeo({
     const metaDescLength = metaDesc.trim().length;
     const hasImage = Boolean(postData.featuredImage);
     const hasImageAlt = Boolean(postData.imageAlt?.trim());
-    const hasKeyword = Boolean(postData.keyword?.trim());
+    const focusKeyword = primaryKeywordOf(postData.keyword);
+    const hasKeyword = Boolean(focusKeyword);
     const hasHandle = Boolean(postData.handle?.trim());
     const hasH1 =
       blocks.some((b) => b.type === "heading" && b.level === "h1") ||
@@ -260,14 +172,7 @@ export function ScratchSidebarSeo({
     const hasAnswerBlock =
       blocks.some((b) => b.type === "answer-block") ||
       Boolean(postData.hasAnswerBlock);
-    const hasFaq =
-      blocks.some(
-        (b) =>
-          (b.type === "faq" && (b.question || b.questionHtml) && (b.answer || b.answerHtml)) ||
-          (b.type === "faq-accordion" &&
-            Array.isArray(b.items) &&
-            b.items.some((it) => (it?.question || it?.questionHtml) && (it?.answer || it?.answerHtml)))
-      );
+    const hasFaq = Boolean(faqSchema);
     const hasTableOrList = blocks.some(
       (b) => b.type === "table" || b.type === "list"
     );
@@ -300,13 +205,7 @@ export function ScratchSidebarSeo({
           postData.author.trim().toLowerCase()
         )
     );
-    const isComparisonPost =
-      /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
-        `${title} ${postData.keyword || ""}`
-      ) ||
-      /(so\s+sánh|tốt\s+nhất|đánh\s+giá|nên\s+chọn|top\s+\d+)/i.test(
-        `${title} ${postData.keyword || ""}`
-      );
+    const comparisonMatch = findGeoComparison({ title, h1: postData.title, keyword: focusKeyword });
     const hasProductCta = blocks.some((b) => {
       const txt = `${b.text || ""} ${b.html || ""} ${b.url || ""}`;
       return (
@@ -437,7 +336,7 @@ export function ScratchSidebarSeo({
         lostScore: 4,
         passed: hasKeyword,
         message: hasKeyword
-          ? `Topic focus: "${postData.keyword}"`
+          ? `Topic focus: "${focusKeyword}"`
           : "Set focus topic / keyword",
         hint: "Focus on natural reader phrasing without repetitive keyword stuffing.",
       },
@@ -590,7 +489,7 @@ export function ScratchSidebarSeo({
         message: hasQuestionHeading ? "Question-style H2/H3 heading present" : "Optional: No question-based subheadings",
         hint: "AEO formatting practice (not officially confirmed by Google).",
       },
-      ...(isComparisonPost
+      ...(comparisonMatch
         ? [
             {
               key: "comparison_transparency",
@@ -623,6 +522,7 @@ export function ScratchSidebarSeo({
       },
       geo: {
         score: geoScore,
+        comparisonMatch,
         checklist: {
           common: geoItems.filter((i) => !i.passed && i.bucket === "common"),
           other: geoItems.filter((i) => !i.passed && i.bucket === "other"),
@@ -630,7 +530,7 @@ export function ScratchSidebarSeo({
         },
       },
     };
-  }, [postData, blocks]);
+  }, [postData, blocks, faqSchema]);
 
   const activeAudit = serverAudit || localPreview;
   const seoChecklist = activeAudit.seo.checklist;
@@ -742,37 +642,10 @@ export function ScratchSidebarSeo({
               },
             ],
           };
-        case "faqSchema": {
-          const faqBlocks = (blocks || []).filter(
-            (b) => b?.type === "faq" || b?.type === "faq-accordion"
-          );
-          const faqPairs = faqBlocks.flatMap((b) =>
-            Array.isArray(b.items) && b.items.length > 0
-              ? b.items
-              : b.question || b.answer
-              ? [{ question: b.question || "", answer: b.answer || "" }]
-              : []
-          );
-          if (faqPairs.length === 0) return null;
-          return {
-            dataType: "array",
-            tagType: "schemaJson",
-            value: [
-              {
-                "@context": "https://schema.org",
-                "@type": "FAQPage",
-                mainEntity: faqPairs.slice(0, 6).map((it) => ({
-                  "@type": "Question",
-                  name: String(it.question || "").replace(/<[^>]+>/g, "").trim(),
-                  acceptedAnswer: {
-                    "@type": "Answer",
-                    text: String(it.answer || "").replace(/<[^>]+>/g, "").trim(),
-                  },
-                })),
-              },
-            ],
-          };
-        }
+        case "faqSchema":
+          return faqSchema
+            ? { dataType: "array", tagType: "schemaJson", value: [faqSchema] }
+            : null;
         default:
           return null;
       }
@@ -795,7 +668,7 @@ export function ScratchSidebarSeo({
       other: (rawChecklist?.other || []).map(enrichItem),
       good: (rawChecklist?.good || []).map(enrichItem),
     };
-  }, [rawChecklist, recentlyFixedKeys, postData, blocks]);
+  }, [rawChecklist, recentlyFixedKeys, postData, faqSchema]);
 
   const handleRunScan = useCallback(
     async ({
@@ -809,15 +682,16 @@ export function ScratchSidebarSeo({
       try {
         const effectivePostData = overridePostData || postData;
         const effectiveBlocks = overrideBlocks || blocks;
-        const targetUrl = preferDraft ? "" : customScanUrl.trim();
+        const published = effectivePostData.status?.toLowerCase() === "published";
+        const targetUrl = published && !preferDraft ? customScanUrl.trim() : "";
         const response = await fetch("/api/audit/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             url: targetUrl || undefined,
-            postData: effectivePostData,
+            postData: { ...effectivePostData, lastAudit: undefined, liveUrl: targetUrl || undefined },
             blocks: effectiveBlocks,
-            focusKeyword: effectivePostData.keyword || "",
+            focusKeyword: primaryKeywordOf(effectivePostData.keyword),
             blogId: effectivePostData.id || null,
             shopifyArticleId: effectivePostData.shopifyArticleId || null,
             pageType: effectivePostData.pageType || "blog",
@@ -844,10 +718,11 @@ export function ScratchSidebarSeo({
           );
         }
         if (data.blocked) {
-          setScanError(
-            data.blockReason || "Target URL is blocked or password-protected."
-          );
+          setScanError(getBlockedScanMessage(data, t));
           return;
+        }
+        if (!data.success || !data.seo?.checklist || !data.geo?.checklist) {
+          throw new Error(data.message || t("seoPanel.scanFailed"));
         }
 
         setServerAudit(data);
@@ -858,7 +733,7 @@ export function ScratchSidebarSeo({
           geoScore: data.geo?.score,
           lastAudit: data,
           lastAuditedAt: data.scannedAt || new Date().toISOString(),
-          ...(targetUrl ? { liveUrl: targetUrl } : {}),
+          ...(data.mode === "url" && targetUrl ? { liveUrl: targetUrl } : {}),
         };
         if (onAuditPersisted) {
           onAuditPersisted(auditPatch);
@@ -874,8 +749,16 @@ export function ScratchSidebarSeo({
         setIsScanning(false);
       }
     },
-    [customScanUrl, postData, blocks, onAuditPersisted, onUpdatePostData]
+    [customScanUrl, postData, blocks, onAuditPersisted, onUpdatePostData, t]
   );
+
+  // Creation normally returns a completed draft audit. Retry only if it was missing.
+  useEffect(() => {
+    if (isPublished || !postData.isAiGenerated || !blocks.length || savedAudit?.success ||
+        autoScannedId.current === postData.id) return;
+    autoScannedId.current = postData.id;
+    handleRunScan({ preferDraft: true });
+  }, [postData.id, postData.isAiGenerated, isPublished, blocks.length, savedAudit, handleRunScan]);
 
   const syncFixToBackend = useCallback(
     async ({
@@ -1182,56 +1065,44 @@ export function ScratchSidebarSeo({
         }}
       >
         <BlockStack gap="400">
-          <Card padding="300">
-            <InlineStack gap="200" blockAlign="center" wrap={false}>
-              <div style={{ flex: 1 }}>
-                <Select
-                  label="Language"
-                  labelHidden
-                  options={languageOptions}
-                  value={postData.language || "en"}
-                  onChange={(val) => onUpdatePostData?.({ language: val })}
-                />
-              </div>
-
-              <Button icon={LanguageTranslateIcon}>Translate</Button>
-            </InlineStack>
-          </Card>
+          <SidebarLanguageBar
+            value={postData.language || "en"}
+            onChange={(val) => onUpdatePostData?.({ language: val, languageManuallySet: true })}
+            disableWrapper
+          />
 
           <BlockStack gap="300">
             <InlineStack align="space-between" blockAlign="center">
               <Text variant="headingMd" as="h5">
                 {t("seoPanel.title")}
               </Text>
-              <Button
-                variant="plain"
-                size="slim"
-                onClick={() => setShowLiveUrlInput((v) => !v)}
-                ariaExpanded={showLiveUrlInput}
-                ariaControls="seo-live-url-collapsible"
-              >
-                {showLiveUrlInput ? "Hide URL" : "Live URL"}
-              </Button>
+              {isPublished && (
+                <Button
+                  variant="plain"
+                  size="slim"
+                  onClick={() => setShowLiveUrlInput((v) => !v)}
+                  ariaExpanded={showLiveUrlInput}
+                  ariaControls="seo-live-url-collapsible"
+                >
+                  {t(showLiveUrlInput ? "seoPanel.hideUrl" : "seoPanel.liveUrl")}
+                </Button>
+              )}
             </InlineStack>
 
             <Collapsible
-              open={showLiveUrlInput}
+              open={isPublished && showLiveUrlInput}
               id="seo-live-url-collapsible"
               transition={{ duration: "200ms", timingFunction: "ease-in-out" }}
             >
               <Card padding="300">
                 <TextField
-                  label="Live URL to scan (optional)"
+                  label={t("seoPanel.liveUrl")}
                   labelHidden
                   placeholder="https://your-store.com/blogs/news/..."
                   value={customScanUrl}
                   onChange={setCustomScanUrl}
                   autoComplete="off"
-                  helpText={
-                    customScanUrl.trim()
-                      ? "Scans live URL + robots.txt + llms.txt"
-                      : "Leave blank to scan current editor draft"
-                  }
+                  helpText={t("seoPanel.liveHelp")}
                 />
               </Card>
             </Collapsible>
@@ -1320,6 +1191,7 @@ export function ScratchSidebarSeo({
                       title="Google Search"
                       shortLabel="SEO"
                       score={activeAudit.seo.score}
+                      rank={activeAudit.seo.rank}
                       issueCount={seoIssueCount}
                       active={activeTab === "seo"}
                       onClick={() => setActiveTab("seo")}
@@ -1328,6 +1200,7 @@ export function ScratchSidebarSeo({
                       title="AI Search"
                       shortLabel="GEO"
                       score={activeAudit.geo.score}
+                      rank={activeAudit.geo.rank}
                       issueCount={geoIssueCount}
                       active={activeTab === "geo"}
                       onClick={() => setActiveTab("geo")}
@@ -1336,16 +1209,20 @@ export function ScratchSidebarSeo({
                 )}
 
                 <Text as="p" variant="bodyXs" tone="subdued" alignment="center">
-                  {t("seoPanel.disclaimer")}
+                  {!serverAudit ? t("seoPanel.localPreview")
+                    : serverAudit.mode === "draft" ? t("seoPanel.draftAudit")
+                    : t("seoPanel.disclaimer")}
                 </Text>
 
                 <Button
                   fullWidth
                   icon={RefreshIcon}
                   loading={isScanning}
-                  onClick={handleRunScan}
+                  onClick={() => handleRunScan()}
                 >
-                {isScanning ? t("seoPanel.scanning") : t("seoPanel.rescan")}
+                  {isScanning ? t("seoPanel.scanning")
+                    : !isPublished ? t("seoPanel.scanDraft")
+                    : customScanUrl.trim() ? t("seoPanel.scanLive") : t("seoPanel.scanCanvas")}
                 </Button>
               </BlockStack>
             </Card>
@@ -1434,6 +1311,9 @@ export function ScratchSidebarSeo({
                 )}
               </InlineStack>
 
+              {activeTab === "geo" && (
+                <GeoCriteriaSummary result={activeAudit} preview={!serverAudit} />
+              )}
               <AuditChecklistView
                 key={activeTab}
                 checklist={currentChecklist}

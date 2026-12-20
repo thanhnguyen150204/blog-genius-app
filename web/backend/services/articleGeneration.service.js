@@ -1,22 +1,17 @@
+import { randomUUID } from "node:crypto";
 import * as cheerio from "cheerio";
 import {
   SECTION_SYSTEM_INSTRUCTION,
-  GENERATE_SECTION_CACHE_CONTEXT,
+  SHARED_ARTICLE_PREFIX,
+  ARTICLE_REVIEW_INSTRUCTION,
   GENERATE_SECTION_PROMPT,
 } from "../../graphql/constants/prompts/sectionPrompts.js";
 import {
-  resolveGeminiModels,
-  resolvePrimaryProviderOrder,
   generateAiContent,
-  generateGeminiContent,
-  tryCreateGeminiContextCache,
-  deleteGeminiContextCache,
   logAiModelUsed,
 } from "./geminiClient.service.js";
-import {
-  normalizeOutlineSections,
-  isFaqHeadingTitle,
-} from "./outline.service.js";
+import { generateOutlineService, normalizeOutlineSections } from "./outline.service.js";
+import { findArticleSources, matchFinalQuotes, selectArticleQuotes, sourceContext } from "./articleSources.service.js";
 import { generateFeaturedImageService } from "./imageGeneration.service.js";
 
 const GENERIC_ANCHOR_TEXTS = new Set([
@@ -32,11 +27,14 @@ const GENERIC_ANCHOR_TEXTS = new Set([
   "bấm vào đây",
 ]);
 
-function sanitizeSectionHtml(rawText = "") {
+function sanitizeSectionHtml(rawText = "", isFaq = false) {
+  const repeatedHeading = isFaq
+    ? /^\s*<h[12][^>]*>[\s\S]*?<\/h[12]>\s*/i
+    : /^\s*<h[1-4][^>]*>[\s\S]*?<\/h[1-4]>\s*/i;
   return String(rawText || "")
     .replace(/^```(?:html)?\s*/i, "")
     .replace(/```\s*$/g, "")
-    .replace(/^\s*<h[1-4][^>]*>[\s\S]*?<\/h[1-4]>\s*/i, "")
+    .replace(repeatedHeading, "")
     .trim();
 }
 
@@ -143,8 +141,8 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
       description:
         String(brief.answerBlockFocus || brief.geo_blueprint?.answer_block_focus || "").trim() ||
         (isVi
-          ? "Mở bài trực diện với khối Answer Block 40–60 từ giải đáp nhanh ý định tìm kiếm chính."
-          : "Opening 40–60 word Direct Answer Block addressing the primary search intent."),
+          ? "Mở bài khoảng 100 từ, trả lời trực tiếp ý định tìm kiếm chính."
+          : "Open with about 100 words answering the main search intent."),
       isIntro: true,
       isFaqSection: false,
       faqQuestions: [],
@@ -152,32 +150,22 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
   ];
 
   let insideFaq = false;
-  for (let i = 0; i < normalizedOutline.length; i++) {
-    const sec = normalizedOutline[i];
+  for (const sec of normalizedOutline) {
     if (sec.level === "h2") {
-      let childCount = 0;
-      let questionChildCount = 0;
-      for (let j = i + 1; j < normalizedOutline.length; j++) {
-        if (normalizedOutline[j].level !== "h3") break;
-        childCount++;
-        if (String(normalizedOutline[j].title || "").trim().endsWith("?")) {
-          questionChildCount++;
-        }
-      }
-      const hasQuestionChildren = childCount >= 2 && questionChildCount / childCount >= 0.7;
-      const isFaq = Boolean(sec.isFaqSection || isFaqHeadingTitle(sec.title) || hasQuestionChildren);
-      insideFaq = isFaq;
+      insideFaq = Boolean(sec.isFaqSection);
+      if (insideFaq && brief.includeFaq === false) continue;
       plan.push({
         id: sec.id,
         level: "h2",
         title: sec.title,
         description: sec.description || "",
         isIntro: false,
-        isFaqSection: isFaq,
+        isFaqSection: insideFaq,
         faqQuestions: [],
       });
     } else if (sec.level === "h3") {
       if (insideFaq || sec.isFaqQuestion) {
+        if (brief.includeFaq === false) continue;
         const last = plan[plan.length - 1];
         if (last && last.isFaqSection) {
           last.faqQuestions.push(sec.title);
@@ -196,12 +184,14 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
     }
   }
 
+  // Keep an explicit conclusion, otherwise finish after FAQ without inventing a new heading.
+  const closingIndex = plan.findIndex((s) => s.level === "h2" && !s.isFaqSection &&
+    /^(?:kết luận|kết bài|tổng kết|lời kết|conclusion|final thoughts|closing thoughts)(?:$|[\s:–-])/i.test(s.title));
+  const explicitClosing = closingIndex >= 0 && plan[closingIndex + 1]?.level !== "h3"
+    ? plan.splice(closingIndex, 1)[0] : null;
   const bodyH2Steps = plan.filter((s) => !s.isIntro && !s.isFaqSection && s.level === "h2");
   if (bodyH2Steps.length > 0) {
-    let tableStep = bodyH2Steps.find((s) => isComparisonHeadingTitle(s.title));
-    if (!tableStep) {
-      tableStep = bodyH2Steps[bodyH2Steps.length - 1];
-    }
+    const tableStep = bodyH2Steps.find((s) => isComparisonHeadingTitle(s.title));
     if (tableStep) tableStep.encourageTable = true;
 
     const calloutCandidates = bodyH2Steps.filter((s) => s !== tableStep);
@@ -225,32 +215,31 @@ export function buildChainingPlan(normalizedOutline = [], brief = {}) {
       : Array.isArray(brief.key_talking_points)
       ? brief.key_talking_points
       : [];
-    const formattedPoints = rawTalkingPoints
-      .map((pt) => {
-        if (typeof pt === "string") return pt.trim();
-        const text = String(pt?.point || "").trim();
-        if (!text) return "";
-        const cite =
-          pt?.verification_status === "verified" && pt?.source_url
-            ? ` [Cite: ${pt.source_title || pt.source_domain || "Source"} — ${pt.source_url}]`
-            : "";
-        return `${text}${cite}`;
-      })
-      .filter(Boolean);
-
-    formattedPoints.forEach((pt, idx) => {
-      const targetStep = bodyH2Steps[idx % bodyH2Steps.length];
-      if (!targetStep.assignedTalkingPoints) targetStep.assignedTalkingPoints = [];
-      targetStep.assignedTalkingPoints.push(pt);
+    const points = rawTalkingPoints.filter((pt) => pt?.verification_status !== "unverified")
+      .map((pt) => String(typeof pt === "string" ? pt : pt?.point || "").trim()).filter(Boolean);
+    points.forEach((text, idx) => {
+      (bodyH2Steps[idx % bodyH2Steps.length].assignedTalkingPoints ??= []).push(text);
     });
   }
 
-  const totalWordGoal = Number(brief.target_word_count || brief.targetWordCount || 0);
-  if (totalWordGoal >= 600 && plan.length > 0) {
-    const perSection = Math.max(120, Math.min(340, Math.round(totalWordGoal / plan.length)));
-    plan.forEach((step) => {
-      step.targetWords = step.isIntro ? Math.min(180, perSection) : perSection;
-    });
+  plan.push({
+    ...(explicitClosing || { id: "closing", level: "paragraph", title: isVi ? "Kết bài" : "Conclusion" }),
+    isClosing: true, targetWords: 100,
+  });
+  plan[0].targetWords = 100;
+  const faq = plan.find((s) => s.isFaqSection);
+  if (faq) faq.targetWords = (faq.faqQuestions.length || 5) * 50;
+  const goal = Number(brief.target_word_count || brief.targetWordCount) || 1800;
+  const sectionBudget = Math.round((goal - 200 - (faq?.targetWords || 0)) / Math.max(1, bodyH2Steps.length));
+  for (const [i, step] of plan.entries()) {
+    if (step.isIntro || step.isFaqSection || step.isClosing) continue;
+    if (step.level === "h3") {
+      step.targetWords = 65;
+      continue;
+    }
+    let children = 0;
+    while (plan[i + 1 + children]?.level === "h3") children++;
+    step.targetWords = Math.max(100, Math.min(340, sectionBudget) - children * 65);
   }
 
   return plan;
@@ -321,6 +310,8 @@ export function parseSectionHtmlToBlocks(
     insertAnswerBlock = true,
     parentLevel = "h2",
     fallbackAnchor = "Explore guide details",
+    storeProducts = [],
+    storeCollections = [],
     nextId,
   } = {}
 ) {
@@ -361,7 +352,7 @@ export function parseSectionHtmlToBlocks(
           ($el.children("strong, b").length === 1 &&
             stripTags($el.children("strong, b").first().html() || "") === plain);
 
-        if (!strongOnly && $el.children("strong, b").length >= 1) {
+        if (!pendingQuestion && !strongOnly && $el.children("strong, b").length >= 1) {
           const firstStrong = $el.children("strong, b").first();
           const qText = stripTags(firstStrong.html() || "");
           if (qText && (qText.includes("?") || qText.length <= 140)) {
@@ -382,7 +373,7 @@ export function parseSectionHtmlToBlocks(
           }
         }
 
-        if (strongOnly || (plain.endsWith("?") && plain.length <= 160)) {
+        if ((strongOnly && !pendingQuestion) || (plain.endsWith("?") && plain.length <= 160)) {
           pendingQuestion = plain;
         } else if (pendingQuestion) {
           faqItems.push({
@@ -453,6 +444,142 @@ export function parseSectionHtmlToBlocks(
     const tag = (node.tagName || "").toLowerCase();
     const $el = $(node);
     const dataBlockType = String($el.attr("data-block") || "").toLowerCase().trim();
+
+    if (
+      (tag === "div" || tag === "aside" || tag === "section") &&
+      (dataBlockType === "answer-block" || dataBlockType === "summary")
+    ) {
+      const customTitle = String($el.attr("data-title") || "").trim();
+      const cloned = $el.clone();
+      let resolvedTitle = customTitle;
+      const firstHeading = cloned.children("h3, h4, strong").first();
+      if (!resolvedTitle && firstHeading.length > 0) {
+        resolvedTitle = stripTags(firstHeading.html() || "");
+        cloned.children("h3, h4, strong").first().remove();
+      }
+      const plain = stripTags(cloned.html() || "").replace(
+        /^(summary|direct answer summary|tl;dr|tóm tắt nhanh|tóm tắt trả lời nhanh)\s*[:：]\s*/i,
+        ""
+      );
+      if (plain && insertAnswerBlock && !capturedIntroAnswer) {
+        capturedIntroAnswer = true;
+        blocks.push({
+          id: makeId(),
+          type: "answer-block",
+          title: resolvedTitle || (isVi ? "Tóm tắt trả lời nhanh" : "Direct Answer Summary"),
+          text: plain,
+          variantStyle: "blog-builder",
+          showTitle: true,
+        });
+      }
+      continue;
+    }
+
+    if (
+      (tag === "div" || tag === "aside" || tag === "section") &&
+      dataBlockType === "product-card"
+    ) {
+      const rawHandle = String($el.attr("data-handle") || "")
+        .replace(/^https?:\/\/[^/]+/i, "")
+        .replace(/^\/?products\//i, "")
+        .replace(/\/.*$/, "")
+        .trim()
+        .toLowerCase();
+      const rawTitle = String($el.attr("data-title") || "").trim().toLowerCase();
+      const matched = (Array.isArray(storeProducts) ? storeProducts : []).find((p) => {
+        const pHandle = String(p?.handle || "")
+          .replace(/^https?:\/\/[^/]+/i, "")
+          .replace(/^\/?products\//i, "")
+          .replace(/\/.*$/, "")
+          .trim()
+          .toLowerCase();
+        const pTitle = String(p?.title || "").trim().toLowerCase();
+        return (rawHandle && pHandle === rawHandle) || (rawTitle && pTitle === rawTitle);
+      });
+      if (matched && (matched.handle || matched.title)) {
+        const cleanHandle = String(matched.handle || rawHandle || "")
+          .replace(/^https?:\/\/[^/]+/i, "")
+          .replace(/^\/?products\//i, "")
+          .replace(/\/.*$/, "")
+          .trim();
+        if (cleanHandle) {
+          blocks.push({
+            id: makeId(),
+            type: "product",
+            productHandle: cleanHandle,
+            title: matched.title || $el.attr("data-title") || "Featured Product",
+            vendor: matched.vendor || "",
+            price: matched.price || "",
+            compareAtPrice: matched.compareAtPrice || "",
+            imageUrl: matched.image || matched.imageUrl || "",
+            images: Array.isArray(matched.images) ? matched.images : [],
+            variants: Array.isArray(matched.variants) ? matched.variants : [],
+            buttonLabel: isVi ? "Xem sản phẩm" : "View Product",
+          });
+        }
+      }
+      continue;
+    }
+
+    if (
+      (tag === "div" || tag === "aside" || tag === "section") &&
+      dataBlockType === "collection-card"
+    ) {
+      const rawHandle = String($el.attr("data-handle") || "")
+        .replace(/^https?:\/\/[^/]+/i, "")
+        .replace(/^\/?collections\//i, "")
+        .replace(/\/.*$/, "")
+        .trim()
+        .toLowerCase();
+      const rawTitle = String($el.attr("data-title") || "").trim();
+      const matched = (Array.isArray(storeCollections) ? storeCollections : []).find((c) => {
+        const cHandle = String(c?.handle || "").trim().toLowerCase();
+        const cTitle = String(c?.title || "").trim().toLowerCase();
+        return (
+          (rawHandle && cHandle === rawHandle) ||
+          (rawTitle && cTitle === rawTitle.toLowerCase())
+        );
+      });
+      if (matched || rawHandle) {
+        blocks.push({
+          id: makeId(),
+          type: "collection-card",
+          title: matched?.title || rawTitle || (isVi ? "Bộ sưu tập nổi bật" : "Featured Collection"),
+          itemCount: Number(matched?.productsCount ?? matched?.itemCount ?? 0) || undefined,
+          imageUrl: matched?.image || matched?.imageUrl || "",
+          ctaText:
+            String($el.attr("data-cta") || "").trim() ||
+            (isVi ? "Khám phá bộ sưu tập" : "Shop Collection"),
+          collectionHandle: matched?.handle || rawHandle,
+        });
+      }
+      continue;
+    }
+
+    if (
+      (tag === "div" || tag === "aside" || tag === "section") &&
+      dataBlockType === "button"
+    ) {
+      const url = String($el.attr("data-url") || "").trim();
+      const label = String($el.attr("data-label") || stripTags($el.html() || "")).trim();
+      const isSafeUrl =
+        (url.startsWith("/") && !url.startsWith("//")) || /^https?:\/\//i.test(url);
+      if (label && isSafeUrl && !GENERIC_ANCHOR_TEXTS.has(label.toLowerCase())) {
+        blocks.push({
+          id: makeId(),
+          type: "button",
+          buttonLabel: label,
+          text: label,
+          url,
+          buttonStyle: "Fill",
+          align: "center",
+          bgColor: "#008060",
+          textColor: "#FFFFFF",
+          borderColor: "#008060",
+        });
+      }
+      continue;
+    }
 
     if (
       (tag === "div" || tag === "aside" || tag === "section") &&
@@ -698,44 +825,234 @@ function buildSxoBlock(brief = {}, makeId) {
   };
 }
 
+const SECTION_CONCURRENCY = 4;
+
+async function runSectionBatches(indices, write) {
+  for (let offset = 0; offset < indices.length; offset += SECTION_CONCURRENCY) {
+    const group = indices.slice(offset, offset + SECTION_CONCURRENCY);
+    const results = await Promise.allSettled(group.map((index) => write(index)));
+    const failed = results.find((item) => item.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+}
+
+function needsSectionAnswer(section, options) {
+  return options.insertAnswerBlock && section.level === "h2" && !section.isClosing && !section.isFaqSection;
+}
+
+function sectionProblem(section, html, options) {
+  const plain = stripTags(html);
+  if (!plain || /\b(?:lorem ipsum|insert content here|TODO:|TBD\b)|\[(?:placeholder|nội dung mẫu)\]/i.test(plain)) {
+    return "Replace empty or placeholder content with a complete section.";
+  }
+  if (/<(?:script|style|iframe|form|object)\b|\son\w+\s*=|javascript\s*:/i.test(html)) {
+    return "Remove unsafe HTML. Use only the allowed editor tags.";
+  }
+  const $ = cheerio.load(html, null, false);
+  const answers = $('[data-block="answer-block"],[data-block="summary"]');
+  const needsAnswer = needsSectionAnswer(section, options);
+  if (!needsAnswer && answers.length) return "Remove the summary box. Keep the useful prose in normal paragraphs.";
+  const attributedQuote = /(?:according to|theo\s+(?:ông|bà|chuyên gia|nghiên cứu)|cho biết|khẳng định|stated|said)[^.!?\n]{0,100}[“"][^“”"\n]{12,}[”"]/iu.test($.text());
+  if (attributedQuote || $("blockquote,cite,q").length || $("a[href],[data-url]").toArray().some((el) =>
+    !/^\/(?![\\/])/.test($(el).attr("href") || $(el).attr("data-url") || ""))) {
+    return "Remove quotes, source attributions and external URLs. Only the server inserts verified quotes.";
+  }
+  const blocks = parseSectionHtmlToBlocks(html, {
+    ...options, insertAnswerBlock: needsAnswer, isFaq: section.isFaqSection,
+  });
+  if (needsAnswer && (answers.length !== 1 || blocks[0]?.type !== "answer-block" || blocks.length < 2)) {
+    return 'Start with one <div data-block="answer-block"><p>40-60 word direct answer</p></div>, followed by the explanation.';
+  }
+  if ((section.isIntro || section.isClosing) && blocks.some((b) => b.type !== "paragraph")) {
+    return "Write only narrative paragraphs, without any other elements.";
+  }
+  if (section.isFaqSection) {
+    const items = blocks.find((block) => block.type === "faq-accordion")?.items || [];
+    const normalize = (s) => cheerio.load(s, null, false).text().normalize("NFC").toLowerCase().replace(/[\s?]+/g, "");
+    const answered = new Set(items.filter((item) => item.answer?.trim()).map((item) => normalize(item.question)));
+    if (!answered.size || section.faqQuestions.some((q) => !answered.has(normalize(q)))) {
+      return "Answer ALL exact FAQ questions using alternating <p><strong>Question?</strong></p><p>Answer.</p> pairs.";
+    }
+  }
+  if (!blocks.length || blocks.some((block) => block.type === "heading")) {
+    return "Write actual section content without heading tags.";
+  }
+  return "";
+}
+
+async function writeOutlinedArticle({ plan, brief, request, report, parseOptions }) {
+  const pendingSources = findArticleSources(brief, plan).catch((error) => {
+    console.warn("[Article sources] Could not retrieve sources:", error.message);
+    return [];
+  });
+  const prefix = SHARED_ARTICLE_PREFIX(brief, plan);
+  const promptCacheKey = randomUUID();
+  const drafts = new Array(plan.length);
+  const last = plan.length - 1;
+  let completed = 0;
+
+  const write = async (index, context, fix) => {
+    const section = plan[index];
+    const task = GENERATE_SECTION_PROMPT(section, "", brief, {
+      usingCache: true,
+      writingContext: `Write only section ${index + 1} of ${plan.length}. ${context}`,
+    });
+    const revision = fix
+      ? `\nRevise the draft using this editorial feedback: ${fix}\nPreserve correct facts, citations, links, layout and product handles. Return the full corrected section HTML only.\nDraft: ${drafts[index]}`
+      : "";
+    const response = await request({
+      preferredProvider: "openai",
+      promptCacheKey,
+      systemInstruction: SECTION_SYSTEM_INSTRUCTION,
+      contents: `${prefix}\n${task}${revision}`,
+      temperature: fix ? 0.25 : 0.7,
+      timeoutMs: 45000,
+    });
+    return sanitizeSectionHtml(response.text, section.isFaqSection);
+  };
+
+  const generate = async (index) => {
+    report("section", completed, index);
+    let context = "Open the article with a direct answer.";
+    if (index === last && index > 0) {
+      const summaries = drafts.slice(0, last).map((html, i) =>
+        `${i + 1}. ${clampSentenceText(stripTags(html), 220)}`
+      );
+      context = `Finish the last section consistently with the preceding summaries. Avoid repeating them.\n${summaries.join("\n")}`;
+    } else if (index > 0) {
+      context = `Follow the introduction below. Stay within your assigned topic, leaving adjacent topics to their sections.\n${clampSentenceText(stripTags(drafts[0]), 320)}`;
+    }
+    drafts[index] = await write(index, context);
+    report("section_done", ++completed, index);
+  };
+
+  await generate(0);
+  const middle = plan.map((_, i) => i).slice(1, -1);
+  await runSectionBatches(middle, generate);
+  if (last > 0) await generate(last);
+
+  report("review", completed);
+  const sources = await pendingSources;
+  const sections = plan.map((section, i) => ({
+    section: i + 1,
+    role: section.isIntro ? "opening" : section.isClosing ? "closing" : section.isFaqSection ? "FAQ" : section.level,
+    title: section.title,
+    goal: section.description || undefined,
+    text: stripTags(drafts[i]),
+  }));
+  const review = await request({
+    preferredProvider: "openai",
+    systemInstruction: ARTICLE_REVIEW_INSTRUCTION,
+    contents: JSON.stringify({
+      language: brief.language, keyword: brief.keyword, audience: brief.target_audience,
+      intent: brief.dominant_intent || brief.search_intent, tone: brief.tone_of_voice, sections,
+      sources: sourceContext(sources),
+    }),
+    responseMimeType: "application/json",
+    temperature: 0.1,
+    timeoutMs: 45000,
+  });
+  const result = JSON.parse(review.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+  if (!Array.isArray(result?.issues)) throw new Error("Invalid article review response.");
+  const fixes = new Map();
+  for (const issue of result.issues) {
+    if (!Number.isInteger(issue?.section)) continue;
+    const i = issue.section - 1;
+    if (plan[i] && typeof issue.fix === "string" && issue.fix.trim()) {
+      fixes.set(i, [fixes.get(i), issue.fix.trim()].filter(Boolean).join(" "));
+    }
+  }
+  const seen = new Set();
+  for (const [i, section] of plan.entries()) {
+    const problem = sectionProblem(section, drafts[i], parseOptions);
+    const text = sections[i].text.toLowerCase();
+    const duplicate = seen.has(text) ? "Replace the duplicated section with original content." : "";
+    seen.add(text);
+    const fix = [problem, duplicate, fixes.get(i)].filter(Boolean).join(" ");
+    if (fix) fixes.set(i, fix);
+  }
+
+  await runSectionBatches([...fixes.keys()], async (i) => {
+    report("rewrite", completed, i);
+    const before = sections[i - 1]?.text.slice(-220) || "";
+    const after = sections[i + 1]?.text.slice(0, 220) || "";
+    const rewritten = await write(i, `Prior ending: ${before}\nNext opening: ${after}`, fixes.get(i));
+    const problem = sectionProblem(plan[i], rewritten, parseOptions);
+    if (problem) throw new Error(`Invalid section ${i + 1} after revision: ${problem}`);
+    drafts[i] = rewritten;
+    report("rewrite_done", completed, i);
+  });
+  if (new Set(drafts.map((html) => stripTags(html).toLowerCase())).size !== plan.length) {
+    throw new Error("Duplicate article sections after revision.");
+  }
+  let quotes = selectArticleQuotes(result.quotes, sources, plan, fixes);
+  // A rewritten section must be matched against its final text, not the discarded draft.
+  if (!quotes.size && sources.length) {
+    try {
+      quotes = await matchFinalQuotes({ brief, plan, texts: drafts.map(stripTags), sources, request });
+    } catch (error) {
+      console.warn("[Article sources] Final evidence selection unavailable:", error.message);
+    }
+  }
+  if (!quotes.size) console.warn("[Article sources] No verified quote selected from", sources.length, "sentences");
+  return { drafts, quotes };
+}
+
 export async function generateArticleService({ brief = {}, outline = [], onProgress = null }) {
   const startedAt = Date.now();
-  const providerOrder = resolvePrimaryProviderOrder();
-  if (providerOrder.length === 0) {
-    throw new Error("Neither OPENAI_API_KEY nor GEMINI_API_KEY is configured in backend environment variables.");
-  }
-
-  if (!outline || outline.length === 0) {
-    throw new Error("Article outline is required to generate content.");
-  }
-
-  const normalizedOutline = normalizeOutlineSections(outline, brief);
-  const chainingPlan = buildChainingPlan(normalizedOutline, brief);
   const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
+  const tokenTotals = { prompt: 0, output: 0, cached: 0 };
+  const usedProviders = new Set();
+  const usedModels = new Set();
+  const request = async (options) => {
+    const res = await generateAiContent(options);
+    usedProviders.add(res.provider || "gemini");
+    if (res.model) usedModels.add(res.model);
+    tokenTotals.prompt += res.usage?.promptTokenCount || 0;
+    tokenTotals.output += res.usage?.candidatesTokenCount || 0;
+    tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
+    return res;
+  };
+
+  // Older clients sent a template with hasExplicitOutline=false. Ignore it.
+  const supplied = brief.hasExplicitOutline === false || !Array.isArray(outline) ? [] : outline;
+  let normalizedOutline = supplied.length
+    ? normalizeOutlineSections(supplied, brief, { preserveBodySections: true })
+    : [];
+  const needsOutline = !normalizedOutline.some((item) => item.level === "h2" && !item.isFaqSection);
+  if (needsOutline) {
+    onProgress?.({
+      phase: "outline", percent: 0, hasReview: true,
+      step: isVi ? "Đang tạo dàn ý từ thông tin bài viết…" : "Generating an outline from the brief…",
+    });
+    normalizedOutline = await generateOutlineService(brief, request);
+  }
+  const chainingPlan = buildChainingPlan(normalizedOutline, brief);
   const fallbackAnchor = clampSentenceText(
     isVi
       ? `Xem chi tiết về ${brief.primary_keyword || brief.keyword || brief.title || "chủ đề này"}`
       : `Explore ${brief.primary_keyword || brief.keyword || brief.title || "this guide"}`,
     52
   );
-  const useGeminiPrimary = providerOrder[0] === "gemini";
-  const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
-  const candidateModels = resolveGeminiModels();
-  const cacheTargetModel = process.env.GEMINI_CACHE_MODEL?.trim() || candidateModels[0];
-  const tokenTotals = { prompt: 0, output: 0, cached: 0 };
-  const usedProviders = new Set();
-  const usedModels = new Set();
   const generatedBlocks = [];
-  const coveredTitles = [];
-  let previousSummary = "";
   let blockCounter = 1;
-  let activeCacheName = null;
-  let faqStartIndex = -1;
 
   const makeId = () => `b-${blockCounter++}`;
   const totalSections = chainingPlan.length;
   const willGenImage = !brief.productImage && brief.generateFeaturedImage !== false;
-  const totalProgressUnits = totalSections + (willGenImage ? 1 : 0) + 1;
+  const outlineUnits = needsOutline ? 1 : 0;
+  const afterWriting = outlineUnits + totalSections + 1;
+  const totalProgressUnits = afterWriting + (willGenImage ? 1 : 0) + 1;
+  const parseOptions = {
+    isVi,
+    insertAnswerBlock: brief.insertSectionSummary !== false,
+    fallbackAnchor,
+    storeProducts: [
+      ...(Array.isArray(brief.selectedProducts) ? brief.selectedProducts : []),
+      ...(Array.isArray(brief.storeProducts) ? brief.storeProducts : []),
+    ],
+    storeCollections: Array.isArray(brief.storeCollections) ? brief.storeCollections : [],
+  };
 
   const emitProgress = (completedUnits, step, extra = {}) => {
     if (typeof onProgress !== "function") return;
@@ -753,157 +1070,85 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
   };
 
   emitProgress(
-    0,
+    outlineUnits,
     isVi
       ? `Chuẩn bị cấu trúc ${totalSections} phần nội dung...`
       : `Preparing ${totalSections} article sections...`,
-    { phase: "init", totalSections }
+    {
+      phase: "init", totalSections, hasReview: true,
+      ...(needsOutline ? { generatedOutline: normalizedOutline } : {}),
+      sectionTitles: chainingPlan.map((section) => section.title),
+    }
   );
 
-  if (useGeminiPrimary && geminiApiKey) {
-    const cacheAttempt = await tryCreateGeminiContextCache({
-      apiKey: geminiApiKey,
-      model: cacheTargetModel,
-      displayName: `article-${Date.now()}`,
-      systemInstruction: SECTION_SYSTEM_INSTRUCTION,
-      contents: [{ role: "user", parts: [{ text: GENERATE_SECTION_CACHE_CONTEXT(brief) }] }],
-      ttl: "600s",
+  const active = new Set();
+  const done = new Set();
+  const report = (phase, completed, index) => {
+    const currentSection = index == null ? undefined : index + 1;
+    if (phase === "section" || phase === "rewrite") active.add(currentSection);
+    if (phase === "section_done" || phase === "rewrite_done") {
+      active.delete(currentSection);
+      done.add(currentSection);
+    }
+    const title = chainingPlan[index]?.title;
+    const step = {
+      section: isVi ? "Đang viết" : "Writing",
+      section_done: isVi ? "Đã viết" : "Written",
+      review: isVi ? "Đang rà soát toàn bài" : "Reviewing the article",
+      rewrite: isVi ? "Đang chỉnh sửa" : "Revising",
+      rewrite_done: isVi ? "Đã chỉnh sửa" : "Revised",
+    }[phase];
+    emitProgress(outlineUnits + completed, title ? `${step} · ${title}` : step, {
+      phase, currentSection, totalSections, title,
+      activeSections: [...active], completedSections: [...done],
     });
+  };
 
-    if (cacheAttempt.cacheName) {
-      activeCacheName = cacheAttempt.cacheName;
+  const { drafts, quotes } = await writeOutlinedArticle({ plan: chainingPlan, brief, request, report, parseOptions });
+
+  // Allocate editor block IDs in outline order, never in response completion order.
+  for (const [i, section] of chainingPlan.entries()) {
+    if (!section.isIntro && section.level !== "paragraph") {
+      generatedBlocks.push({
+        id: makeId(),
+        type: "heading",
+        level: section.level === "h3" ? "h3" : "h2",
+        text: section.title,
+      });
     }
-  }
-
-  try {
-    for (let i = 0; i < chainingPlan.length; i++) {
-      const section = chainingPlan[i];
-      const isIntro = Boolean(section.isIntro);
-      const isFaq = Boolean(!isIntro && section.isFaqSection);
-      const shortSecTitle = clampSentenceText(section.title, 48);
-
-      emitProgress(
-        i,
-        isVi
-          ? `Đang viết phần ${i + 1}/${totalSections}: ${shortSecTitle}`
-          : `Writing section ${i + 1}/${totalSections}: ${shortSecTitle}`,
-        { phase: "section", currentSection: i + 1, totalSections, title: section.title }
-      );
-
-      const prompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
-        usingCache: Boolean(activeCacheName),
-        coveredTitles,
-      });
-
-      if (!isIntro) {
-        if (isFaq && faqStartIndex === -1) {
-          faqStartIndex = generatedBlocks.length;
-        }
-        generatedBlocks.push({
-          id: makeId(),
-          type: "heading",
-          level: section.level === "h3" ? "h3" : "h2",
-          text: section.title,
-        });
+    const blocks = parseSectionHtmlToBlocks(drafts[i], {
+      ...parseOptions,
+      isIntro: section.isIntro,
+      insertAnswerBlock: needsSectionAnswer(section, parseOptions),
+      isFaq: section.isFaqSection,
+      parentLevel: section.level === "h3" ? "h3" : "h2",
+      nextId: makeId,
+    });
+    if (section.isIntro) {
+      for (const block of blocks) block.placement = "intro";
+    } else if (!section.isClosing && !section.isFaqSection) {
+      if (blocks[0]?.type === "answer-block") {
+        blocks[0].placement = "section";
+        blocks[0].showTitle = false;
       }
-
-      let sectionHtml = "";
-      try {
-        const res = activeCacheName
-          ? await generateGeminiContent({
-              apiKey: geminiApiKey,
-              models: [cacheTargetModel],
-              contents: prompt,
-              cachedContent: activeCacheName,
-              temperature: 0.7,
-              timeoutMs: 20000,
-            })
-          : await generateAiContent({
-              contents: prompt,
-              systemInstruction: SECTION_SYSTEM_INSTRUCTION,
-              temperature: 0.7,
-              timeoutMs: 35000,
-            });
-
-        usedProviders.add(res.provider || "gemini");
-        if (res.model) usedModels.add(res.model);
-        tokenTotals.prompt += res.usage?.promptTokenCount || 0;
-        tokenTotals.output += res.usage?.candidatesTokenCount || 0;
-        tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
-        sectionHtml = sanitizeSectionHtml(res.text);
-      } catch {
-        if (activeCacheName) {
-          try {
-            const fallbackPrompt = GENERATE_SECTION_PROMPT(section, previousSummary, brief, {
-              usingCache: false,
-              coveredTitles,
-            });
-            const res = await generateAiContent({
-              contents: fallbackPrompt,
-              systemInstruction: SECTION_SYSTEM_INSTRUCTION,
-              temperature: 0.7,
-              timeoutMs: 35000,
-            });
-            usedProviders.add(res.provider || "openai");
-            if (res.model) usedModels.add(res.model);
-            tokenTotals.prompt += res.usage?.promptTokenCount || 0;
-            tokenTotals.output += res.usage?.candidatesTokenCount || 0;
-            tokenTotals.cached += res.usage?.cachedContentTokenCount || 0;
-            sectionHtml = sanitizeSectionHtml(res.text);
-          } catch {
-          }
-        }
-      }
-
-      if (!sectionHtml) {
-        sectionHtml = isVi
-          ? `<p>Phân tích chi tiết và các lưu ý thực tiễn về ${section.title}.</p>`
-          : `<p>Comprehensive analysis and practical insights regarding ${section.title}.</p>`;
-      }
-
-      const parsedBlocks = parseSectionHtmlToBlocks(sectionHtml, {
-        isIntro,
-        isFaq,
-        isVi,
-        insertAnswerBlock: brief.insertSectionSummary !== false,
-        parentLevel: section.level === "h3" ? "h3" : "h2",
-        fallbackAnchor,
-        nextId: makeId,
-      });
-
-      generatedBlocks.push(...parsedBlocks);
-
-      coveredTitles.push(section.title);
-      const plainSummary = stripTags(sectionHtml);
-      previousSummary =
-        plainSummary.length > 280 ? plainSummary.slice(-280).trim() : plainSummary;
-
-      if (i === chainingPlan.length - 1 && !willGenImage) {
-        emitProgress(
-          totalSections,
-          isVi
-            ? `Đã viết xong ${totalSections}/${totalSections} phần nội dung`
-            : `Completed ${totalSections}/${totalSections} article sections`,
-          { phase: "sections_done", currentSection: totalSections, totalSections }
-        );
+      const quote = quotes.get(i);
+      if (quote) {
+        const firstParagraph = blocks.findIndex((b) => b.type === "paragraph");
+        blocks.splice(firstParagraph < 0 ? blocks.length : firstParagraph + 1, 0, { id: makeId(), ...quote });
       }
     }
-  } finally {
-    await deleteGeminiContextCache({ apiKey: geminiApiKey, cacheName: activeCacheName });
+    generatedBlocks.push(...blocks);
   }
+  emitProgress(afterWriting, isVi ? "Đang định dạng bài viết" : "Formatting the article", {
+    phase: "sections_done", totalSections,
+  });
 
   const hasProductOrCta = generatedBlocks.some(
     (b) => b.type === "product" || b.type === "product-card" || b.type === "button"
   );
   if (!hasProductOrCta) {
     const sxoBlock = buildSxoBlock(brief, makeId);
-    if (sxoBlock) {
-      if (faqStartIndex >= 0) {
-        generatedBlocks.splice(faqStartIndex, 0, sxoBlock);
-      } else {
-        generatedBlocks.push(sxoBlock);
-      }
-    }
+    if (sxoBlock) generatedBlocks.push(sxoBlock);
   }
 
   const openingSummaryBlock = generatedBlocks.find(
@@ -917,7 +1162,7 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
     provider: [...usedProviders].join(",") || "fallback",
     model: [...usedModels].join(",") || "deterministic",
     elapsedMs: Date.now() - startedAt,
-    extra: `sections=${chainingPlan.length} | blocks=${generatedBlocks.length} | tokens=${tokenTotals.prompt}/${tokenTotals.output}`,
+    extra: `sections=${chainingPlan.length} | blocks=${generatedBlocks.length} | quotes=${quotes.size} | tokens=${tokenTotals.prompt}/${tokenTotals.output} | cachedInput=${tokenTotals.cached}`,
   });
 
   let featuredImage = brief.productImage || null;
@@ -928,7 +1173,7 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
 
   if (!featuredImage && shouldGenImage) {
     emitProgress(
-      totalSections,
+      afterWriting,
       isVi
         ? "Đang tìm & xác thực ảnh đại diện HD..."
         : "Finding & verifying HD featured image...",
@@ -952,7 +1197,7 @@ export async function generateArticleService({ brief = {}, outline = [], onProgr
       console.error("Auto image generation error:", e);
     }
     emitProgress(
-      totalSections + 1,
+      afterWriting + 1,
       isVi
         ? "Đã hoàn tất nội dung & ảnh đại diện..."
         : "Article content & featured image ready...",

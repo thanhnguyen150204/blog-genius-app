@@ -1,4 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { PREVIEW_GENERATION, playGenerationPreview, previewTitles } from "./generationPreview";
+import { GenerationProgress } from "./GenerationProgress";
+import { buildWritingSections, updateLiveProgress } from "./generationPlan";
+import { notifyAiUsageChanged } from "../../../utils/aiUsage";
 import {
   BlockStack,
   InlineStack,
@@ -11,11 +15,15 @@ import {
 } from "@shopify/polaris";
 import { ArrowLeftIcon } from "@shopify/polaris-icons";
 import { AiStyleToneSettings } from "./AiStyleToneSettings";
+import { useShopBusinessInfo } from "../../common/ShopBusinessInfo";
+import { articleKeywords, selectArticleTitle } from "../../../../../shared/articleKeywords.js";
 import { BusinessContextCard } from "./BusinessContextCard";
 import { TypeSpecificSettingsCard } from "./TypeSpecificSettingsCard";
 import { KeywordAndScheduleSettings } from "./KeywordAndScheduleSettings";
 import { PostTitleAndOutlineSettings } from "./PostTitleAndOutlineSettings";
+import { getEditorFaqSchema, withoutFaqSections } from "../../../utils/faq";
 import { getSavedKeywords } from "../../../utils/savedKeywordsStorage";
+import { useI18n } from "../../../i18n/I18nContext";
 import { ProductPicker, CollectionPicker } from "../../common";
 
 function escapeOutlineHtml(str = "") {
@@ -26,93 +34,14 @@ function escapeOutlineHtml(str = "") {
     .replace(/"/g, "&quot;");
 }
 
-function clampBriefText(str = "", max = 95) {
-  const clean = String(str || "").replace(/\s+/g, " ").trim();
-  if (clean.length <= max) return clean;
-  const sliced = clean.slice(0, max);
-  const sp = sliced.lastIndexOf(" ");
-  return (sp >= Math.floor(max * 0.6) ? sliced.slice(0, sp) : sliced)
-    .replace(/[,;:\-–—]+$/, "")
-    .trim();
-}
-
-function buildOutlineHtmlFromBrief(brief) {
-  if (!brief || !brief.primary_keyword) return "";
-  const isVi = String(brief.language || "").toLowerCase().startsWith("vi");
-  const kwShort = clampBriefText(brief.primary_keyword, 55);
-
-  const talkingPoints = Array.isArray(brief.key_talking_points)
-    ? brief.key_talking_points
-        .map((pt) => (typeof pt === "string" ? pt : pt?.point || ""))
-        .map((s) => clampBriefText(s, 78))
-        .filter(Boolean)
-    : [];
-
-  let html = "";
-
-  const h2Core = isVi
-    ? `Điều gì làm nên giá trị cốt lõi của ${kwShort}?`
-    : `What makes ${kwShort} meaningful and worth choosing?`;
-  html += `<h2>${escapeOutlineHtml(h2Core)}</h2>`;
-
-  const h2Eval = isVi
-    ? `Cách đánh giá chất lượng và chọn ${kwShort} phù hợp?`
-    : `How can you evaluate quality and match your needs?`;
-  html += `<h2>${escapeOutlineHtml(h2Eval)}</h2>`;
-  const sub1 =
-    talkingPoints[0] ||
-    (isVi ? "Kiểm tra tiêu chí chất lượng và thông số cốt lõi" : "Check core quality standards and specifications");
-  const sub2 =
-    talkingPoints[1] ||
-    (isVi ? "Đối chiếu nhu cầu thực tế và độ bền khi sử dụng" : "Match options to real-world use cases");
-  html += `<h3>${escapeOutlineHtml(sub1)}</h3>`;
-  html += `<h3>${escapeOutlineHtml(sub2)}</h3>`;
-
-  if (talkingPoints[2] || brief.eeat_and_media_plan?.experience_angle) {
-    const h2Tips = isVi
-      ? `Cần lưu ý những gì trước khi quyết định chọn mua?`
-      : `What should you check before deciding?`;
-    html += `<h2>${escapeOutlineHtml(h2Tips)}</h2>`;
-    html += `<h3>${escapeOutlineHtml(
-      talkingPoints[2] || clampBriefText(brief.eeat_and_media_plan.experience_angle, 78)
-    )}</h3>`;
-    if (talkingPoints[3]) {
-      html += `<h3>${escapeOutlineHtml(talkingPoints[3])}</h3>`;
-    }
-  }
-
-  const h2Compare = isVi
-    ? `Các lựa chọn ${kwShort} khác nhau thế nào về ngân sách và giá trị?`
-    : `How do ${kwShort} options compare on price and value?`;
-  html += `<h2>${escapeOutlineHtml(h2Compare)}</h2>`;
-
-  const h2Faq = isVi
-    ? `Cần biết thêm gì trước khi chọn ${kwShort}?`
-    : `What should you know before choosing ${kwShort}?`;
-  const rawFaqs = Array.isArray(brief.geo_blueprint?.faq_questions)
-    ? brief.geo_blueprint.faq_questions.map((q) => clampBriefText(q, 85)).filter(Boolean)
-    : [];
-  const defaultFaqs = isVi
-    ? [
-        `Tiêu chí quan trọng nhất khi chọn ${kwShort} là gì?`,
-        `Người mới nên bắt đầu với lựa chọn nào?`,
-        `Cần tránh những sai lầm phổ biến nào?`,
-      ]
-    : [
-        `What matters most when choosing ${kwShort}?`,
-        `Which option is best for first-time buyers?`,
-        `What common mistakes should you avoid?`,
-      ];
-  const faqQuestions = (rawFaqs.length >= 2 ? rawFaqs : [...rawFaqs, ...defaultFaqs])
-    .slice(0, 4)
-    .map((q) => (q.endsWith("?") ? q : `${q}?`));
-
-  html += `<h2>${escapeOutlineHtml(h2Faq)}</h2>`;
-  faqQuestions.forEach((q) => {
-    html += `<h3>${escapeOutlineHtml(q)}</h3>`;
-  });
-
-  return html;
+function outlineToHtml(sections) {
+  if (!Array.isArray(sections)) return "";
+  return sections.map((section) => {
+    const level = section.level === "h3" ? "h3" : "h2";
+    const text = String(section.title || section.text || "").trim();
+    if (section.level === "h1" || !text) return "";
+    return `<${level}>${escapeOutlineHtml(text)}</${level}>`;
+  }).join("");
 }
 
 async function readArticleGenerationStream(response, onProgress) {
@@ -158,29 +87,38 @@ async function readArticleGenerationStream(response, onProgress) {
 }
 
 export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrief }) {
-  const [language, setLanguage] = useState("English(US)");
+  const { t, isVi } = useI18n();
+  const stopPreview = useRef(null);
+  useEffect(() => () => stopPreview.current?.(), []);
+  const [language, setLanguage] = useState("Vietnamese");
   const [writingStyle, setWritingStyle] = useState("Default");
   const [voiceTone, setVoiceTone] = useState("Default");
   const [complexity, setComplexity] = useState("Default");
 
-  const [businessDesc, setBusinessDesc] = useState("");
-  const [targetCustomer, setTargetCustomer] = useState("");
+  // Brief, product and collection edits belong to this article only.
+  const { businessDesc, setBusinessDesc, targetCustomer, setTargetCustomer } = useShopBusinessInfo();
 
   const [insertSectionSummary, setInsertSectionSummary] = useState(true);
+  const [includeFaq, setIncludeFaq] = useState(true);
 
   const [keywords, setKeywords] = useState([]);
   const [publishDate, setPublishDate] = useState("05 Oct 2026");
   const [refreshReminder, setRefreshReminder] = useState("30 days");
 
   const [title, setTitle] = useState("");
-  const [outline, setOutline] = useState([]);
+  const [outline, setOutline] = useState("");
+  const visibleOutline = useMemo(
+    () => (includeFaq ? outline : withoutFaqSections(outline)),
+    [includeFaq, outline]
+  );
   const [generateFeaturedImage, setGenerateFeaturedImage] = useState(true);
   const [productImage, setProductImage] = useState(null);
   const [selectedProducts, setSelectedProducts] = useState([]);
+  const [selectedCollections, setSelectedCollections] = useState([]);
   const [featuredImagePrompt, setFeaturedImagePrompt] = useState("");
   const [featuredImageQuality, setFeaturedImageQuality] = useState("Medium");
 
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [generation, setGeneration] = useState(null);
   const [isGeneratingTitle, setIsGeneratingTitle] = useState(false);
   const [titleCandidates, setTitleCandidates] = useState([]);
   const [showKeywordModal, setShowKeywordModal] = useState(false);
@@ -191,6 +129,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
   const [errors, setErrors] = useState({ keywords: false, title: false });
 
   useEffect(() => {
+    if (PREVIEW_GENERATION) return;
     let active = true;
     fetch("/api/authors")
       .then((r) => (r.ok ? r.json() : null))
@@ -253,10 +192,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       ) {
         setSelectedProducts(initialBrief.eeat_and_media_plan.store_products);
       }
-      const briefOutlineHtml = buildOutlineHtmlFromBrief(initialBrief);
-      if (briefOutlineHtml) {
-        setOutline(briefOutlineHtml);
-      }
+      setOutline(outlineToHtml(initialBrief.outline));
     }
   }, [initialBrief]);
 
@@ -292,7 +228,9 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
 
     setIsGeneratingTitle(true);
     try {
-      const response = await fetch("/api/ai/generate-title", {
+      const response = PREVIEW_GENERATION
+        ? await previewTitles(kwArr[0], language)
+        : await fetch("/api/ai/generate-title", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -357,8 +295,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     setShowKeywordModal(false);
   };
 
-  const [generatingProgress, setGeneratingProgress] = useState(0);
-  const [generatingStep, setGeneratingStep] = useState("");
 
   const buildBriefReferenceContext = () => {
     const sections = [];
@@ -412,19 +348,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
 
     if (Array.isArray(initialBrief?.key_talking_points) && initialBrief.key_talking_points.length > 0) {
       const pointsText = initialBrief.key_talking_points
-        .map((pt, idx) => {
-          if (typeof pt === "string") return `${idx + 1}. ${pt}`;
-          const text = pt?.point || "";
-          const cite =
-            pt?.verification_status === "verified" && pt?.source_url
-              ? ` [Verified Source: ${pt.source_title || pt.source_domain || "Reference"} | URL: ${pt.source_url}]`
-              : "";
-          return `${idx + 1}. ${text}${cite}`;
-        })
+        .filter((pt) => pt?.verification_status !== "unverified")
+        .map((pt) => typeof pt === "string" ? pt : pt?.point)
         .filter(Boolean)
         .join("\n");
       if (pointsText) {
-        sections.push(`Verified E-E-A-T Key Talking Points & Citations:\n${pointsText}`);
+        sections.push(`Topic suggestions only. Sources will be checked separately:\n${pointsText}`);
       }
     }
 
@@ -433,7 +362,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       const geoLines = [];
       if (gb.answer_block_focus) geoLines.push(`- Direct Answer Block Focus: ${gb.answer_block_focus}`);
       if (gb.comparison_table_idea) geoLines.push(`- Comparison Table Plan: ${gb.comparison_table_idea}`);
-      if (Array.isArray(gb.faq_questions) && gb.faq_questions.length > 0) {
+      if (includeFaq && Array.isArray(gb.faq_questions) && gb.faq_questions.length > 0) {
         geoLines.push(`- Target FAQ Questions:\n  * ${gb.faq_questions.join("\n  * ")}`);
       }
       if (geoLines.length > 0) {
@@ -446,9 +375,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       const pgLines = [];
       if (Array.isArray(pg.domain_technical_terms) && pg.domain_technical_terms.length > 0) {
         pgLines.push(`- Accurate Technical Terms to Include Naturally: ${pg.domain_technical_terms.join(", ")}`);
-      }
-      if (pg.expert_quote_or_verdict) {
-        pgLines.push(`- Authoritative Insight / Verdict: ${pg.expert_quote_or_verdict}`);
       }
       if (pgLines.length > 0) {
         sections.push(`Princeton GEO Authority Signals:\n${pgLines.join("\n")}`);
@@ -504,22 +430,32 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
     complexity: complexity && complexity !== "Default" ? complexity : initialBrief?.recommended_complexity || "Default",
     language,
     business_desc: businessDesc,
+    insertSectionSummary,
+    publishDate,
+    refreshReminder,
+    generateFeaturedImage,
+    featuredImagePrompt,
+    featuredImageQuality,
+    hasReferenceImage: Boolean(productImage),
     target_word_count: initialBrief?.target_word_count || 1800,
     answer_block_focus: initialBrief?.geo_blueprint?.answer_block_focus || "",
     comparison_table_idea: initialBrief?.geo_blueprint?.comparison_table_idea || "",
-    faq_questions: Array.isArray(initialBrief?.geo_blueprint?.faq_questions)
+    includeFaq,
+    faq_questions: includeFaq && Array.isArray(initialBrief?.geo_blueprint?.faq_questions)
       ? initialBrief.geo_blueprint.faq_questions
       : [],
     referenceContext: buildBriefReferenceContext(),
   };
 
   const handleGenerate = async () => {
+    if (generation) return;
+
     const hasKw = Array.isArray(keywords)
       ? keywords.length > 0
       : Boolean(keywords && keywords.trim());
     const hasTitle = Boolean(title && title.trim());
 
-    if (!hasKw || !hasTitle) {
+    if (!PREVIEW_GENERATION && (!hasKw || !hasTitle)) {
       setErrors({
         keywords: !hasKw,
         title: !hasTitle,
@@ -527,19 +463,18 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       return;
     }
 
-    const isViUi = String(language || "").toLowerCase().startsWith("vi");
-    setIsGenerating(true);
-    setGeneratingProgress(0);
-    setGeneratingStep(
-      isViUi ? "Đang kết nối hệ thống sinh bài..." : "Connecting to article engine..."
-    );
-
     try {
       let parsedSections = [];
-      if (typeof outline === "string" && outline.trim()) {
+      if (visibleOutline.trim()) {
         const parser = new DOMParser();
-        const doc = parser.parseFromString(outline, "text/html");
+        const doc = parser.parseFromString(visibleOutline, "text/html");
         const headings = doc.querySelectorAll("h1, h2, h3");
+
+        if (!headings.length) {
+          parsedSections = Array.from(doc.querySelectorAll("p, li"))
+            .map((el) => ({ level: "h2", title: el.textContent.trim() }))
+            .filter((item) => item.title);
+        }
 
         headings.forEach((el, idx) => {
           const noteParts = [];
@@ -566,43 +501,28 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         });
       }
 
-
-      if (parsedSections.length === 0) {
-        const isViDefault = String(language || "").toLowerCase().startsWith("vi");
-        const topicName = clampBriefText(primaryKwValue || title.trim(), 52);
-        parsedSections = isViDefault
-          ? [
-              { id: "sec-1", level: "h2", title: `Điều gì làm nên giá trị cốt lõi của ${topicName}?` },
-              { id: "sec-2", level: "h2", title: `Làm sao đánh giá chất lượng và chọn ${topicName} phù hợp?` },
-              { id: "sec-3", level: "h3", title: "Kiểm tra thông số và chất liệu hoàn thiện" },
-              { id: "sec-4", level: "h3", title: "Đối chiếu với nhu cầu sử dụng thực tế" },
-              { id: "sec-5", level: "h2", title: `Những sai lầm phổ biến nào cần tránh khi chọn ${topicName}?` },
-              { id: "sec-6", level: "h2", title: `Nên phân bổ ngân sách và so sánh các phân khúc ra sao?` },
-              { id: "sec-7", level: "h2", isFaqSection: true, title: `Cần biết thêm gì trước khi chọn ${topicName}?` },
-              { id: "sec-8", level: "h3", title: `Nên chọn ${topicName} loại nào cho người mới?` },
-              { id: "sec-9", level: "h3", title: `Ngân sách hợp lý cho ${topicName} nằm trong khoảng bao nhiêu?` },
-              { id: "sec-10", level: "h3", title: "Cần kiểm tra điều gì trước khi quyết định mua?" },
-            ]
-          : [
-              { id: "sec-1", level: "h2", title: `What makes ${topicName} worth choosing?` },
-              { id: "sec-2", level: "h2", title: `How can you judge quality when selecting ${topicName}?` },
-              { id: "sec-3", level: "h3", title: "Check core materials and workmanship" },
-              { id: "sec-4", level: "h3", title: "Match features to your real-world needs" },
-              { id: "sec-5", level: "h2", title: "What common buying mistakes should you avoid?" },
-              { id: "sec-6", level: "h2", title: "How do the main options compare on price and value?" },
-              { id: "sec-7", level: "h2", isFaqSection: true, title: `What should you know before choosing ${topicName}?` },
-              { id: "sec-8", level: "h3", title: `Which ${topicName} option is best for beginners?` },
-              { id: "sec-9", level: "h3", title: `How much should you budget for ${topicName}?` },
-              { id: "sec-10", level: "h3", title: "Are there hidden costs or rules to check beforehand?" },
-            ];
+      const hasExplicitOutline = parsedSections.some((item) => item.title && item.level !== "h1");
+      const postTitle = title.trim() || parsedSections.find((s) => s.level === "h1")?.title || primaryKwValue;
+      const plan = {
+        title: postTitle || t("aiGeneratorSetup.progress.untitled"),
+        sections: hasExplicitOutline || PREVIEW_GENERATION
+          ? buildWritingSections(parsedSections, postTitle, includeFaq, t)
+          : [],
+        hasReview: !PREVIEW_GENERATION,
+        withImage: generateFeaturedImage && !productImage,
+        includeFaq,
+        stage: 0,
+        section: -1,
+        percent: 0,
+      };
+      setGeneration(plan);
+      if (PREVIEW_GENERATION) {
+        setErrors({ keywords: false, title: false });
+        stopPreview.current = playGenerationPreview(plan, setGeneration, () => setGeneration(null));
+        return;
       }
 
-      const kwArray = Array.isArray(keywords)
-        ? keywords.map((s) => String(s).trim()).filter(Boolean)
-        : String(keywords || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
+      const kwArray = articleKeywords(keywords);
       const primaryKeyword = kwArray[0] || title.trim();
 
       const response = await fetch("/api/ai/generate-article", {
@@ -614,30 +534,17 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         body: JSON.stringify({
           stream: true,
           brief: {
+            ...outlineBriefContext,
             title: title.trim(),
             keyword: primaryKeyword,
             primary_keyword: primaryKeyword,
             secondary_keywords: kwArray.slice(1),
-            dominant_intent: initialBrief?.dominant_intent || "Informational",
-            funnel_stage: initialBrief?.funnel_stage || "TOFU",
-            recommended_content_type: initialBrief?.recommended_content_type || "Informational",
-            target_audience: targetCustomer || initialBrief?.target_audience || "General Readers",
-            tone_of_voice: voiceTone && voiceTone !== "Default" ? voiceTone : initialBrief?.recommended_tone || "Professional & Informative",
-            writing_style: writingStyle && writingStyle !== "Default" ? writingStyle : initialBrief?.recommended_style || "Informative",
-            complexity: complexity && complexity !== "Default" ? complexity : initialBrief?.recommended_complexity || "Default",
-            language,
-            target_word_count: initialBrief?.target_word_count || 1800,
+            dominant_intent: outlineBriefContext.search_intent,
             excerpt: initialBrief?.excerpt || "",
-            business_desc: businessDesc,
-            referenceContext: buildBriefReferenceContext(),
-            insertSectionSummary: insertSectionSummary || Boolean(initialBrief?.geo_blueprint?.answer_block_focus),
-            generateFeaturedImage,
-            featuredImagePrompt: featuredImagePrompt || initialBrief?.featured_image_prompt || "",
-            featured_image_prompt: featuredImagePrompt || initialBrief?.featured_image_prompt || "",
             imageAltText: initialBrief?.seo_meta?.image_alt_text || "",
             mediaRecommendations: initialBrief?.eeat_and_media_plan?.media_recommendations || "",
-            answerBlockFocus: initialBrief?.geo_blueprint?.answer_block_focus || "",
-            comparisonTableIdea: initialBrief?.geo_blueprint?.comparison_table_idea || "",
+            answerBlockFocus: outlineBriefContext.answer_block_focus,
+            comparisonTableIdea: outlineBriefContext.comparison_table_idea,
             keyTalkingPoints: Array.isArray(initialBrief?.key_talking_points)
               ? initialBrief.key_talking_points
               : [],
@@ -646,8 +553,6 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             )
               ? initialBrief.princeton_geo_signals.domain_technical_terms
               : [],
-            expertQuoteOrVerdict:
-              initialBrief?.princeton_geo_signals?.expert_quote_or_verdict || "",
             experienceAngle: initialBrief?.eeat_and_media_plan?.experience_angle || "",
             antiCannibalizationNote:
               initialBrief?.eeat_and_media_plan?.anti_cannibalization_note || "",
@@ -660,36 +565,29 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               : [],
             productImage: productImage,
             selectedProducts,
+            storeCollections: selectedCollections,
             storeProducts: Array.isArray(initialBrief?.eeat_and_media_plan?.store_products)
               ? initialBrief.eeat_and_media_plan.store_products
               : [],
             suggestedCta: initialBrief?.suggested_cta || "",
           },
-          outline: parsedSections,
+          outline: hasExplicitOutline ? parsedSections : [],
         }),
       });
 
-      let latestProgress = 0;
       const data = await readArticleGenerationStream(response, (evt) => {
-        if (typeof evt.percent === "number") {
-          latestProgress = evt.percent;
-          setGeneratingProgress(evt.percent);
+        if (evt.generatedOutline) {
+          const generatedHtml = outlineToHtml(evt.generatedOutline);
+          setOutline((current) => current === outline ? generatedHtml : current);
         }
-        if (evt.step) {
-          setGeneratingStep(evt.step);
-        }
-      });
+        setGeneration((previous) => updateLiveProgress(previous, evt));
+      }).finally(notifyAiUsageChanged);
 
       if (!response.ok || !data?.success) {
         throw new Error(data?.message || data?.error || "Failed to generate article from AI.");
       }
 
-      setGeneratingProgress((prev) => Math.max(prev, latestProgress || 90));
-      setGeneratingStep(
-        isViUi
-          ? "Đang lưu nháp vào DB & đồng bộ Shopify (Hidden)..."
-          : "Saving draft to database & syncing to Shopify (Hidden)..."
-      );
+      setGeneration((prev) => ({ ...prev, stage: prev.hasReview ? 5 : 4, percent: Math.max(prev.percent, 95) }));
 
       const generatedPostTitle = title.trim();
       const kwString = kwArray.join(", ");
@@ -714,7 +612,14 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
 
       const briefSeo = initialBrief?.seo_meta || {};
       const buildOptimalSeoTitle = () => {
-        if (briefSeo.seo_title) return clampStr(briefSeo.seo_title, 54);
+        const matchingTitle = selectArticleTitle({
+          seoTitle: briefSeo.seo_title, title: generatedPostTitle, keyword: primaryKeyword,
+        });
+        if (matchingTitle) return matchingTitle;
+        if (primaryKeyword.length >= 30 && primaryKeyword.length <= 70) {
+          return primaryKeyword.charAt(0).toUpperCase() + primaryKeyword.slice(1);
+        }
+        if (primaryKeyword.length > 70) return clampStr(briefSeo.seo_title || generatedPostTitle, 60);
         const rawBase =
           primaryKeyword &&
           !generatedPostTitle.toLowerCase().includes(primaryKeyword.toLowerCase())
@@ -787,20 +692,12 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         updatedAt: nowIso,
         lastModified: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
         isNew: true,
-        seoScore: 85,
-        geoScore: 80,
         status: "Draft",
         visibility: "hidden",
         keyword: kwString,
         tags: kwArray.slice(0, 5).join(", ") || "SEO, GEO, Blog",
-        hasAnswerBlock:
-          Array.isArray(data.blocks) &&
-          data.blocks.some((b) => b?.type === "answer-block")
-            ? true
-            : insertSectionSummary,
-        hasFaqSchema:
-          Array.isArray(data.blocks) &&
-          data.blocks.some((b) => b?.type === "faq-accordion" || b?.type === "faq"),
+        hasAnswerBlock: Boolean(data.blocks?.some((b) => b?.type === "answer-block")),
+        hasFaqSchema: Boolean(getEditorFaqSchema(data.blocks)),
         enableArticleSchema: true,
         enableBreadcrumbSchema: true,
         enableSiteNameSchema: true,
@@ -829,22 +726,15 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
           excludedHeadingTypes: [],
         },
         blocks: data.blocks,
-        outline: parsedSections,
+        outline: data.normalizedOutline || parsedSections,
       };
 
       await Promise.resolve(onCompleteGeneration(generatedPost));
-      setGeneratingProgress(100);
-      setGeneratingStep(
-        isViUi
-          ? "Đã lưu nháp & đồng bộ Shopify (Hidden)!"
-          : "Saved draft & synced to Shopify (Hidden)!"
-      );
     } catch (err) {
+      setGeneration(null);
       alert(err.message);
     } finally {
-      setIsGenerating(false);
-      setGeneratingProgress(0);
-      setGeneratingStep("");
+      if (!PREVIEW_GENERATION) setGeneration(null);
     }
   };
 
@@ -881,39 +771,39 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               icon={ArrowLeftIcon}
               variant="tertiary"
               onClick={onBack}
-              accessibilityLabel="Back to Content Studio"
+              accessibilityLabel={t("aiGeneratorSetup.backAria", "Back to Content Studio")}
             />
             <Text variant="headingLg" as="h1" fontWeight="bold">
-              Create blog post
+              {t("aiGeneratorSetup.pageTitle", "Create blog post")}
             </Text>
+            {PREVIEW_GENERATION && <Badge>{isVi ? "Xem thử" : "Preview"}</Badge>}
           </InlineStack>
         </div>
 
         <Card>
           <BlockStack gap="500">
             <Text variant="headingMd" as="h2" fontWeight="bold">
-              AI Generate
+              {t("aiGeneratorSetup.cardTitle", "AI Generate")}
             </Text>
 
             {initialBrief && (
-              <Banner tone="success" title="Content Brief applied">
+              <Banner tone="success" title={t("aiGeneratorSetup.briefAppliedTitle", "Content Brief applied")}>
                 <p>
-                  Your outline, SEO settings, and verified talking points are ready for this post:{" "}
-                  <strong>{initialBrief.dominant_intent || "Informational"}</strong> ({initialBrief.funnel_stage || "TOFU"}) •{" "}
-                  <strong>~{initialBrief.target_word_count || 1800} words</strong> •{" "}
+                  {initialBrief.dominant_intent || "Informational"} ({initialBrief.funnel_stage || "TOFU"}) •{" "}
+                  <strong>~{initialBrief.target_word_count || 1800} {t("aiGeneratorSetup.wordsUnit", "words")}</strong> •{" "}
                   <strong>
                     {Array.isArray(initialBrief.key_talking_points)
                       ? initialBrief.key_talking_points.length
                       : 0}{" "}
-                    key points
+                    {t("aiGeneratorSetup.keyPointsUnit", "key points")}
                   </strong>
-                  {initialBrief.featured_image_prompt ? " • Cover image idea ready" : ""}
+                  {initialBrief.featured_image_prompt ? ` • ${t("aiGeneratorSetup.coverImageReady", "Cover image idea ready")}` : ""}
                   {Array.isArray(initialBrief.eeat_and_media_plan?.store_products) &&
                   initialBrief.eeat_and_media_plan.store_products.length > 0
-                    ? ` • ${initialBrief.eeat_and_media_plan.store_products.length} store product(s)`
+                    ? ` • ${initialBrief.eeat_and_media_plan.store_products.length} ${t("aiGeneratorSetup.storeProductsUnit", "store product(s)")}`
                     : ""}
                   {initialBrief.eeat_and_media_plan?.recommended_author?.name
-                    ? ` • Author: ${initialBrief.eeat_and_media_plan.recommended_author.name}`
+                    ? ` • ${t("aiGeneratorSetup.authorPrefix", "Author")}: ${initialBrief.eeat_and_media_plan.recommended_author.name}`
                     : ""}
                 </p>
               </Banner>
@@ -940,6 +830,8 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             />
 
             <TypeSpecificSettingsCard
+              includeFaq={includeFaq}
+              onToggleFaq={() => setIncludeFaq((enabled) => !enabled)}
               insertSectionSummary={insertSectionSummary}
               onToggleSectionSummary={() =>
                 setInsertSectionSummary(!insertSectionSummary)
@@ -963,7 +855,7 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               onGenerateTitle={handleGenerateTitle}
               isGeneratingTitle={isGeneratingTitle}
               titleCandidates={titleCandidates}
-              outline={outline}
+              outline={visibleOutline}
               onOutlineChange={setOutline}
               keywords={keywords}
               briefContext={outlineBriefContext}
@@ -978,9 +870,9 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
               featuredImageQuality={featuredImageQuality}
               onFeaturedImageQualityChange={setFeaturedImageQuality}
               onGenerate={handleGenerate}
-              isGenerating={isGenerating}
-              generatingProgress={generatingProgress}
-              generatingStep={generatingStep}
+              generationProgress={
+                generation && <GenerationProgress progress={generation} preview={PREVIEW_GENERATION} />
+              }
               error={errors.title}
               onOutlineValidationError={handleOutlineValidationError}
             />
@@ -991,16 +883,16 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
       <Modal
         open={showKeywordModal}
         onClose={() => setShowKeywordModal(false)}
-        title="AI Keyword Suggestions"
+        title={t("aiGeneratorSetup.keywordModalTitle", "AI Keyword Suggestions")}
         primaryAction={{
-          content: "Done",
+          content: t("common.close", "Done"),
           onAction: () => setShowKeywordModal(false),
         }}
       >
         <Modal.Section>
           <BlockStack gap="300">
             <Text variant="bodySm" tone="subdued">
-              Click on high-opportunity keyword sets discovered by our GEO &amp; SEO intelligence engine:
+              {t("aiGeneratorSetup.keywordModalDesc", "Click on high-opportunity keyword sets discovered by our GEO & SEO intelligence engine:")}
             </Text>
             {suggestedKeywords.length > 0 ? (
               <BlockStack gap="150">
@@ -1031,7 +923,9 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
             ) : (
               <div style={{ textAlign: "center", padding: "28px 16px", backgroundColor: "#f9fafb", borderRadius: "8px" }}>
                 <Text variant="bodySm" tone="subdued">
-                  No saved keywords found. You can discover, analyze, and save keywords from the <strong>Keywords Suggestion</strong> module to use them here.
+                  {t("aiGeneratorSetup.noSavedKeywordsBefore", "No saved keywords found. You can discover, analyze, and save keywords from the ")}
+                  <strong>{t("aiGeneratorSetup.noSavedKeywordsModule", "Keywords Suggestion")}</strong>
+                  {t("aiGeneratorSetup.noSavedKeywordsAfter", " module to use them here.")}
                 </Text>
               </div>
             )}
@@ -1046,10 +940,10 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
           const item = selected[0];
           if (item) {
             setSelectedProducts((prev) =>
-              prev.some((p) => p.title === item.title) ? prev : [...prev, item]
+              prev.some((p) => p.id === item.id || (p.handle && p.handle === item.handle)) ? prev : [...prev, item]
             );
             setBusinessDesc((prev) =>
-              `${prev ? prev + " " : ""}Featured Product: ${item.title} (${item.price || ""}).`
+              `${prev ? prev + " " : ""}Featured Product: ${item.title}${item.price ? ` (${item.price})` : ""}.`
             );
             if (item.image) {
               setProductImage(item.image);
@@ -1065,6 +959,9 @@ export function AiGeneratorSetupView({ onBack, onCompleteGeneration, initialBrie
         onSelect={(selected) => {
           const item = selected[0];
           if (item) {
+            setSelectedCollections((prev) =>
+              prev.some((collection) => collection.id === item.id) ? prev : [...prev, item]
+            );
             setBusinessDesc((prev) =>
               `${prev ? prev + " " : ""}Featured Collection: ${item.title}.`
             );

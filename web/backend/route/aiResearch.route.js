@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Router } from "express";
-import { optionalShopifySession } from "../middleware/shopifyAuth.middleware.js";
+import { withAiShopContext } from "../middleware/shopifyAuth.middleware.js";
 import {
   generateGroundedKeywords,
   isFineTunedKeywordConfigured,
@@ -19,11 +19,9 @@ import { resolveGeminiModels } from "../services/geminiClient.service.js";
 
 const router = Router();
 
-// In-memory job store and cache for brief generation (prevents Cloudflare/Shopify 100s timeout)
 const briefJobs = new Map();
 const briefCache = new Map();
 
-// Periodic cleanup of jobs older than 15 minutes
 const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [id, job] of briefJobs.entries()) {
@@ -54,10 +52,6 @@ async function executeBriefGeneration(jobId, cacheKey, payload) {
   }
 }
 
-/**
- * GET /api/ai/research/health
- * Health check for the Dual-Provider (OpenAI GPT + Gemini SDK) Grounded Research Pipeline
- */
 router.get("/health", async (req, res) => {
   return res.status(200).json({
     success: true,
@@ -93,11 +87,7 @@ router.get("/health", async (req, res) => {
   });
 });
 
-/**
- * POST /api/ai/research/keywords
- * Generate real-data-grounded keywords from Google Autocomplete & OpenAI/Gemini curation
- */
-router.post("/keywords", async (req, res, next) => {
+router.post("/keywords", withAiShopContext, async (req, res, next) => {
   try {
     const {
       niche,
@@ -135,12 +125,7 @@ router.post("/keywords", async (req, res, next) => {
   }
 });
 
-/**
- * POST /api/ai/research/brief
- * Generate Web-Grounded SEO & GEO Content Brief with verified E-E-A-T citations
- * Returns an asynchronous Job ID immediately (<50ms) to prevent Cloudflare/Shopify timeouts
- */
-router.post("/brief", optionalShopifySession, async (req, res, next) => {
+router.post("/brief", withAiShopContext, async (req, res, next) => {
   try {
     const {
       primary_keyword,
@@ -215,10 +200,6 @@ router.post("/brief", optionalShopifySession, async (req, res, next) => {
   }
 });
 
-/**
- * GET /api/ai/research/brief/status/:jobId
- * Poll the status of a brief generation job
- */
 router.get("/brief/status/:jobId", async (req, res) => {
   const { jobId } = req.params;
   const job = briefJobs.get(jobId);

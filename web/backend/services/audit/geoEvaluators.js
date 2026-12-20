@@ -1,3 +1,5 @@
+import { findGeoComparison } from "../../../shared/geoComparison.js";
+
 export const CORE6_GEO_WEIGHTS = {
   aiCrawlers: 25,
   non_commodity_depth: 20,
@@ -194,15 +196,15 @@ export const evaluateGeoCriteria = ({
     GENERIC_AUTHOR_NAMES.has(resolvedAuthorName.toLowerCase());
   const hasAuthorEeat = Boolean(resolvedAuthorName && !isGenericAuthor);
 
-  const titleAndKw = `${signals.titles?.[0] || ""} ${signals.h1List?.[0] || ""} ${options?.focusKeyword || ""}`;
-  const isComparisonPost =
-    /\b(best|top|vs\.?|versus|compare|comparison|review|reviews|alternative|alternatives)\b/i.test(
-      titleAndKw
-    ) || /(so\s+sánh|tốt\s+nhất|đánh\s+giá|nên\s+chọn|top\s+\d+)/i.test(titleAndKw);
+  const comparisonMatch = findGeoComparison({
+    title: signals.titles?.[0],
+    h1: signals.h1List?.[0],
+    keyword: options.focusKeyword,
+  });
   const hasComparisonTransparency =
     hasGeoTypes && (mode === "draft" ? true : isFresh);
 
-  const criteriaList = [
+  const criteria = [
     makeGeoItem({
       key: "aiCrawlers",
       label: "Search & AI Crawlers Access",
@@ -419,7 +421,7 @@ export const evaluateGeoCriteria = ({
       msgFail: "Optional: No question-based subheadings detected",
       hint: "AEO formatting suggestion (unconfirmed officially by Google Search Central): conversational H2/H3 headings help frame common reader questions cleanly.",
     }),
-    ...(isComparisonPost
+    ...(comparisonMatch
       ? [
           makeGeoItem({
             key: "comparison_transparency",
@@ -436,6 +438,11 @@ export const evaluateGeoCriteria = ({
       : []),
   ];
 
+  const criteriaList = criteria.filter(({ key }) => {
+    if (!robotsInfo && key === "aiCrawlers") return false;
+    if (mode === "html" && key === "ssr_html_readability") return false;
+    return true;
+  });
   const activeCriteriaList =
     scoringMode === "core6"
       ? criteriaList.filter((item) =>
@@ -453,6 +460,8 @@ export const evaluateGeoCriteria = ({
     score,
     core6Score,
     fullScore,
+    comparisonMatch,
+    scoreCapped: score < rawScore,
     rank,
     checklist: {
       common: activeCriteriaList.filter((c) => !c.passed && c.bucket === "common"),

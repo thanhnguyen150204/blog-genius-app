@@ -10,15 +10,13 @@ import {
 } from "@shopify/polaris";
 import { MagicIcon } from "@shopify/polaris-icons";
 import { LANGUAGE_OPTIONS, TARGET_MARKET_OPTIONS } from "./SettingsHelpers";
+import { BusinessInfoActions } from "../common/ShopBusinessInfo";
 import { useI18n } from "../../i18n/I18nContext";
 
 export default function AiInfoSection({
-  businessDesc,
-  setBusinessDesc,
+  businessInfo,
   businessDescLang,
   setBusinessDescLang,
-  targetCustomer,
-  setTargetCustomer,
   targetCustomerLang,
   setTargetCustomerLang,
   brandVoice,
@@ -28,6 +26,7 @@ export default function AiInfoSection({
   onAutoSuggestAI,
 }) {
   const { t } = useI18n();
+  const { businessDesc, setBusinessDesc, targetCustomer, setTargetCustomer, disabled } = businessInfo;
   return (
     <Layout.AnnotatedSection
       id="ai-info"
@@ -55,6 +54,7 @@ export default function AiInfoSection({
                 <Button
                   variant="plain"
                   icon={MagicIcon}
+                  disabled={disabled}
                   onClick={() => onAutoSuggestAI("businessDesc")}
                   accessibilityLabel="Generate description with AI"
                 />
@@ -65,6 +65,7 @@ export default function AiInfoSection({
               labelHidden
               multiline={3}
               value={businessDesc}
+              disabled={disabled}
               onChange={(val) => setBusinessDesc(val.slice(0, 500))}
               placeholder={t("settings.aiInfo.businessDescPlaceholder")}
               autoComplete="off"
@@ -92,6 +93,7 @@ export default function AiInfoSection({
                 <Button
                   variant="plain"
                   icon={MagicIcon}
+                  disabled={disabled}
                   onClick={() => onAutoSuggestAI("targetCustomer")}
                   accessibilityLabel="Generate target customer with AI"
                 />
@@ -102,6 +104,7 @@ export default function AiInfoSection({
               labelHidden
               multiline={3}
               value={targetCustomer}
+              disabled={disabled}
               onChange={(val) => setTargetCustomer(val.slice(0, 500))}
               placeholder={t("settings.aiInfo.targetCustomerPlaceholder")}
               autoComplete="off"
@@ -109,6 +112,8 @@ export default function AiInfoSection({
               showCharacterCount
             />
           </BlockStack>
+
+          <BusinessInfoActions info={businessInfo} />
 
           {/* Brand voice */}
           <BlockStack gap="200">

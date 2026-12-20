@@ -7,11 +7,17 @@ import {
   ElementCategorySection,
 } from "./elements";
 import { useI18n } from "../../../i18n/I18nContext";
+import { SidebarLanguageBar } from "./SidebarLanguageBar";
 import "./scratchSidebar.scss";
 
-export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [] }) {
+export function ScratchSidebarElements({
+  postData = {},
+  onChange,
+  onInsertBlock,
+  onSelectTool,
+  blocks = [],
+}) {
   const { t } = useI18n();
-  const [selectedLanguage, setSelectedLanguage] = useState("en");
   const hasSummaryBlock = blocks.some((b) => b?.type === "answer-block");
 
   const languageOptions = [
@@ -46,29 +52,11 @@ export function ScratchSidebarElements({ onInsertBlock, onSelectTool, blocks = [
   return (
     <div className="sb-sidebar-shell">
       <div className="sb-sidebar-scroll">
-        {/* Top Floating Language Card */}
-        <div className="sb-translation-slot">
-          <div className="sb-translation-bar">
-            <div className="sb-translation-bar__select">
-              <Select
-                label="Language"
-                labelHidden
-                options={languageOptions}
-                value={selectedLanguage}
-                onChange={setSelectedLanguage}
-              />
-            </div>
-            <Tooltip content={t("studio.elements.translateContent")} preferredPosition="below">
-              <Button
-                icon={LanguageIcon}
-                variant="tertiary"
-                accessibilityLabel={t("studio.elements.translateContent")}
-              />
-            </Tooltip>
-          </div>
-        </div>
+        <SidebarLanguageBar
+          value={postData?.language || "en"}
+          onChange={(val) => onChange?.({ language: val, languageManuallySet: true })}
+        />
 
-        {/* Element Cards */}
         <div className="sb-cards">
           <div className="sb-section-header">
             <Text variant="headingMd" as="h5">

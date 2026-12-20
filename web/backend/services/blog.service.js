@@ -1,12 +1,12 @@
 import mongoose from "mongoose";
+import { articleKeywords, selectArticleTitle } from "../../shared/articleKeywords.js";
+import { futurePublication } from "../../shared/articleSchedule.js";
+import { runSeoGeoAudit } from "./seoGeoAudit.service.js";
 import * as blogRepo from "../repo/blog.repo.js";
 import * as productRepo from "../repo/product.repo.js";
 import * as shopifyGraphqlService from "./shopifyGraphql.service.js";
 import { resolveAuthorProfileForBlog } from "./author.service.js";
-import {
-  compileDraftToHtml,
-  extractPageSignals,
-} from "./audit/htmlAndSchemaParser.helper.js";
+import { compileDraftToHtml } from "./audit/htmlAndSchemaParser.helper.js";
 
 const generateSlug = (title) => {
   return (
@@ -19,37 +19,6 @@ const generateSlug = (title) => {
     "-" +
     Date.now().toString(36)
   );
-};
-
-const computeQuickArticleScores = (article) => {
-  const title = article.metaTitle || article.title || "";
-  const desc = article.metaDescription || article.excerpt || "";
-  const html = `<html><head><title>${title}</title><meta name="description" content="${desc}"></head><body><main><article>${article.bodyHtml || ""}</article></main></body></html>`;
-
-  try {
-    const signals = extractPageSignals(html, {
-      finalUrl: article.liveUrl || "https://example.myshopify.com/blogs/news/post",
-    });
-    let seo = 100;
-    if (title.length < 30 || title.length > 60) seo -= 10;
-    if (desc.length < 70 || desc.length > 160) seo -= 8;
-    if (signals.wordCount < 300) seo -= 7;
-    if (signals.images.some((img) => !img.hasAltAttr || img.alt === "")) seo -= 6;
-    if (signals.headings.length === 0) seo -= 5;
-
-    let geo = 30; 
-    if (signals.hasSummaryBlock) geo += 20;
-    if (signals.faqNode || /faq-item|faqpage/i.test(article.bodyHtml || "")) geo += 20;
-    if (signals.hasStructuredTable || signals.hasStructuredList) geo += 15;
-    if (article.author && article.author !== "Default (Store Default)") geo += 15;
-
-    return {
-      seoScore: Math.max(0, Math.min(100, seo)),
-      geoScore: Math.max(0, Math.min(100, geo)),
-    };
-  } catch {
-    return { seoScore: 70, geoScore: 60 };
-  }
 };
 
 export const getBlogs = async (
@@ -76,6 +45,11 @@ export const getBlogs = async (
     ? dbDocsRaw.map((d) => (typeof d.toObject === "function" ? d.toObject() : d))
     : [];
 
+  if (shopifyRes.articles?.length) {
+    await blogRepo.reconcileSchedules(shopDomain, dbDocs, shopifyRes.articles)
+      .catch((error) => console.warn("[Blog] Schedule refresh failed", error.message));
+  }
+
   const mergedByShopifyId = new Map();
   const mergedList = [];
 
@@ -94,11 +68,16 @@ export const getBlogs = async (
   for (const sArticle of shopifyRes.articles || []) {
     const existing = mergedByShopifyId.get(String(sArticle.shopifyArticleId));
     if (existing) {
-      existing.liveUrl = existing.liveUrl || sArticle.liveUrl;
+      // Shopify owns the publication clock, including changes made outside the app.
+      existing.status = sArticle.status?.toLowerCase() === "published" ? "published" : "draft";
+      existing.publishedAt = sArticle.publishedAt || null;
+      existing.liveUrl = existing.status === "published" ? sArticle.liveUrl || existing.liveUrl : null;
       existing.handle = existing.handle || sArticle.handle;
       existing.blogCategory = existing.blogCategory || sArticle.blogCategory;
       existing.shopifyBlogId = existing.shopifyBlogId || sArticle.shopifyBlogId;
       existing.tags = existing.tags || sArticle.tags;
+      existing.featuredImage = existing.featuredImage || sArticle.featuredImage;
+      existing.imageAlt = existing.imageAlt || sArticle.imageAlt || "";
       existing.bodyHtml =
         existing.content && existing.content !== "<p></p>"
           ? existing.content
@@ -107,7 +86,6 @@ export const getBlogs = async (
       continue;
     }
 
-    const quickScores = computeQuickArticleScores(sArticle);
     mergedList.push({
       _id: sArticle.shopifyArticleId,
       id: sArticle.shopifyArticleId,
@@ -137,8 +115,8 @@ export const getBlogs = async (
       featuredImage: sArticle.featuredImage,
       imageAlt: sArticle.imageAlt,
       liveUrl: sArticle.liveUrl,
-      seoScore: quickScores.seoScore,
-      geoScore: quickScores.geoScore,
+      seoScore: null,
+      geoScore: null,
       blocks: [],
       outline: [],
       aiGenerated: false,
@@ -326,7 +304,7 @@ const ensureContentWithSchemas = async (
   const resolvedAuthor = await resolveAuthorProfileForBlog(shopDomain, data).catch(
     () => null
   );
-  const { articleBodyWithSchemas, schemaBlock } = compileDraftToHtml({
+  const { articleBodyWithSchemas, schemaBlock, hasFaqSchema } = compileDraftToHtml({
     postData: {
       ...data,
       seoTitle: data.metaTitle || data.seoTitle || data.title,
@@ -338,18 +316,18 @@ const ensureContentWithSchemas = async (
     authorProfile: resolvedAuthor,
   });
 
-  if (hasBlocks && articleBodyWithSchemas) {
+  if (hasBlocks) {
     return {
       ...data,
       blocks: hydratedBlocks,
+      hasFaqSchema,
       ...(resolvedAuthor?._id && !data.authorId ? { authorId: resolvedAuthor._id } : {}),
       ...(resolvedAuthor && !data.authorProfile ? { authorProfile: resolvedAuthor } : {}),
-      bodyHtml: articleBodyWithSchemas,
-      content: articleBodyWithSchemas,
+      bodyHtml: articleBodyWithSchemas || "<p></p>",
+      content: articleBodyWithSchemas || "<p></p>",
     };
   }
 
-  if (!schemaBlock) return data;
   const cleanContent = String(data.content || "")
     .replace(/<!--\s*bloggenius-schema-start\s*-->[\s\S]*?<!--\s*bloggenius-schema-end\s*-->/gi, "")
     .trim();
@@ -358,6 +336,7 @@ const ensureContentWithSchemas = async (
     ...data,
     ...(resolvedAuthor?._id && !data.authorId ? { authorId: resolvedAuthor._id } : {}),
     ...(resolvedAuthor && !data.authorProfile ? { authorProfile: resolvedAuthor } : {}),
+    hasFaqSchema,
     bodyHtml: nextBody,
     content: nextBody,
   };
@@ -389,11 +368,8 @@ const applyShopifySyncResultToBlog = async (blogDoc, shopDomain, syncRes) => {
     ...(sArt.handle ? { handle: sArt.handle } : {}),
     liveUrl,
     status: sArt.isPublished ? "published" : "draft",
-    ...(sArt.publishedAt
-      ? { publishedAt: new Date(sArt.publishedAt) }
-      : sArt.isPublished && !blogDoc.publishedAt
-      ? { publishedAt: new Date() }
-      : {}),
+    publishedAt: sArt.publishedAt ? new Date(sArt.publishedAt)
+      : sArt.isPublished ? blogDoc.publishedAt || new Date() : null,
     lastSyncedAt: new Date(),
   };
 
@@ -415,14 +391,41 @@ const normalizeAuthorId = (authorId) =>
 export const createBlog = async (shopDomain, data) => {
   const safeInput = {
     ...data,
+    ...(data?.keywords !== undefined ? { keywords: articleKeywords(data.keywords) } : {}),
     ...(data?.authorId !== undefined ? { authorId: normalizeAuthorId(data.authorId) } : {}),
   };
   const slug = await ensureUniqueSlug(safeInput.slug, safeInput.title);
+  const generatedDraft = safeInput.aiGenerated && !safeInput.shopifyArticleId &&
+    (safeInput.blocks?.length || safeInput.bodyHtml || safeInput.content);
+  if (generatedDraft) {
+    safeInput.metaTitle = selectArticleTitle({
+      title: safeInput.title, seoTitle: safeInput.metaTitle, keyword: safeInput.keywords,
+    }) || safeInput.metaTitle || safeInput.title;
+  }
   const normalizedData = await ensureContentWithSchemas(shopDomain, safeInput, {
     forceRefreshSchema: true,
   });
   syncEmbeddedProductsToDb(shopDomain, normalizedData);
 
+  if (generatedDraft) {
+    // Check the hydrated editor blocks. Live theme and network checks require a published URL.
+    let audit = null;
+    try {
+      audit = await runSeoGeoAudit({
+        postData: { ...normalizedData, slug, handle: normalizedData.handle || slug, seoTitle: normalizedData.metaTitle },
+        blocks: normalizedData.blocks,
+        shopDomain,
+        includeBrokenLinks: false,
+        includeCwv: false,
+      });
+    } catch (error) {
+      console.warn("[Blog] Draft audit failed:", error.message);
+    }
+    normalizedData.lastAudit = audit;
+    normalizedData.lastAuditedAt = audit?.scannedAt ?? null;
+    normalizedData.seoScore = audit?.seo?.score ?? null;
+    normalizedData.geoScore = audit?.geo?.score ?? null;
+  }
   return blogRepo.createBlog({
     ...normalizedData,
     content: normalizedData.content || normalizedData.bodyHtml || "<p></p>",
@@ -437,6 +440,7 @@ export const updateBlog = async (shopDomain, id, data) => {
     typeof existing.toObject === "function" ? existing.toObject() : existing;
   const safeData = {
     ...data,
+    ...(data?.keywords !== undefined ? { keywords: articleKeywords(data.keywords) } : {}),
     ...(data?.authorId !== undefined ? { authorId: normalizeAuthorId(data.authorId) } : {}),
   };
   if (typeof safeData.slug === "string" && safeData.slug.trim()) {
@@ -446,10 +450,16 @@ export const updateBlog = async (shopDomain, id, data) => {
       id
     );
   }
-  const mergedForSchema = {
-    ...existingPlain,
-    ...safeData,
-  };
+  const clearedBlocks =
+    Array.isArray(safeData.blocks) && safeData.blocks.length === 0 && existingPlain.blocks?.length > 0;
+  if (clearedBlocks) {
+    safeData.hasFaqSchema = false;
+    const newContent = safeData.content !== existingPlain.content && safeData.content;
+    const newBody = safeData.bodyHtml !== existingPlain.bodyHtml && safeData.bodyHtml;
+    safeData.content = newContent || newBody || "<p></p>";
+    safeData.bodyHtml = safeData.content;
+  }
+  const mergedForSchema = { ...existingPlain, ...safeData };
   const authorOrSchemaChanged =
     safeData.author !== undefined ||
     safeData.authorId !== undefined ||
@@ -499,6 +509,18 @@ export const updateBlog = async (shopDomain, id, data) => {
   return blogRepo.updateBlog(id, normalizedData);
 };
 
+function validateSchedule(data, syncToShopify) {
+  const at = data.scheduledAt;
+  if (at == null) return;
+  const time = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!syncToShopify || data.status === "published" || !(time > Date.now()) ||
+      new Date(time).toISOString() !== at) {
+    const error = new Error("Scheduling requires a hidden article and a future ISO timestamp.");
+    error.status = 400;
+    throw error;
+  }
+}
+
 export const createAndSyncBlog = async (
   shopDomain,
   data = {},
@@ -516,7 +538,9 @@ export const createAndSyncBlog = async (
     }
   }
 
-  const savedBlog = await createBlog(shopDomain, data);
+  validateSchedule(data, syncToShopify);
+  const { scheduledAt, publishedAt: _publishedAt, ...content } = data;
+  const savedBlog = await createBlog(shopDomain, content);
   if (!syncToShopify) {
     return {
       blog: savedBlog,
@@ -531,7 +555,7 @@ export const createAndSyncBlog = async (
   const syncRes = await shopifyGraphqlService.syncArticleWithShopify(
     shopDomain,
     plain,
-    { createRedirect }
+    { createRedirect, scheduledAt }
   );
   const finalBlog = await applyShopifySyncResultToBlog(
     savedBlog,
@@ -589,8 +613,16 @@ export const updateAndSyncBlog = async (
     throw error;
   }
 
+  validateSchedule(data, syncToShopify);
   const oldHandle = targetDoc.handle || "";
-  const updatedBlog = await updateBlog(shopDomain, String(targetDoc._id), data);
+  const { scheduledAt, publishedAt: _publishedAt, ...content } = data;
+  const wasScheduled = Boolean(futurePublication(targetDoc));
+  // Keep the last confirmed visibility until Shopify acknowledges a schedule change.
+  if (scheduledAt || wasScheduled) {
+    delete content.status;
+    delete content.liveUrl;
+  }
+  const updatedBlog = await updateBlog(shopDomain, String(targetDoc._id), content);
 
   if (!syncToShopify) {
     return {
@@ -608,7 +640,7 @@ export const updateAndSyncBlog = async (
   const syncRes = await shopifyGraphqlService.syncArticleWithShopify(
     shopDomain,
     plain,
-    { oldHandle, createRedirect }
+    { oldHandle, createRedirect, scheduledAt, requestedStatus: data.status, wasScheduled }
   );
   const finalBlog = await applyShopifySyncResultToBlog(
     updatedBlog,

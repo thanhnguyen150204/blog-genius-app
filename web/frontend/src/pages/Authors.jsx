@@ -45,6 +45,7 @@ import {
 } from "@shopify/polaris-icons";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { addImageToLibrary, getImageLibrary } from "../mock/imageLibraryData";
+import { useI18n } from "../i18n/I18nContext";
 import "./Authors.css";
 
 const GENERIC_AUTHOR_NAMES = new Set([
@@ -250,6 +251,7 @@ const EMPTY_FORM = {
 
 export default function Authors() {
   const shopify = useAppBridge();
+  const { t, isVi } = useI18n();
   const [authors, setAuthors] = useState([]);
   const [shopDomain, setShopDomain] = useState("");
   const [loading, setLoading] = useState(true);
@@ -285,7 +287,10 @@ export default function Authors() {
       const res = await fetch("/api/authors");
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.message || `Failed to load authors (${res.status})`);
+        throw new Error(
+          data?.message ||
+            t("authorsPage.loadFailed", "Failed to load authors ({status})").replace("{status}", res.status)
+        );
       }
       setAuthors(Array.isArray(data.authors) ? data.authors : []);
       if (data.shopDomain) setShopDomain(data.shopDomain);
@@ -309,13 +314,13 @@ export default function Authors() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.message || "Could not sync authors");
+        throw new Error(data?.message || t("authorsPage.syncFailed", "Could not sync authors"));
       }
       setAuthors(Array.isArray(data.authors) ? data.authors : []);
       shopify.toast?.show(
         data.createdCount > 0
-          ? `Imported ${data.createdCount} author(s) from store articles`
-          : "All store authors are already up to date"
+          ? t("authorsPage.syncImported", "Imported {count} author(s) from store articles").replace("{count}", data.createdCount)
+          : t("authorsPage.syncUpToDate", "All store authors are already up to date")
       );
     } catch (err) {
       setErrorMsg(err.message);
@@ -376,7 +381,7 @@ export default function Authors() {
     if (e.target) e.target.value = "";
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      setFormError("Please select an image file (JPG, PNG, WebP).");
+      setFormError(t("authorsPage.errSelectImage", "Please select an image file (JPG, PNG, WebP)."));
       return;
     }
     try {
@@ -388,7 +393,7 @@ export default function Authors() {
         title: form.name ? `Author: ${form.name}` : file.name,
       });
     } catch (err) {
-      setFormError(err.message || "Could not process selected image.");
+      setFormError(err.message || t("authorsPage.errProcessImage", "Could not process selected image."));
     }
   };
 
@@ -409,11 +414,11 @@ export default function Authors() {
     const trimmed = newSameAsUrl.trim();
     if (!trimmed) return;
     if (!isHttpUrl(trimmed)) {
-      setSameAsInputError("Must start with https://");
+      setSameAsInputError(t("authorsPage.errHttpsRequired", "Must start with https://"));
       return;
     }
     if (form.sameAs.some((u) => u.toLowerCase() === trimmed.toLowerCase())) {
-      setSameAsInputError("Already added");
+      setSameAsInputError(t("authorsPage.errAlreadyAdded", "Already added"));
       return;
     }
     setSameAsInputError(null);
@@ -439,15 +444,15 @@ export default function Authors() {
   const handleSaveAuthor = async () => {
     const cleanName = form.name.trim();
     if (!cleanName) {
-      setFormError("Author name is required.");
+      setFormError(t("authorsPage.errNameRequired", "Author name is required."));
       return;
     }
     if (GENERIC_AUTHOR_NAMES.has(cleanName.toLowerCase())) {
-      setFormError(`"${cleanName}" is generic. Use a real person's name.`);
+      setFormError(t("authorsPage.errGenericName", "\"{name}\" is generic. Use a real person's name.").replace("{name}", cleanName));
       return;
     }
     if (form.profileUrl.trim() && !isHttpUrl(form.profileUrl.trim())) {
-      setFormError("Author URL must start with https:// or http://");
+      setFormError(t("authorsPage.errInvalidProfileUrl", "Author URL must start with https:// or http://"));
       return;
     }
 
@@ -478,13 +483,15 @@ export default function Authors() {
       );
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.message || "Failed to save author");
+        throw new Error(data?.message || t("authorsPage.errSaveFailed", "Failed to save author"));
       }
 
       setEditorOpen(false);
       await fetchAuthors();
       shopify.toast?.show(
-        isEdit ? `Updated "${cleanName}"` : `Added "${cleanName}"`
+        isEdit
+          ? t("authorsPage.toastUpdated", "Updated \"{name}\"").replace("{name}", cleanName)
+          : t("authorsPage.toastAdded", "Added \"{name}\"").replace("{name}", cleanName)
       );
     } catch (err) {
       setFormError(err.message);
@@ -500,9 +507,9 @@ export default function Authors() {
         { method: "POST" }
       );
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.message || "Failed to update default");
+      if (!res.ok) throw new Error(data?.message || t("authorsPage.errSetDefaultFailed", "Failed to update default"));
       await fetchAuthors();
-      shopify.toast?.show(`"${author.name}" set as default`);
+      shopify.toast?.show(t("authorsPage.toastSetDefault", "\"{name}\" set as default").replace("{name}", author.name));
     } catch (err) {
       setErrorMsg(err.message);
     }
@@ -517,10 +524,10 @@ export default function Authors() {
         { method: "DELETE" }
       );
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.message || "Failed to delete author");
+      if (!res.ok) throw new Error(data?.message || t("authorsPage.errDeleteFailed", "Failed to delete author"));
       setDeleteTarget(null);
       await fetchAuthors();
-      shopify.toast?.show(`Removed "${deleteTarget.name}"`);
+      shopify.toast?.show(t("authorsPage.toastRemoved", "Removed \"{name}\"").replace("{name}", deleteTarget.name));
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -532,7 +539,7 @@ export default function Authors() {
     try {
       navigator.clipboard?.writeText(JSON.stringify(obj, null, 2));
       setCopiedJsonLd(true);
-      shopify.toast?.show("JSON-LD copied");
+      shopify.toast?.show(t("authorsPage.jsonLdCopied", "JSON-LD copied"));
       setTimeout(() => setCopiedJsonLd(false), 2000);
     } catch {
       // ignore clipboard errors
@@ -581,16 +588,18 @@ export default function Authors() {
   return (
     <div className="bg-authors-page">
       <Page
-        title="Authors"
-        subtitle="Manage verified Person profiles for Google Article schema & E-E-A-T."
+        title={t("authorsPage.title", "Authors")}
+        subtitle={t("authorsPage.subtitle", "Manage verified Person profiles for Google Article schema & E-E-A-T.")}
         primaryAction={{
-          content: "Add Author",
+          content: t("authorsPage.addAuthor", "Add Author"),
           icon: PlusIcon,
           onAction: openCreateModal,
         }}
         secondaryActions={[
           {
-            content: syncing ? "Syncing..." : "Sync from Store",
+            content: syncing
+              ? t("authorsPage.syncing", "Syncing...")
+              : t("authorsPage.syncFromStore", "Sync from Store"),
             icon: RefreshIcon,
             loading: syncing,
             onAction: handleSyncFromStore,
@@ -612,7 +621,7 @@ export default function Authors() {
               <Card padding="400">
                 <div className="bg-authors-kpi-card">
                   <Text as="span" variant="bodySm" tone="subdued">
-                    Total Authors
+                    {t("authorsPage.totalAuthors", "Total Authors")}
                   </Text>
                   <div className="bg-authors-kpi-value">{stats.total}</div>
                 </div>
@@ -622,7 +631,7 @@ export default function Authors() {
                 <div className="bg-authors-kpi-card">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text as="span" variant="bodySm" tone="subdued">
-                      E-E-A-T Optimal
+                      {t("authorsPage.eeatOptimal", "E-E-A-T Optimal")}
                     </Text>
                     <Badge
                       tone={
@@ -645,7 +654,7 @@ export default function Authors() {
               <Card padding="400">
                 <div className="bg-authors-kpi-card">
                   <Text as="span" variant="bodySm" tone="subdued">
-                    Social Links (sameAs)
+                    {t("authorsPage.socialLinks", "Social Links (sameAs)")}
                   </Text>
                   <div className="bg-authors-kpi-value">{stats.totalSameAs}</div>
                 </div>
@@ -655,12 +664,14 @@ export default function Authors() {
                 <div className="bg-authors-kpi-card">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text as="span" variant="bodySm" tone="subdued">
-                      Default Author
+                      {t("authorsPage.defaultAuthor", "Default Author")}
                     </Text>
-                    {stats.defaultAuthor && <Badge tone="success">Active</Badge>}
+                    {stats.defaultAuthor && (
+                      <Badge tone="success">{t("authorsPage.active", "Active")}</Badge>
+                    )}
                   </InlineStack>
                   <Text as="p" variant="headingMd" fontWeight="bold" truncate>
-                    {stats.defaultAuthor?.name || "Not set"}
+                    {stats.defaultAuthor?.name || t("authorsPage.notSet", "Not set")}
                   </Text>
                 </div>
               </Card>
@@ -673,9 +684,9 @@ export default function Authors() {
                 <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
                   <div style={{ minWidth: "240px", flex: "1 1 260px", maxWidth: "380px" }}>
                     <TextField
-                      label="Search authors"
+                      label={t("authorsPage.searchLabel", "Search authors")}
                       labelHidden
-                      placeholder="Search authors..."
+                      placeholder={t("authorsPage.searchPlaceholder", "Search authors...")}
                       value={searchQuery}
                       onChange={setSearchQuery}
                       prefix={<Icon source={SearchIcon} tone="subdued" />}
@@ -689,19 +700,22 @@ export default function Authors() {
                       pressed={readinessFilter === "all"}
                       onClick={() => setReadinessFilter("all")}
                     >
-                      All ({authors.length})
+                      {t("authorsPage.filterAll", "All ({count})").replace("{count}", authors.length)}
                     </Button>
                     <Button
                       pressed={readinessFilter === "optimal"}
                       onClick={() => setReadinessFilter("optimal")}
                     >
-                      Optimal ({stats.optimal})
+                      {t("authorsPage.filterOptimal", "Optimal ({count})").replace("{count}", stats.optimal)}
                     </Button>
                     <Button
                       pressed={readinessFilter === "needs-setup"}
                       onClick={() => setReadinessFilter("needs-setup")}
                     >
-                      Needs Setup ({Math.max(0, authors.length - stats.optimal)})
+                      {t("authorsPage.filterNeedsSetup", "Needs Setup ({count})").replace(
+                        "{count}",
+                        Math.max(0, authors.length - stats.optimal)
+                      )}
                     </Button>
                   </ButtonGroup>
                 </InlineStack>
@@ -712,29 +726,30 @@ export default function Authors() {
                   <InlineStack align="center" gap="200">
                     <Spinner size="small" />
                     <Text as="span" tone="subdued">
-                      Loading authors...
+                      {t("authorsPage.loadingAuthors", "Loading authors...")}
                     </Text>
                   </InlineStack>
                 </Box>
               ) : authors.length === 0 ? (
                 <Box padding="600">
                   <EmptyState
-                    heading="Add your first author profile"
+                    heading={t("authorsPage.emptyHeading", "Add your first author profile")}
                     action={{
-                      content: "Add Author",
+                      content: t("authorsPage.addAuthor", "Add Author"),
                       icon: PlusIcon,
                       onAction: openCreateModal,
                     }}
                     secondaryAction={{
-                      content: "Sync from Store",
+                      content: t("authorsPage.syncFromStore", "Sync from Store"),
                       onAction: handleSyncFromStore,
                       loading: syncing,
                     }}
                     image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
                   >
                     <p>
-                      Create real author profiles once and reuse them across Studio articles for
-                      rich Google <code>Person</code> schema.
+                      {t("authorsPage.emptyDescBefore", "Create real author profiles once and reuse them across Studio articles for rich Google ")}
+                      <code>Person</code>
+                      {t("authorsPage.emptyDescAfter", " schema.")}
                     </p>
                   </EmptyState>
                 </Box>
@@ -742,7 +757,7 @@ export default function Authors() {
                 <Box padding="600">
                   <BlockStack gap="200" inlineAlign="center">
                     <Text as="p" variant="bodyMd">
-                      No matching authors.
+                      {t("authorsPage.noMatches", "No matching authors.")}
                     </Text>
                     <Button
                       onClick={() => {
@@ -750,22 +765,25 @@ export default function Authors() {
                         setReadinessFilter("all");
                       }}
                     >
-                      Clear filters
+                      {t("authorsPage.clearFilters", "Clear filters")}
                     </Button>
                   </BlockStack>
                 </Box>
               ) : (
                 <IndexTable
-                  resourceName={{ singular: "author", plural: "authors" }}
+                  resourceName={{
+                    singular: t("authorsPage.resourceSingular", "author"),
+                    plural: t("authorsPage.resourcePlural", "authors"),
+                  }}
                   itemCount={filteredAuthors.length}
                   selectable={false}
                   headings={[
-                    { title: "Author" },
-                    { title: "Profile URL" },
-                    { title: "Links & Topics" },
-                    { title: "Schema" },
-                    { title: "Posts", alignment: "end" },
-                    { title: "Actions", alignment: "end" },
+                    { title: t("authorsPage.colAuthor", "Author") },
+                    { title: t("authorsPage.colProfileUrl", "Profile URL") },
+                    { title: t("authorsPage.colLinksTopics", "Links & Topics") },
+                    { title: t("authorsPage.colSchema", "Schema") },
+                    { title: t("authorsPage.colPosts", "Posts"), alignment: "end" },
+                    { title: t("authorsPage.colActions", "Actions"), alignment: "end" },
                   ]}
                 >
                   {filteredAuthors.map((author, index) => {
@@ -800,12 +818,12 @@ export default function Authors() {
                                 </Text>
                                 {author.isDefault && (
                                   <Badge tone="info" size="small">
-                                    Default
+                                    {t("authorsPage.defaultBadge", "Default")}
                                   </Badge>
                                 )}
                               </InlineStack>
                               <Text as="span" variant="bodyXs" tone="subdued">
-                                {author.jobTitle || "No role set"}
+                                {author.jobTitle || t("authorsPage.noRoleSet", "No role set")}
                               </Text>
                             </BlockStack>
                           </InlineStack>
@@ -856,12 +874,12 @@ export default function Authors() {
                             content={
                               eeat.warnings?.length
                                 ? eeat.warnings[0]
-                                : "Ready for Google Article Person schema"
+                                : t("authorsPage.readyForSchema", "Ready for Google Article Person schema")
                             }
                           >
                             <Badge tone={eeatTone}>
                               {eeat.tier === "optimal"
-                                ? `Optimal · ${eeat.score}%`
+                                ? t("authorsPage.optimalPct", "Optimal · {score}%").replace("{score}", eeat.score)
                                 : `${eeat.score}%`}
                             </Badge>
                           </Tooltip>
@@ -875,24 +893,26 @@ export default function Authors() {
 
                         <IndexTable.Cell>
                           <InlineStack align="end" gap="100" wrap={false}>
-                            <Tooltip content="View JSON-LD">
+                            <Tooltip content={t("authorsPage.viewJsonLd", "View JSON-LD")}>
                               <Button
                                 size="slim"
                                 icon={CodeIcon}
-                                accessibilityLabel="View JSON-LD"
+                                accessibilityLabel={t("authorsPage.viewJsonLd", "View JSON-LD")}
                                 onClick={() => setInspectAuthor(author)}
                               />
                             </Tooltip>
                             <Tooltip
                               content={
-                                author.isDefault ? "Default author" : "Set as default"
+                                author.isDefault
+                                  ? t("authorsPage.defaultAuthorTooltip", "Default author")
+                                  : t("authorsPage.setAsDefaultTooltip", "Set as default")
                               }
                             >
                               <Button
                                 size="slim"
                                 icon={author.isDefault ? StarFilledIcon : StarIcon}
                                 disabled={Boolean(author.isDefault)}
-                                accessibilityLabel="Default author toggle"
+                                accessibilityLabel={t("authorsPage.defaultAuthorAria", "Default author toggle")}
                                 onClick={() => handleSetDefault(author)}
                               />
                             </Tooltip>
@@ -901,14 +921,14 @@ export default function Authors() {
                               icon={EditIcon}
                               onClick={() => openEditModal(author)}
                             >
-                              Edit
+                              {t("common.edit", "Edit")}
                             </Button>
-                            <Tooltip content="Delete">
+                            <Tooltip content={t("common.delete", "Delete")}>
                               <Button
                                 size="slim"
                                 tone="critical"
                                 icon={DeleteIcon}
-                                accessibilityLabel="Delete author"
+                                accessibilityLabel={t("authorsPage.deleteAuthorAria", "Delete author")}
                                 onClick={() => setDeleteTarget(author)}
                               />
                             </Tooltip>
@@ -927,17 +947,23 @@ export default function Authors() {
       <Modal
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
-        title={form.id ? `Edit · ${form.name}` : "New Author"}
+        title={
+          form.id
+            ? t("authorsPage.editModalTitle", "Edit · {name}").replace("{name}", form.name)
+            : t("authorsPage.newAuthorTitle", "New Author")
+        }
         size="large"
         primaryAction={{
-          content: form.id ? "Save Changes" : "Create Author",
+          content: form.id
+            ? t("authorsPage.saveChanges", "Save Changes")
+            : t("authorsPage.createAuthor", "Create Author"),
           onAction: handleSaveAuthor,
           loading: saving,
           disabled: !form.name.trim(),
         }}
         secondaryActions={[
           {
-            content: "Cancel",
+            content: t("common.cancel", "Cancel"),
             onAction: () => setEditorOpen(false),
           },
         ]}
@@ -953,39 +979,48 @@ export default function Authors() {
             <InlineGrid columns={{ xs: 1, lg: "7fr 5fr" }} gap="400" alignItems="start">
               <FormLayout>
                 <TextField
-                  label="Full Name"
+                  label={t("authorsPage.fullName", "Full Name")}
                   requiredIndicator
                   value={form.name}
                   onChange={(v) => setForm((p) => ({ ...p, name: v, slug: toSlug(v) }))}
-                  placeholder="Sarah Jenkins"
+                  placeholder={t("authorsPage.fullNamePlaceholder", "Sarah Jenkins")}
                   autoComplete="name"
                 />
 
                 {liveEval.hasTitleInName && (
                   <Banner tone="warning">
                     <p>
-                      Keep <strong>Full Name</strong> clean — put titles (Dr., CEO) in{" "}
-                      <strong>Job Title</strong> instead (Google Article spec).
+                      {isVi ? (
+                        <>
+                          Hãy giữ <strong>Họ và tên</strong> gọn sạch — điền chức danh (TS., CEO) vào mục{" "}
+                          <strong>Chức danh</strong> (theo chuẩn Google Article).
+                        </>
+                      ) : (
+                        <>
+                          Keep <strong>Full Name</strong> clean — put titles (Dr., CEO) in{" "}
+                          <strong>Job Title</strong> instead (Google Article spec).
+                        </>
+                      )}
                     </p>
                   </Banner>
                 )}
 
                 <FormLayout.Group>
                   <TextField
-                    label="Job Title"
+                    label={t("authorsPage.jobTitle", "Job Title")}
                     value={form.jobTitle}
                     onChange={(v) => setForm((p) => ({ ...p, jobTitle: v }))}
-                    placeholder="Senior Product Researcher"
+                    placeholder={t("authorsPage.jobTitlePlaceholder", "Senior Product Researcher")}
                     autoComplete="organization-title"
                   />
                   <TextField
-                    label="Author Page URL"
+                    label={t("authorsPage.authorPageUrl", "Author Page URL")}
                     value={form.profileUrl}
                     onChange={(v) => setForm((p) => ({ ...p, profileUrl: v }))}
                     placeholder="https://.../pages/author-name"
                     autoComplete="url"
                     labelAction={{
-                      content: "Auto-fill",
+                      content: t("authorsPage.autoFill", "Auto-fill"),
                       onAction: handleSuggestProfileUrl,
                     }}
                   />
@@ -995,7 +1030,7 @@ export default function Authors() {
                   <InlineStack gap="200" blockAlign="end">
                     <div style={{ flex: 1 }}>
                       <TextField
-                        label="Social / Profile Links (sameAs)"
+                        label={t("authorsPage.sameAsLabel", "Social / Profile Links (sameAs)")}
                         value={newSameAsUrl}
                         onChange={(v) => {
                           setNewSameAsUrl(v);
@@ -1013,7 +1048,7 @@ export default function Authors() {
                       />
                     </div>
                     <Button icon={PlusIcon} onClick={handleAddSameAs}>
-                      Add
+                      {t("authorsPage.add", "Add")}
                     </Button>
                   </InlineStack>
 
@@ -1047,11 +1082,11 @@ export default function Authors() {
                 </BlockStack>
 
                 <TextField
-                  label="Short Bio"
+                  label={t("authorsPage.shortBio", "Short Bio")}
                   value={form.shortBio}
                   onChange={(v) => setForm((p) => ({ ...p, shortBio: v }))}
                   multiline={2}
-                  placeholder="1–2 sentences highlighting hands-on expertise..."
+                  placeholder={t("authorsPage.shortBioPlaceholder", "1–2 sentences highlighting hands-on expertise...")}
                   autoComplete="off"
                 />
 
@@ -1061,7 +1096,7 @@ export default function Authors() {
                     className="bg-authors-advanced-toggle"
                     onClick={() => setShowMoreFields((v) => !v)}
                   >
-                    <span>Optional details (Avatar, Expertise topics, Education)</span>
+                    <span>{t("authorsPage.optionalDetails", "Optional details (Avatar, Expertise topics, Education)")}</span>
                     <Icon source={showMoreFields ? ChevronUpIcon : ChevronDownIcon} />
                   </button>
 
@@ -1073,7 +1108,7 @@ export default function Authors() {
                       <FormLayout>
                         <BlockStack gap="200">
                           <Text as="span" variant="bodyMd" fontWeight="medium">
-                            Author Photo
+                            {t("authorsPage.authorPhoto", "Author Photo")}
                           </Text>
                           <input
                             ref={avatarFileInputRef}
@@ -1096,7 +1131,7 @@ export default function Authors() {
                                 icon={UploadIcon}
                                 onClick={() => avatarFileInputRef.current?.click()}
                               >
-                                Upload
+                                {t("authorsPage.upload", "Upload")}
                               </Button>
                               <Button
                                 size="slim"
@@ -1110,7 +1145,7 @@ export default function Authors() {
                                   setAvatarUrlInputOpen(false);
                                 }}
                               >
-                                Library
+                                {t("authorsPage.library", "Library")}
                               </Button>
                               <Button
                                 size="slim"
@@ -1120,7 +1155,9 @@ export default function Authors() {
                                   setAvatarLibraryOpen(false);
                                 }}
                               >
-                                {avatarUrlInputOpen ? "Hide URL" : "Paste URL"}
+                                {avatarUrlInputOpen
+                                  ? t("authorsPage.hideUrl", "Hide URL")
+                                  : t("authorsPage.pasteUrl", "Paste URL")}
                               </Button>
                               {form.avatarUrl && (
                                 <Button
@@ -1129,7 +1166,7 @@ export default function Authors() {
                                   tone="critical"
                                   onClick={() => setForm((p) => ({ ...p, avatarUrl: "" }))}
                                 >
-                                  Remove
+                                  {t("authorsPage.remove", "Remove")}
                                 </Button>
                               )}
                             </InlineStack>
@@ -1139,7 +1176,7 @@ export default function Authors() {
                             <div className="bg-authors-library-grid">
                               {libraryImages.length === 0 ? (
                                 <Text as="span" variant="bodyXs" tone="subdued">
-                                  No library images yet.
+                                  {t("authorsPage.noLibraryImages", "No library images yet.")}
                                 </Text>
                               ) : (
                                 libraryImages.map((img) => {
@@ -1183,10 +1220,10 @@ export default function Authors() {
                         </BlockStack>
 
                         <TextField
-                          label="Education / Institution (alumniOf)"
+                          label={t("authorsPage.educationLabel", "Education / Institution (alumniOf)")}
                           value={form.alumniOf}
                           onChange={(v) => setForm((p) => ({ ...p, alumniOf: v }))}
-                          placeholder="e.g. University of Melbourne"
+                          placeholder={t("authorsPage.educationPlaceholder", "e.g. University of Melbourne")}
                           autoComplete="off"
                         />
 
@@ -1194,10 +1231,10 @@ export default function Authors() {
                           <InlineStack gap="200" blockAlign="end">
                             <div style={{ flex: 1 }}>
                               <TextField
-                                label="Expertise Topics (knowsAbout)"
+                                label={t("authorsPage.expertiseLabel", "Expertise Topics (knowsAbout)")}
                                 value={newTopic}
                                 onChange={setNewTopic}
-                                placeholder="e.g. Skincare, SEO"
+                                placeholder={t("authorsPage.expertisePlaceholder", "e.g. Skincare, SEO")}
                                 autoComplete="off"
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter") {
@@ -1207,7 +1244,7 @@ export default function Authors() {
                                 }}
                               />
                             </div>
-                            <Button onClick={handleAddTopic}>Add</Button>
+                            <Button onClick={handleAddTopic}>{t("authorsPage.add", "Add")}</Button>
                           </InlineStack>
                           {form.knowsAbout.length > 0 && (
                             <InlineStack gap="150" wrap>
@@ -1233,7 +1270,7 @@ export default function Authors() {
                 </div>
 
                 <Checkbox
-                  label="Set as default author for new posts"
+                  label={t("authorsPage.setAsDefaultCheckbox", "Set as default author for new posts")}
                   checked={form.isDefault}
                   onChange={(checked) => setForm((p) => ({ ...p, isDefault: checked }))}
                 />
@@ -1248,7 +1285,7 @@ export default function Authors() {
                         pressed={previewMode === "card"}
                         onClick={() => setPreviewMode("card")}
                       >
-                        Byline
+                        {t("authorsPage.byline", "Byline")}
                       </Button>
                       <Button
                         size="slim"
@@ -1286,10 +1323,10 @@ export default function Authors() {
                             />
                             <BlockStack gap="050">
                               <Text as="p" variant="bodyMd" fontWeight="semibold">
-                                {form.name.trim() || "Author Name"}
+                                {form.name.trim() || t("authorsPage.authorNameFallback", "Author Name")}
                               </Text>
                               <Text as="p" variant="bodyXs" tone="subdued">
-                                {form.jobTitle.trim() || "Job Title"}
+                                {form.jobTitle.trim() || t("authorsPage.jobTitleFallback", "Job Title")}
                                 {form.alumniOf.trim() ? ` · ${form.alumniOf.trim()}` : ""}
                               </Text>
                             </BlockStack>
@@ -1319,12 +1356,27 @@ export default function Authors() {
                       <BlockStack gap="150">
                         <InlineStack align="space-between">
                           <Text as="span" variant="bodyXs" fontWeight="medium">
-                            Schema completeness
+                            {t("authorsPage.schemaCompleteness", "Schema completeness")}
                           </Text>
                           <Text as="span" variant="bodyXs" tone="subdued">
                             {liveEval.missingTips.length === 0
-                              ? "Google Article ready"
-                              : `Add: ${liveEval.missingTips.join(", ")}`}
+                              ? t("authorsPage.googleArticleReady", "Google Article ready")
+                              : t("authorsPage.addMissingPrefix", "Add: {tips}").replace(
+                                  "{tips}",
+                                  liveEval.missingTips
+                                    .map((tip) =>
+                                      tip === "Full name"
+                                        ? t("authorsPage.tipFullName", "Full name")
+                                        : tip === "Role"
+                                        ? t("authorsPage.tipRole", "Role")
+                                        : tip === "Author URL"
+                                        ? t("authorsPage.tipAuthorUrl", "Author URL")
+                                        : tip === "sameAs link"
+                                        ? t("authorsPage.tipSameAs", "sameAs link")
+                                        : tip
+                                    )
+                                    .join(", ")
+                                )}
                           </Text>
                         </InlineStack>
                         <ProgressBar
@@ -1342,7 +1394,7 @@ export default function Authors() {
                           icon={copiedJsonLd ? CheckIcon : ClipboardIcon}
                           onClick={() => handleCopyJsonLd(livePreviewSchema)}
                         >
-                          {copiedJsonLd ? "Copied" : "Copy"}
+                          {copiedJsonLd ? t("authorsPage.copied", "Copied") : t("authorsPage.copy", "Copy")}
                         </Button>
                       </InlineStack>
                       <pre className="bg-authors-jsonld-box">
@@ -1362,7 +1414,7 @@ export default function Authors() {
         onClose={() => setInspectAuthor(null)}
         title={`Person JSON-LD · ${inspectAuthor?.name || ""}`}
         primaryAction={{
-          content: copiedJsonLd ? "Copied!" : "Copy",
+          content: copiedJsonLd ? t("authorsPage.copiedBang", "Copied!") : t("authorsPage.copy", "Copy"),
           icon: copiedJsonLd ? CheckIcon : ClipboardIcon,
           onAction: () =>
             handleCopyJsonLd({
@@ -1376,7 +1428,7 @@ export default function Authors() {
             }),
         }}
         secondaryActions={[
-          { content: "Close", onAction: () => setInspectAuthor(null) },
+          { content: t("common.close", "Close"), onAction: () => setInspectAuthor(null) },
         ]}
       >
         <Modal.Section>
@@ -1401,24 +1453,29 @@ export default function Authors() {
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title={`Delete "${deleteTarget?.name || ""}"?`}
+        title={t("authorsPage.deleteModalTitle", "Delete \"{name}\"?").replace(
+          "{name}",
+          deleteTarget?.name || ""
+        )}
         primaryAction={{
-          content: "Delete",
+          content: t("common.delete", "Delete"),
           destructive: true,
           loading: deleting,
           onAction: handleConfirmDelete,
         }}
         secondaryActions={[
           {
-            content: "Cancel",
+            content: t("common.cancel", "Cancel"),
             onAction: () => setDeleteTarget(null),
           },
         ]}
       >
         <Modal.Section>
           <Text as="p" variant="bodyMd">
-            Remove this author profile from your library? Existing published articles keep their
-            saved author name.
+            {t(
+              "authorsPage.deleteModalBody",
+              "Remove this author profile from your library? Existing published articles keep their saved author name."
+            )}
           </Text>
         </Modal.Section>
       </Modal>

@@ -183,9 +183,7 @@ export async function callOpenAiJson({
           messages,
           response_format: responseFormat,
         };
-        if (isReasoningModel) {
-          body.reasoning_effort = "low";
-        } else if (temperature !== undefined) {
+        if (!isReasoningModel && temperature !== undefined) {
           body.temperature = temperature;
         }
 
@@ -215,15 +213,10 @@ export async function callOpenAiJson({
         }
 
         const rawContent = data?.choices?.[0]?.message?.content || "{}";
+        await recordAiUsage({
+          provider: "gpt", usage: data.usage || {}, prompt: messages, completion: rawContent,
+        });
         const parsed = parseJsonSafely(rawContent);
-        if (data?.usage) {
-          recordAiUsage({
-            provider: "gpt",
-            promptTokens: data.usage.prompt_tokens || 0,
-            completionTokens: data.usage.completion_tokens || 0,
-            totalTokens: data.usage.total_tokens || 0,
-          });
-        }
         return {
           parsed,
           modelUsed: data?.model || model,

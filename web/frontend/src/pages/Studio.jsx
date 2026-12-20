@@ -1,4 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
+import { useI18n } from "../i18n/I18nContext";
+import { articleKeywords } from "../../../shared/articleKeywords.js";
+import { futurePublication } from "../../../shared/articleSchedule.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Page,
@@ -25,9 +28,11 @@ import {
 
 export default function Studio() {
   const shopify = useAppBridge();
+  const { t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const incomingBrief = location.state?.brief;
+  const dashboardPost = location.state?.dashboardPost;
 
   const [viewMode, setViewMode] = useState(incomingBrief ? "ai-setup" : "list");
 
@@ -54,7 +59,9 @@ export default function Studio() {
     setLoadError(null);
     setAuthWarning(null);
     try {
-      const res = await fetch("/api/blogs?limit=250");
+      const res = await fetch(dashboardPost
+        ? `/api/blogs/${encodeURIComponent(dashboardPost.id)}`
+        : "/api/blogs?limit=250");
       const rawText = await res.text();
       let data = null;
       if (rawText) {
@@ -74,7 +81,7 @@ export default function Studio() {
       if (!data) {
         throw new Error("Server phản hồi rỗng (có thể backend đang khởi động lại). Vui lòng bấm Retry.");
       }
-      const list = Array.isArray(data.blogs) ? data.blogs : [];
+      const list = dashboardPost ? [data.blog] : Array.isArray(data.blogs) ? data.blogs : [];
       const mappedPosts = list.map((b) => ({
         id: b._id || b.id,
         shopifyArticleId: b.shopifyArticleId || null,
@@ -87,13 +94,14 @@ export default function Studio() {
         metaDescription: b.metaDescription || "",
         excerpt: b.excerpt || "",
         tags: b.tags || (Array.isArray(b.keywords) ? b.keywords.join(", ") : ""),
-        status: b.status === "published" ? "Published" : "Draft",
+        scheduledAt: futurePublication(b),
+        status: b.status === "published" ? "Published" : futurePublication(b) ? "Scheduled" : "Draft",
         visibility: b.status === "published" ? "visible" : "hidden",
         language: b.language || "",
         author: b.author || "Default (Store Default)",
         authorId: b.authorId || null,
         authorProfile: b.authorProfile || null,
-        keyword: (b.keywords && b.keywords[0]) || "",
+        keyword: articleKeywords(b.keywords).join(", "),
         lastModified: new Date(b.updatedAt || b.createdAt || Date.now()).toLocaleDateString(),
         bodyHtml: b.bodyHtml || b.content || "",
         blocks: b.blocks || [],
@@ -104,6 +112,7 @@ export default function Studio() {
         lastAuditedAt: b.lastAuditedAt || null,
         liveUrl: b.liveUrl || "",
         publicUrl: b.publicUrl || "",
+        publicPublishedAt: b.publicPublishedAt || null,
         featuredImage: b.featuredImage || null,
         imageAlt: b.imageAlt || "",
         internalLinks: b.internalLinks || [],
@@ -123,6 +132,18 @@ export default function Studio() {
         isAiGenerated: b.aiGenerated ?? false,
         source: b.source || data.source || "database",
       }));
+      if (dashboardPost) {
+        const published = dashboardPost.state !== "draft";
+        const target = {
+          ...mappedPosts[0],
+          liveUrl: dashboardPost.liveUrl || "",
+          scheduledAt: dashboardPost.scheduledAt || null,
+          status: published ? "Published" : dashboardPost.scheduledAt ? "Scheduled" : "Draft",
+          visibility: published ? "visible" : "hidden",
+        };
+        setEditingScratchPost(target);
+        setViewMode("scratch-builder");
+      }
       setPosts(mappedPosts);
       setDataSource(data.source || "");
       setShopHost(data.primaryHost || "");
@@ -139,8 +160,11 @@ export default function Studio() {
     fetchBlogs();
   }, []);
 
-  const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
+  const [isTypeModalOpen, setIsTypeModalOpen] = useState(location.state?.createPost === true);
   const [editingScratchPost, setEditingScratchPost] = useState(null);
+  const [editorInitialTab, setEditorInitialTab] = useState(
+    dashboardPost && !dashboardPost.edit && dashboardPost.state !== "draft" ? "seo" : "post"
+  );
   const [isBulkAuthorModalOpen, setIsBulkAuthorModalOpen] = useState(false);
   const [bulkAuthorOption, setBulkAuthorOption] = useState("default");
   const [savedAuthors, setSavedAuthors] = useState([]);
@@ -290,14 +314,13 @@ export default function Studio() {
       title: postToSave.title || "Untitled Blog Post",
       content: postToSave.bodyHtml || "<p>Content</p>",
       bodyHtml: postToSave.bodyHtml || "",
-      keywords: postToSave.keyword ? [postToSave.keyword] : [],
+      keywords: articleKeywords(postToSave.keyword),
       tags: postToSave.tags || "",
       metaTitle: postToSave.seoTitle || postToSave.title,
       metaDescription: postToSave.metaDescription || "",
       status: normalizedStatus,
+      scheduledAt: postToSave.scheduledAt ?? null,
       language: postToSave.language || "en",
-      seoScore: postToSave.seoScore ?? 85,
-      geoScore: postToSave.geoScore ?? 88,
       liveUrl: postToSave.liveUrl || null,
       shopifyArticleId: postToSave.shopifyArticleId || null,
       shopifyBlogId: postToSave.shopifyBlogId || null,
@@ -339,10 +362,20 @@ export default function Studio() {
       throw new Error(resData.message || "Failed to persist blog to database");
     }
 
-    const nextStatus = resData.blog.status === "published" ? "Published" : "Draft";
+    const scheduledAt = futurePublication(resData.blog);
+    const nextStatus = resData.blog.status === "published" ? "Published" : scheduledAt ? "Scheduled" : "Draft";
+    const changingSchedule = Boolean(postToSave.scheduledAt || editingScratchPost?.scheduledAt);
+    const scheduleFailed = changingSchedule && (!resData.shopifySynced ||
+      (postToSave.scheduledAt ?? null) !== scheduledAt || resData.blog.status !== normalizedStatus);
     return {
       ...postToSave,
       id: resData.blog._id,
+      seoTitle: resData.blog.metaTitle || postToSave.seoTitle,
+      seoScore: resData.blog.seoScore ?? null,
+      geoScore: resData.blog.geoScore ?? null,
+      lastAudit: resData.blog.lastAudit ?? null,
+      lastAuditedAt: resData.blog.lastAuditedAt ?? null,
+      hasFaqSchema: resData.blog.hasFaqSchema ?? postToSave.hasFaqSchema,
       shopifyArticleId:
         resData.blog.shopifyArticleId || postToSave.shopifyArticleId || null,
       shopifyBlogId:
@@ -351,8 +384,13 @@ export default function Studio() {
         resData.blog.blogCategory || postToSave.blogCategory || "News",
       blogHandle: resData.blog.blogHandle || postToSave.blogHandle || "news",
       handle: resData.blog.handle || postToSave.handle || "",
-      liveUrl: resData.blog.liveUrl || postToSave.liveUrl || "",
+      liveUrl: nextStatus === "Published" ? resData.blog.liveUrl || postToSave.liveUrl || "" : "",
+      publicUrl: resData.blog.publicUrl || "",
+      publicPublishedAt: resData.blog.publicPublishedAt || null,
+      localOnly: false,
       status: nextStatus,
+      scheduledAt,
+      scheduleFailed,
       visibility: nextStatus === "Published" ? "visible" : "hidden",
       bodyHtml:
         resData.blog.bodyHtml || resData.blog.content || postToSave.bodyHtml || "",
@@ -371,6 +409,15 @@ export default function Studio() {
     };
   };
 
+  const openGeneratedDraft = (post) => {
+    setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
+    setSelectedStatus("all");
+    setCurrentPage(1);
+    setEditingScratchPost(post);
+    setEditorInitialTab("seo");
+    setViewMode("scratch-builder");
+  };
+
   const handleCompleteAiGeneration = async (newPost) => {
     const draftPost = {
       ...newPost,
@@ -381,39 +428,21 @@ export default function Studio() {
 
     try {
       const persistedPost = await persistBlogPost(draftPost);
-      setPosts((prev) => {
-        const remaining = prev.filter(
-          (p) => p.id !== persistedPost.id && p.id !== draftPost.id
-        );
-        return [persistedPost, ...remaining];
-      });
-      setViewMode("list");
-      setSelectedStatus("all");
-      setCurrentPage(1);
+      openGeneratedDraft(persistedPost);
 
-      if (persistedPost.shopifySynced) {
-        shopify.toast?.show(
-          `Generated & synced "${persistedPost.title}" to Shopify (Hidden)!`
-        );
-      } else if (persistedPost.shopifyWarning) {
-        shopify.toast?.show(
-          `Saved "${persistedPost.title}" to database (Shopify sync skipped: ${persistedPost.shopifyWarning})`
-        );
-      } else {
-        shopify.toast?.show(`Saved draft "${persistedPost.title}" to database!`);
-      }
+      const hasSource = draftPost.blocks?.some((b) => b.type === "quote" && b.sourceUrl);
+      const saved = persistedPost.shopifySynced
+        ? t("studio.editor.aiDraftSynced")
+        : t("studio.editor.aiDraftSaved");
+      const warning = persistedPost.shopifyWarning ? ` (${persistedPost.shopifyWarning})` : "";
+      shopify.toast?.show(saved + warning + (hasSource ? "" : " " + t("studio.editor.noVerifiedQuote")));
       return persistedPost;
     } catch (err) {
       console.error("Failed to save generated AI blog:", err);
-      setPosts((prev) => [draftPost, ...prev]);
-      setViewMode("list");
-      setSelectedStatus("all");
-      setCurrentPage(1);
-      shopify.toast?.show(
-        `Generated "${draftPost.title}" locally — database save failed. Please save in editor.`,
-        { isError: true }
-      );
-      return draftPost;
+      const localDraft = { ...draftPost, localOnly: true };
+      openGeneratedDraft(localDraft);
+      shopify.toast?.show(t("studio.editor.aiDraftLocalOnly"), { isError: true });
+      return localDraft;
     }
   };
 
@@ -434,7 +463,13 @@ export default function Studio() {
       });
 
       setEditingScratchPost(persistedPost);
-      if (persistedPost.shopifySynced) {
+      if (persistedPost.scheduleFailed) {
+        shopify.toast?.show(t("studio.editor.scheduleFailed") + (persistedPost.shopifyWarning ? " " + persistedPost.shopifyWarning : ""), { isError: true });
+      } else if (persistedPost.scheduledAt) {
+        shopify.toast?.show(t("studio.editor.scheduleConfirmed"));
+      } else if (editingScratchPost?.scheduledAt && persistedPost.status === "Draft") {
+        shopify.toast?.show(t("studio.editor.scheduleCancelled"));
+      } else if (persistedPost.shopifySynced) {
         const syncSuffix =
           persistedPost.status === "Published"
             ? "to Shopify!"
@@ -450,17 +485,22 @@ export default function Studio() {
       return persistedPost;
     } catch (err) {
       console.error("Database save error:", err);
+      if (savedPost.scheduledAt || editingScratchPost?.scheduledAt) {
+        shopify.toast?.show(t("studio.editor.scheduleFailed") + " " + err.message, { isError: true });
+        return null;
+      }
       shopify.toast?.show(`Saved blog draft locally`, { isError: true });
 
+      const localDraft = { ...savedPost, localOnly: true };
       setPosts((prev) => {
         const exists = prev.some((p) => p.id === savedPost.id);
         if (exists) {
-          return prev.map((p) => (p.id === savedPost.id ? savedPost : p));
+          return prev.map((p) => (p.id === savedPost.id ? localDraft : p));
         }
-        return [savedPost, ...prev];
+        return [localDraft, ...prev];
       });
-      setEditingScratchPost(savedPost);
-      return savedPost;
+      setEditingScratchPost(localDraft);
+      return localDraft;
     }
   };
 
@@ -498,6 +538,9 @@ export default function Studio() {
       ...post,
       id: `post-${Date.now()}`,
       title: `${post.title} (Copy)`,
+      scheduledAt: null,
+      publicUrl: "",
+      publicPublishedAt: null,
       status: "Draft",
       lastModified: "Just now",
       isNew: true,
@@ -533,7 +576,7 @@ export default function Studio() {
     );
   }
 
-  const handleAuditSavedFromEditor = (patch) => {
+  const handlePostPersistedFromEditor = (patch) => {
     if (!patch) return;
     setEditingScratchPost((prev) => (prev ? { ...prev, ...patch } : prev));
     setPosts((prev) =>
@@ -546,6 +589,8 @@ export default function Studio() {
         return {
           ...p,
           ...(patch.id ? { id: patch.id } : {}),
+          ...(Array.isArray(patch.blocks) ? { blocks: patch.blocks } : {}),
+          ...(typeof patch.hasFaqSchema === "boolean" ? { hasFaqSchema: patch.hasFaqSchema } : {}),
           ...(typeof patch.title === "string" && patch.title ? { title: patch.title } : {}),
           ...(typeof patch.seoTitle === "string" ? { seoTitle: patch.seoTitle } : {}),
           ...(typeof patch.metaDescription === "string"
@@ -560,6 +605,9 @@ export default function Studio() {
           ...(typeof patch.geoScore === "number" ? { geoScore: patch.geoScore } : {}),
           ...(patch.lastAudit ? { lastAudit: patch.lastAudit } : {}),
           ...(patch.liveUrl ? { liveUrl: patch.liveUrl } : {}),
+          ...(patch.publicUrl
+            ? { publicUrl: patch.publicUrl, publicPublishedAt: patch.publicPublishedAt }
+            : {}),
         };
       })
     );
@@ -570,18 +618,35 @@ export default function Studio() {
     return (
       <ScratchBuilderView
         initialPost={editingScratchPost}
+        initialTab={editorInitialTab}
         shopHost={shopHost}
         onBack={() => {
+          if (dashboardPost) return navigate(-1);
           setEditingScratchPost(null);
+          setEditorInitialTab("post");
           setViewMode("list");
         }}
         onCompleteSave={handleCompleteScratchSave}
-        onAuditSaved={handleAuditSavedFromEditor}
+        onPostPersisted={handlePostPersistedFromEditor}
       />
     );
   }
 
-  // Default: Table List View exactly matching Image 2
+  if (dashboardPost && isLoading) {
+    return <Page><StudioTableSkeleton /></Page>;
+  }
+
+  if (dashboardPost && loadError) {
+    return (
+      <Page>
+        <Banner tone="critical"
+          action={{ content: t("dashboard.retry"), onAction: () => fetchBlogs() }}
+          secondaryAction={{ content: t("dashboard.back"), onAction: () => navigate(-1) }}>
+          {t("dashboard.detailError")}
+        </Banner>
+      </Page>
+    );
+  }
   return (
     <Page>
       <div

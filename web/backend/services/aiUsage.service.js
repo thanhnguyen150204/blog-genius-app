@@ -1,124 +1,94 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { AsyncLocalStorage } from "node:async_hooks";
+import AiUsage from "../model/aiUsage.model.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const USAGE_FILE_PATH = path.resolve(__dirname, "../../../.bloggenius_ai_usage.json");
-const DEFAULT_MONTHLY_TOKEN_LIMIT = 1_000_000;
 const shopContextStorage = new AsyncLocalStorage();
+export const AI_PROVIDERS = ["gemini", "gpt", "qwen"];
 
-export const runWithShopContext = (shopDomain, fn) => {
-  if (!shopDomain) return fn();
-  return shopContextStorage.run(shopDomain, fn);
-};
+export const runWithShopContext = (shopDomain, fn) =>
+  shopContextStorage.run(shopDomain, fn);
 
-const getCurrentMonthKey = () => {
+const currentMonth = () => {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 };
 
-const normalizeShopKey = (shopDomain) =>
-  String(shopDomain || "default")
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/\/.*$/, "")
-    .trim() || "default";
+export function usageBucket(domain, month = currentMonth()) {
+  const shopDomain = String(domain || "").trim().toLowerCase()
+    .replace(/^https?:\/\//, "").split("/")[0];
+  if (!shopDomain || shopDomain === "default") {
+    throw new Error("AI usage requires a shop domain");
+  }
+  return { _id: `${shopDomain}::${month}`, shopDomain, month };
+}
 
-const getBucketKey = (shopDomain, month = getCurrentMonthKey()) =>
-  `${normalizeShopKey(shopDomain)}::${month}`;
+const count = (value) => Number.isSafeInteger(Number(value)) && value > 0 ? Number(value) : 0;
+const estimate = (text) => Math.ceil(String(text || "").length / 4);
 
-const createEmptyMonthBucket = (shopDomain, month) => ({
-  shopDomain: normalizeShopKey(shopDomain),
-  month,
-  totalTokens: 0,
-  byProvider: {
-    gemini: { promptTokens: 0, completionTokens: 0, totalTokens: 0, requests: 0 },
-    gpt: { promptTokens: 0, completionTokens: 0, totalTokens: 0, requests: 0 },
-    qwen: { promptTokens: 0, completionTokens: 0, totalTokens: 0, requests: 0 },
-  },
-});
-
-let usageStore = null;
-
-const loadStore = () => {
-  if (usageStore) return usageStore;
-  try {
-    if (fs.existsSync(USAGE_FILE_PATH)) {
-      const raw = JSON.parse(fs.readFileSync(USAGE_FILE_PATH, "utf8"));
-      if (raw && typeof raw === "object" && !raw.month) {
-        usageStore = raw;
-        return usageStore;
-      }
+// Prefer the provider's total. Cached input and reasoning tokens may already be included.
+export function tokenCounts(usage = {}, prompt, completion) {
+  const input = usage.promptTokenCount ?? usage.prompt_tokens ?? usage.input_tokens
+    ?? usage.prompt_eval_count ?? usage.promptTokens;
+  const output = usage.candidatesTokenCount ?? usage.completion_tokens ?? usage.output_tokens
+    ?? usage.eval_count ?? usage.completionTokens;
+  let promptTokens = count(input);
+  let completionTokens = count(output);
+  const reported = count(usage.totalTokenCount ?? usage.total_tokens ?? usage.totalTokens);
+  const extra = count(usage.thoughtsTokenCount) + count(usage.toolUsePromptTokenCount);
+  let estimated = false;
+  if (!reported) {
+    if (input == null && prompt) {
+      promptTokens = estimate(typeof prompt === "string" ? prompt : JSON.stringify(prompt));
+      estimated = true;
     }
-  } catch {
-    // ignore corrupt file
-  }
-  usageStore = {};
-  return usageStore;
-};
-
-const persistStore = (store) => {
-  try {
-    const dir = path.dirname(USAGE_FILE_PATH);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    if (output == null && completion) {
+      completionTokens = estimate(completion);
+      estimated = true;
     }
-    fs.writeFileSync(USAGE_FILE_PATH, JSON.stringify(store, null, 2), "utf8");
-  } catch {
-    // non-fatal
   }
-};
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: reported || promptTokens + completionTokens + extra,
+    requests: 1,
+    estimatedRequests: estimated ? 1 : 0,
+  };
+}
 
-export const recordAiUsage = ({
-  shopDomain,
-  provider = "gemini",
-  promptTokens = 0,
-  completionTokens = 0,
-  totalTokens = 0,
-} = {}) => {
-  const resolvedShop =
-    shopDomain ||
-    shopContextStorage.getStore() ||
-    process.env.DEV_SHOP_DOMAIN ||
-    "default";
-  const key = ["gemini", "gpt", "qwen"].includes(provider) ? provider : "gemini";
-  const month = getCurrentMonthKey();
-  const bucketKey = getBucketKey(resolvedShop, month);
-  const pTok = Math.max(0, Number(promptTokens) || 0);
-  const cTok = Math.max(0, Number(completionTokens) || 0);
-  const tTok = Math.max(pTok + cTok, Number(totalTokens) || 0);
-
-  const store = loadStore();
-  if (!store[bucketKey]) {
-    store[bucketKey] = createEmptyMonthBucket(resolvedShop, month);
+export async function recordAiUsage(options) {
+  const { shopDomain, provider, usage = options, prompt, completion } = options;
+  try {
+    const bucket = usageBucket(shopDomain || shopContextStorage.getStore());
+    if (!AI_PROVIDERS.includes(provider)) throw new Error("Unknown AI provider");
+    const counts = tokenCounts(usage, prompt, completion);
+    const increments = { totalTokens: counts.totalTokens };
+    for (const [field, value] of Object.entries(counts)) {
+      increments[`byProvider.${provider}.${field}`] = value;
+    }
+    await AiUsage.updateOne(
+      { _id: bucket._id },
+      { $setOnInsert: { shopDomain: bucket.shopDomain, month: bucket.month }, $inc: increments },
+      { upsert: true }
+    );
+  } catch (error) {
+    console.error(`[AI usage] Failed to record ${provider} tokens`, error.message);
   }
+}
 
-  const bucket = store[bucketKey];
-  const target = bucket.byProvider[key];
-  target.promptTokens += pTok;
-  target.completionTokens += cTok;
-  target.totalTokens += tTok;
-  target.requests += 1;
-  bucket.totalTokens += tTok;
-
-  persistStore(store);
-  return bucket;
-};
-
-export const getAiUsageSummary = (shopDomain = "default") => {
-  const month = getCurrentMonthKey();
-  const bucketKey = getBucketKey(shopDomain, month);
-  const store = loadStore();
-  const bucket = store[bucketKey] || createEmptyMonthBucket(shopDomain, month);
-
+export async function getAiUsageSummary(shopDomain) {
+  const bucket = usageBucket(shopDomain);
+  const doc = await AiUsage.findById(bucket._id).lean();
+  const byProvider = {};
+  for (const provider of AI_PROVIDERS) {
+    byProvider[provider] = {
+      promptTokens: 0, completionTokens: 0, totalTokens: 0, requests: 0, estimatedRequests: 0,
+      ...doc?.byProvider?.[provider],
+    };
+  }
   return {
     shopDomain: bucket.shopDomain,
     month: bucket.month,
-    totalTokens: bucket.totalTokens,
-    limitTokens: Number(process.env.MONTHLY_TOKEN_LIMIT) || DEFAULT_MONTHLY_TOKEN_LIMIT,
-    byProvider: bucket.byProvider,
+    totalTokens: doc?.totalTokens ?? 0,
+    limitTokens: count(process.env.MONTHLY_TOKEN_LIMIT) || 1_000_000,
+    byProvider,
   };
-};
+}

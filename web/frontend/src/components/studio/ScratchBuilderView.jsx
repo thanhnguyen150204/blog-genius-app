@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { useI18n } from "../../i18n/I18nContext";
+import { scheduleFields, scheduleInstant } from "../../../../shared/articleSchedule";
 import { ScratchTopBar } from "./ScratchBuilder/ScratchTopBar";
 import { ScratchLeftRail } from "./ScratchBuilder/ScratchLeftRail";
 import { ScratchSidebarPostSettings } from "./ScratchBuilder/ScratchSidebarPostSettings";
@@ -11,6 +13,7 @@ import { ScratchSidebarExport } from "./ScratchBuilder/ScratchSidebarExport";
 import { ScratchCanvas } from "./ScratchBuilder/ScratchCanvas";
 import { ScratchImageLibraryModal } from "./ScratchBuilder/ScratchImageLibraryModal";
 import { ElementInspectorSidebar } from "./ScratchBuilder/elements/ElementInspectorSidebar";
+import { getEditorFaqSchema } from "../../utils/faq";
 import { parseHtmlToBlocks } from "../../utils/htmlToBlocksParser";
 
 const cloneSnapshot = (val) => JSON.parse(JSON.stringify(val));
@@ -18,11 +21,13 @@ const cloneSnapshot = (val) => JSON.parse(JSON.stringify(val));
 export function ScratchBuilderView({
   onBack,
   onCompleteSave,
-  onAuditSaved,
+  onPostPersisted,
   initialPost = null,
+  initialTab = "post",
   shopHost = "",
 }) {
   const shopify = useAppBridge();
+  const { t } = useI18n();
 
   useEffect(() => {
     try {
@@ -64,10 +69,8 @@ export function ScratchBuilderView({
     title: initialPost?.title || "This is the blog post title 4",
     status: initialStatus,
     visibility: initialVisibility,
-    setVisibilityDate: initialPost?.setVisibilityDate ?? false,
-    visibilityDate: initialPost?.visibilityDate || "October 8, 2026",
-    visibilityTime: initialPost?.visibilityTime || "12:00 PM",
-    visibilityTimezone: initialPost?.visibilityTimezone || "GMT+7",
+    setVisibilityDate: Boolean(initialPost?.scheduledAt),
+    ...(initialPost?.scheduledAt ? scheduleFields(initialPost.scheduledAt) : {}),
     featuredImage: initialPost?.featuredImage || null,
     featuredImagePrompt: initialPost?.featuredImagePrompt || "",
     imageFallbackUrl: initialPost?.imageFallbackUrl || null,
@@ -106,12 +109,11 @@ export function ScratchBuilderView({
         initialPost?.aiGenerated ||
         initialPost?.mode === "ai"
     ),
-    seoScore: initialPost?.seoScore ?? 85,
-    geoScore: initialPost?.geoScore ?? 88,
+    seoScore: initialPost?.seoScore ?? null,
+    geoScore: initialPost?.geoScore ?? null,
     lastAudit: initialPost?.lastAudit || null,
     lastAuditedAt: initialPost?.lastAuditedAt || null,
     liveUrl: initialPost?.liveUrl || "",
-    publicUrl: initialPost?.publicUrl || "",
     tableOfContents: initialPost?.tableOfContents || {
       enabled: true,
       title: "Table of Contents",
@@ -427,7 +429,7 @@ export function ScratchBuilderView({
   const [history, setHistory] = useState(() => [cloneSnapshot({ postData, blocks })]);
   const [historyIndex, setHistoryIndex] = useState(0);
 
-  const [activeTab, setActiveTab] = useState("post");
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [selectedBlockIndex, setSelectedBlockIndex] = useState(null);
   const [isTocSelected, setIsTocSelected] = useState(false);
   const [viewport, setViewport] = useState("desktop");
@@ -509,6 +511,7 @@ export function ScratchBuilderView({
           ? "visible"
           : "hidden";
     }
+    if (normalizedPatch.visibility === "visible") normalizedPatch.setVisibilityDate = false;
     const hasActualDiff = Object.keys(normalizedPatch).some(
       (k) => JSON.stringify(postData[k]) !== JSON.stringify(normalizedPatch[k])
     );
@@ -623,9 +626,12 @@ export function ScratchBuilderView({
     if (!auditPatch) return;
     const { __markSaved, __savedBlocks, ...cleanPatch } = auditPatch;
     const prevId = postData.id;
-    const updatedPost = { ...postData, ...cleanPatch };
     const nextBlocks = Array.isArray(__savedBlocks) ? __savedBlocks : blocks;
-    setPostData(updatedPost);
+    if (Array.isArray(__savedBlocks)) {
+      cleanPatch.hasFaqSchema = Boolean(getEditorFaqSchema(nextBlocks));
+    }
+    const updatedPost = { ...postData, ...cleanPatch };
+    setPostData((current) => ({ ...current, ...cleanPatch }));
     if (__markSaved && savedStateRef.current) {
       const cleanSnap = cloneSnapshot({ postData: updatedPost, blocks: nextBlocks });
       savedStateRef.current = cleanSnap;
@@ -636,9 +642,10 @@ export function ScratchBuilderView({
         postData: { ...savedStateRef.current.postData, ...cleanPatch },
       };
     }
-    if (onAuditSaved) {
-      onAuditSaved({
+    if (onPostPersisted) {
+      onPostPersisted({
         ...cleanPatch,
+        ...(Array.isArray(__savedBlocks) ? { blocks: nextBlocks } : {}),
         prevId,
         shopifyArticleId: updatedPost.shopifyArticleId,
       });
@@ -689,7 +696,7 @@ export function ScratchBuilderView({
   const handleInsertBlock = (payload, targetIndex = null) => {
     if (payload?.type === "answer-block") {
       const existingSummaryIdx = blocks.findIndex(
-        (b) => b.type === "answer-block"
+        (b) => b.type === "answer-block" && b.placement !== "section"
       );
       if (existingSummaryIdx !== -1) {
         setSelectedBlockIndex(existingSummaryIdx);
@@ -828,6 +835,9 @@ export function ScratchBuilderView({
     });
   };
 
+  const scheduling = postData.visibility === "hidden" && postData.setVisibilityDate;
+  const cancelling = postData.visibility === "hidden" && !scheduling && Boolean(initialPost?.scheduledAt);
+  const hiding = postData.visibility === "hidden" && initialPost?.status === "Published";
   const handleSave = async (overridePatch = null) => {
     if (isSaving) return null;
     setIsSaving(true);
@@ -837,14 +847,18 @@ export function ScratchBuilderView({
         typeof overridePatch === "object" &&
         !overridePatch.nativeEvent &&
         !overridePatch.currentTarget;
-      const effectivePostData = isPlainOverride
-        ? { ...postData, ...overridePatch }
-        : postData;
-      const orderedBlocks = [
-        ...blocks.filter((b) => b?.type === "answer-block"),
-        ...blocks.filter((b) => b?.type !== "answer-block"),
-      ];
-      const compiledHtml = orderedBlocks
+      const effectivePostData = {
+        ...postData,
+        ...(isPlainOverride ? overridePatch : {}),
+        hasFaqSchema: Boolean(getEditorFaqSchema(blocks)),
+      };
+      const wantsSchedule = effectivePostData.visibility === "hidden" && effectivePostData.setVisibilityDate;
+      const scheduledAt = wantsSchedule ? scheduleInstant(effectivePostData) : null;
+      if (wantsSchedule && !(Date.parse(scheduledAt) > Date.now())) {
+        shopify.toast?.show(t("studio.editor.scheduleFuture"), { isError: true });
+        return null;
+      }
+      const compiledHtml = blocks
         .map((b) => {
           if (b.type === "heading") {
             const tag = b.level || "h2";
@@ -906,7 +920,7 @@ export function ScratchBuilderView({
               b.showTitle !== false
                 ? `<div style="font-weight: 700; font-size: 13.5px; color: ${titleColor}; margin-bottom: 6px;">${b.title || "Direct Answer Summary"}</div>`
                 : "";
-            return `<div class="tp-answer-block geo-answer-block" style="display: block; background: ${bgColor}; border: 1px solid ${borderColor}; ${leftAccent} padding: ${padV}px ${padH}px; border-radius: ${radius}px; margin: 16px 0; font-size: ${fontSize}px; line-height: 1.6; color: ${textColor};">${titleHtml}<p style="margin: 0; color: ${textColor};">${b.text || ""}</p></div>`;
+            return `<div class="tp-answer-block geo-answer-block" data-placement="${b.placement === "section" ? "section" : "intro"}" style="display: block; background: ${bgColor}; border: 1px solid ${borderColor}; ${leftAccent} padding: ${padV}px ${padH}px; border-radius: ${radius}px; margin: 16px 0; font-size: ${fontSize}px; line-height: 1.6; color: ${textColor};">${titleHtml}<p style="margin: 0; color: ${textColor};">${b.text || ""}</p></div>`;
           }
           if (b.type === "product" || b.type === "product-card") {
             return `<div class="product-card" data-product-handle="${b.productHandle || ""}"><h3>${b.title || "Product"
@@ -979,7 +993,7 @@ export function ScratchBuilderView({
         .join("\n");
 
       const outlineSections = blocks
-        .filter((b) => b.type === "heading" || b.type === "answer-block")
+        .filter((b) => b.type === "heading")
         .map((b, i) => ({
           id: String(i + 1),
           level: b.level || "h2",
@@ -989,6 +1003,7 @@ export function ScratchBuilderView({
       const savedPost = {
         ...initialPost,
         ...effectivePostData,
+        scheduledAt,
         blocks,
         mode: "scratch",
         isAiGenerated: initialPost?.isAiGenerated ?? false,
@@ -1001,6 +1016,16 @@ export function ScratchBuilderView({
       };
 
       const persisted = await Promise.resolve(onCompleteSave(savedPost));
+      if (!persisted || persisted.localOnly) return null;
+      if (persisted.scheduleFailed) {
+        // The content may already exist. Retry against the same IDs without losing the requested time.
+        setPostData((current) => ({
+          ...current, id: persisted.id, shopifyArticleId: persisted.shopifyArticleId,
+          shopifyBlogId: persisted.shopifyBlogId, status: persisted.status,
+        }));
+        setIsDirty(true);
+        return null;
+      }
       const syncedMeta = persisted
         ? {
             ...(persisted.id ? { id: persisted.id } : {}),
@@ -1012,7 +1037,9 @@ export function ScratchBuilderView({
               : {}),
             ...(persisted.blogHandle ? { blogHandle: persisted.blogHandle } : {}),
             ...(persisted.handle ? { handle: persisted.handle } : {}),
-            ...(persisted.liveUrl ? { liveUrl: persisted.liveUrl } : {}),
+            liveUrl: persisted.liveUrl || "",
+            setVisibilityDate: Boolean(persisted.scheduledAt),
+            ...(persisted.scheduledAt ? scheduleFields(persisted.scheduledAt) : {}),
             ...(persisted.status
               ? {
                   status: persisted.status,
@@ -1038,7 +1065,8 @@ export function ScratchBuilderView({
       setHistory([cloneSnapshot(cleanSnap)]);
       setHistoryIndex(0);
       setIsDirty(false);
-      const feedbackMsg = persisted?.shopifySynced
+      const feedbackMsg = persisted.scheduledAt ? t("studio.editor.scheduleConfirmed")
+        : cancelling ? t("studio.editor.scheduleCancelled") : persisted?.shopifySynced
         ? nextPostData.status === "Published"
           ? "Saved & synced to Shopify"
           : "Saved & synced to Shopify (Hidden)"
@@ -1053,7 +1081,9 @@ export function ScratchBuilderView({
     }
   };
 
-  const handlePublish = () => handleSave({ status: "Published", visibility: "visible" });
+  const handlePublish = () => scheduling || cancelling || hiding
+    ? handleSave()
+    : handleSave({ status: "Published", visibility: "visible", setVisibilityDate: false });
 
   const handlePublishPublic = async () => {
     if (isPublishingPublic || isSaving) return;
@@ -1061,9 +1091,9 @@ export function ScratchBuilderView({
     try {
       let target = postData;
       const hasMongoId = Boolean(target?.id && /^[0-9a-fA-F]{24}$/.test(target.id));
-      if (!hasMongoId || isDirty) {
-        const saved = await handleSave();
-        if (saved) target = saved;
+      if (!hasMongoId || isDirty || initialPost?.localOnly) {
+        target = await handleSave();
+        if (!target) return;
       }
       const mongoId = target?.id;
       if (!mongoId || !/^[0-9a-fA-F]{24}$/.test(mongoId)) {
@@ -1075,24 +1105,17 @@ export function ScratchBuilderView({
         headers: { "Content-Type": "application/json" },
       });
       const data = await res.json();
-      if (!res.ok || !data.success) {
+      if (!res.ok || !data.success || !data.publicUrl || !data.publicPublishedAt) {
         throw new Error(data.message || data.error || "Failed to publish article to public web.");
       }
 
-      const nextUrl = data.publicUrl || "";
-      setPostData((prev) => ({ ...prev, publicUrl: nextUrl }));
-      if (savedStateRef.current?.postData) {
-        savedStateRef.current = {
-          ...savedStateRef.current,
-          postData: { ...savedStateRef.current.postData, publicUrl: nextUrl },
-        };
-      }
-      if (nextUrl && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(nextUrl).catch(() => {});
-      }
-      const msg = nextUrl
-        ? `Published to Web (URL copied): ${nextUrl}`
-        : "Published to public web successfully";
+      onPostPersisted?.({
+        id: mongoId,
+        publicUrl: data.publicUrl,
+        publicPublishedAt: data.publicPublishedAt,
+      });
+      navigator.clipboard?.writeText?.(data.publicUrl).catch(() => {});
+      const msg = t("studio.editor.publicUrlSaved");
       setSaveFeedback(msg);
       setTimeout(() => {
         setSaveFeedback((prev) => (prev === msg ? null : prev));
@@ -1173,7 +1196,7 @@ export function ScratchBuilderView({
           }}
         >
           <span style={{ fontSize: "13px", fontWeight: "500", color: "#ffffff" }}>
-            {isDirty ? "Unsaved changes" : saveFeedback}
+            {isDirty ? t("common.unsavedChanges") : saveFeedback}
           </span>
           {isDirty && (
             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
@@ -1192,7 +1215,7 @@ export function ScratchBuilderView({
                   borderRadius: "14px",
                 }}
               >
-                Discard
+                {t("common.discard")}
               </button>
               <button
                 type="button"
@@ -1210,7 +1233,7 @@ export function ScratchBuilderView({
                   opacity: isSaving ? 0.7 : 1,
                 }}
               >
-                {isSaving ? "Saving..." : "Save"}
+                {isSaving ? t("studio.editor.savingPost") : t("common.save")}
               </button>
             </div>
           )}
@@ -1227,10 +1250,12 @@ export function ScratchBuilderView({
         onPreview={handlePreview}
         onSave={() => handleSave()}
         onPublish={handlePublish}
+        actionLabel={scheduling ? t(initialPost?.scheduledAt ? "studio.editor.updateSchedule" : "studio.editor.schedule")
+          : cancelling ? t("studio.editor.cancelSchedule") : hiding ? t("studio.editor.saveAndSync") : undefined}
         onPublishPublic={handlePublishPublic}
         isSaving={isSaving}
         isPublishingPublic={isPublishingPublic}
-        publicUrl={postData.publicUrl}
+        publicUrl={initialPost?.publicUrl || ""}
         onBack={onBack}
         canUndo={historyIndex > 0}
         canRedo={historyIndex < history.length - 1}
@@ -1255,6 +1280,7 @@ export function ScratchBuilderView({
               block={blocks[selectedBlockIndex]}
               postData={postData}
               blocks={blocks}
+              onPostDataChange={handlePostDataChange}
               onUpdateBlock={(updated) => handleUpdateBlock(selectedBlockIndex, updated)}
               onBack={() => setSelectedBlockIndex(null)}
               onDeleteBlock={() => handleDeleteBlock(selectedBlockIndex)}
@@ -1284,7 +1310,12 @@ export function ScratchBuilderView({
         )}
 
         {activeTab === "elements" && (
-          <ScratchSidebarElements onInsertBlock={handleInsertBlock} blocks={blocks} />
+          <ScratchSidebarElements
+            postData={postData}
+            onChange={handlePostDataChange}
+            onInsertBlock={handleInsertBlock}
+            blocks={blocks}
+          />
         )}
 
         {(activeTab === "toc" || activeTab === "layout") && (

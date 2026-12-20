@@ -19,6 +19,7 @@ import {
   DEFAULT_SOCIAL_PLATFORM_IDS,
 } from "../../../utils/socialIcons";
 import { useI18n } from "../../../i18n/I18nContext";
+import { SidebarLanguageBar } from "./SidebarLanguageBar";
 import "./scratchSidebar.scss";
 
 export function ScratchSidebarExport({ postData, onChange }) {
@@ -68,29 +69,11 @@ export function ScratchSidebarExport({ postData, onChange }) {
   return (
     <div className="sb-sidebar-shell">
       <div className="sb-sidebar-scroll">
-        {/* Top Floating Language Card */}
-        <div className="sb-translation-slot">
-          <div className="sb-translation-bar">
-            <div className="sb-translation-bar__select">
-              <Select
-                label={t("studio.socialShare.languageLabel", "Language")}
-                labelHidden
-                options={languageOptions}
-                value={postData.language || "en"}
-                onChange={(val) => onChange && onChange({ language: val })}
-              />
-            </div>
-            <Tooltip content={t("studio.socialShare.translateContent", "Translate content")} preferredPosition="below">
-              <Button
-                icon={LanguageIcon}
-                variant="tertiary"
-                accessibilityLabel={t("studio.socialShare.translateLanguageLabel", "Translate language")}
-              />
-            </Tooltip>
-          </div>
-        </div>
+        <SidebarLanguageBar
+          value={postData.language || "en"}
+          onChange={(val) => onChange && onChange({ language: val, languageManuallySet: true })}
+        />
 
-        {/* Social Share Cards */}
         <div className="sb-cards">
           <div className="sb-section-header">
             <Text variant="headingMd" as="h5">
@@ -98,7 +81,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
             </Text>
           </div>
 
-          {/* Card 1: Master Toggle + Alignment / Layout */}
           <div className="sb-card">
             <div className="sb-card__header-row">
               <label
@@ -179,7 +161,6 @@ export function ScratchSidebarExport({ postData, onChange }) {
             )}
           </div>
 
-          {/* Card 2: Platforms List */}
           {isToggleChecked && (
             <div className="sb-card">
               <div className="sb-card__header-row">

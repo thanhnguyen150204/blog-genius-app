@@ -4,6 +4,7 @@ import { ProductPickerModal } from "./ProductPickerModal";
 import { CollectionPickerModal } from "./CollectionPickerModal";
 import { useI18n } from "../../../../i18n/I18nContext";
 import { translateInspectorText } from "../../../../utils/inspectorI18n";
+import { SidebarLanguageBar } from "../SidebarLanguageBar";
 import {
   Text,
   Button,
@@ -32,9 +33,6 @@ import {
   ExternalIcon,
 } from "@shopify/polaris-icons";
 
-/**
- * Reusable clean collapsible card component
- */
 function CollapsibleCard({ title, isOpen, onToggle, children }) {
   const { locale } = useI18n();
   return (
@@ -81,9 +79,6 @@ function CollapsibleCard({ title, isOpen, onToggle, children }) {
   );
 }
 
-/**
- * ColorSwatchInput: Swatch button + uppercase Hex input + native color picker
- */
 function ColorSwatchInput({ label, value, onChange }) {
   const { locale } = useI18n();
   const inputRef = useRef(null);
@@ -227,9 +222,6 @@ function ToggleSwitch({ label, checked, onChange }) {
   );
 }
 
-/**
- * SegmentedButtonGroup: Native Shopify Polaris segmented ButtonGroup
- */
 function SegmentedButtonGroup({ options, value, onChange }) {
   const { locale } = useI18n();
   return (
@@ -247,14 +239,11 @@ function SegmentedButtonGroup({ options, value, onChange }) {
   );
 }
 
-/**
- * ElementInspectorSidebar renders dedicated inspectors for
- * content blocks, media, products, and company facts.
- */
 export function ElementInspectorSidebar({
   block,
   postData = {},
   blocks = [],
+  onPostDataChange,
   onUpdateBlock,
   onBack,
   onDeleteBlock,
@@ -440,7 +429,6 @@ export function ElementInspectorSidebar({
     { code: "es", label: "Spanish" },
   ];
 
-  // Dynamic inspector title based on block type
   const getInspectorTitle = () => {
     if (block.type === "heading") {
       return block.level ? block.level.toUpperCase() : "Heading";
@@ -470,31 +458,12 @@ export function ElementInspectorSidebar({
   return (
     <div className="sb-sidebar-shell" style={{ userSelect: "none" }}>
       <div className="sb-sidebar-scroll">
-        {/* 1. Floating Language Card */}
-        <div className="sb-translation-slot">
-          <div className="sb-translation-bar">
-            <div className="sb-translation-bar__select">
-              <Select
-                label={tx("Language")}
-                labelHidden
-                options={languages.map((l) => ({ label: l.label, value: l.code }))}
-                value={selectedLanguage}
-                onChange={setSelectedLanguage}
-              />
-            </div>
-
-            <Tooltip content={tx("Translate element")} preferredPosition="below">
-              <Button
-                icon={LanguageTranslateIcon}
-                variant="tertiary"
-                accessibilityLabel={tx("Translate")}
-              />
-            </Tooltip>
-          </div>
-        </div>
+        <SidebarLanguageBar
+          value={postData?.language || "en"}
+          onChange={(val) => onPostDataChange?.({ language: val, languageManuallySet: true })}
+        />
 
         <div className="sb-inspector-inner">
-          {/* 2. Header with Back Chevron < and Element Title + Action Icons */}
           <div className="sb-inspector-inner__header">
             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               <button
@@ -546,7 +515,6 @@ export function ElementInspectorSidebar({
             </div>
           </div>
 
-          {/* 3. Main Settings Body */}
           <div
             style={{
               display: "flex",
@@ -554,9 +522,7 @@ export function ElementInspectorSidebar({
               gap: "10px",
             }}
           >
-        {/* ==================== 1. TEXT ELEMENTS ==================== */}
 
-        {/* Heading */}
         {block.type === "heading" && (
           <CollapsibleCard
             title="Content"
@@ -636,7 +602,6 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* Paragraph */}
         {block.type === "paragraph" && (
           <CollapsibleCard
             title="Typography"
@@ -693,7 +658,6 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* Table */}
         {block.type === "table" && (
           <>
             <CollapsibleCard
@@ -820,7 +784,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* List */}
         {block.type === "list" && (
           <CollapsibleCard
             title="List Type"
@@ -843,7 +806,6 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* Image & Text */}
         {block.type === "image-text" && (
           <CollapsibleCard
             title="Image & Text Settings"
@@ -911,9 +873,7 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* ==================== 2. MEDIA ELEMENTS ==================== */}
 
-        {/* Image (Matches media_1794761310067_f73bd38a.jpg) */}
         {block.type === "image" && (
           <CollapsibleCard
             title="Image"
@@ -1051,7 +1011,6 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* Image Gallery (Matches media_1794761574814_64167498.jpg) */}
         {block.type === "image-gallery" && (
           <>
             <CollapsibleCard
@@ -1145,7 +1104,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* FAQ Accordion — renders & edits ALL block.items synced with Canvas */}
         {(block.type === "faq-accordion" || block.type === "faq") && (() => {
           const faqItems =
             Array.isArray(block.items) && block.items.length > 0
@@ -1154,7 +1112,7 @@ export function ElementInspectorSidebar({
 
           const updateFaqItem = (idx, field, val) => {
             const nextItems = faqItems.map((it, i) =>
-              i === idx ? { ...it, [field]: val } : it
+              i === idx ? { ...it, [field]: val, [`${field}Html`]: undefined } : it
             );
             onUpdateBlock({
               ...block,
@@ -1267,7 +1225,6 @@ export function ElementInspectorSidebar({
           );
         })()}
 
-        {/* Video */}
         {block.type === "video" && (
           <CollapsibleCard
             title="Video Settings"
@@ -1328,9 +1285,7 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* ==================== 3. PRODUCT ELEMENTS ==================== */}
 
-        {/* Product Card (Matches media_1794761627445_f68a0f82.jpg & 477a8a9d.png) */}
         {(block.type === "product" || block.type === "product-card") && (
           <>
             <CollapsibleCard
@@ -1459,7 +1414,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Collection Card (Matches media_1794761672441_fd96f2dd.png, 5539df4f, 07912a0c) */}
         {(block.type === "collection" || block.type === "collection-card") && (
           <>
             <CollapsibleCard
@@ -1765,7 +1719,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Product Grid (Matches media_1794761719552_999ac7f2.jpg & a8fffcce.jpg) */}
         {block.type === "product-grid" && (
           <>
             <div
@@ -1954,9 +1907,7 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* ==================== 4. OTHER ELEMENTS ==================== */}
 
-        {/* Button (Matches media_1794795817987_13a31f5c.jpg & d1e5fa89.png) */}
         {block.type === "button" && (
           <>
             <CollapsibleCard
@@ -2065,7 +2016,6 @@ export function ElementInspectorSidebar({
                   </div>
                 </div>
 
-                {/* Typography */}
                 <div style={{ borderTop: "1px solid #f1f2f4", paddingTop: "12px" }}>
                   <span style={{ fontSize: "13px", fontWeight: 700, color: "#18181b" }}>{tx("Typography")}</span>
                   <div style={{ marginTop: "8px" }}>
@@ -2200,7 +2150,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Custom HTML (Matches media_1794795861638_9bdbff12.png) */}
         {block.type === "custom-html" && (
           <CollapsibleCard
             title="HTML Content"
@@ -2232,9 +2181,7 @@ export function ElementInspectorSidebar({
           </CollapsibleCard>
         )}
 
-        {/* ==================== 5. COMPANY & FACTS ELEMENTS ==================== */}
 
-        {/* Company Profile Hero (Matches media_1794795882273_1bb9ada5.jpg & 1b6ce0ab.jpg) */}
         {block.type === "company-hero" && (
           <>
             <CollapsibleCard
@@ -2359,7 +2306,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Fact Highlight Card (Matches media_1794795917678_33e8a730.jpg) */}
         {block.type === "fact-highlight" && (
           <>
             <CollapsibleCard
@@ -2420,7 +2366,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Contact Channels Grid (Matches media_1794795986303_02de1119.jpg & 7e0089c8.jpg) */}
         {block.type === "contact-grid" && (() => {
           const channels = block.channels || [
             { type: "Email", label: "EMAIL", value: "support@store.com" },
@@ -2574,7 +2519,6 @@ export function ElementInspectorSidebar({
           );
         })()}
 
-        {/* Social Channels Strip (Matches media_1794796018810_36d66dfa.jpg) */}
         {block.type === "social-strip" && (
           <>
             <CollapsibleCard
@@ -2678,7 +2622,6 @@ export function ElementInspectorSidebar({
           </>
         )}
 
-        {/* Summary / Direct Answer Block */}
         {block.type === "answer-block" && (() => {
           const SUMMARY_PRESETS = {
             "blog-builder": {
@@ -2904,7 +2847,6 @@ export function ElementInspectorSidebar({
         </div>
       </div>
 
-      {/* Shopify GraphQL Product Picker Modal */}
       <ProductPickerModal
         open={isProductPickerOpen}
         onClose={() => setIsProductPickerOpen(false)}
@@ -2919,7 +2861,6 @@ export function ElementInspectorSidebar({
         onSelectProducts={handleSelectProductsForGrid}
       />
 
-      {/* Shopify GraphQL Collection Picker Modal */}
       <CollectionPickerModal
         open={isCollectionPickerOpen}
         onClose={() => setIsCollectionPickerOpen(false)}

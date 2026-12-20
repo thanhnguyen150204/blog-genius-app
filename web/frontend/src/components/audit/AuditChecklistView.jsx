@@ -445,6 +445,8 @@ function ChecklistBucket({
   items = [],
   tone = "critical",
   defaultOpen = false,
+  embedded = false,
+  selection,
   compact = false,
   onQuickFix = null,
   fixingKey = null,
@@ -453,7 +455,7 @@ function ChecklistBucket({
   canInlineFix = null,
 }) {
   const { locale, t, tHint } = useI18n();
-  const [isOpen, setIsOpen] = useState(defaultOpen && items.length > 0);
+  const [isOpen, setIsOpen] = useState(defaultOpen && (items.length > 0 || Boolean(selection)));
   const [expandedDetails, setExpandedDetails] = useState({});
   const [openFixKey, setOpenFixKey] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
@@ -472,8 +474,8 @@ function ChecklistBucket({
   };
 
   useEffect(() => {
-    setIsOpen(defaultOpen && items.length > 0);
-  }, [defaultOpen, items.length]);
+    setIsOpen(defaultOpen && (items.length > 0 || Boolean(selection)));
+  }, [defaultOpen, items.length, selection]);
 
   const toggleDetail = (key) => {
     setExpandedDetails((prev) => {
@@ -507,8 +509,10 @@ function ChecklistBucket({
   const polarisTone =
     tone === "critical" ? "critical" : tone === "warning" ? "warning" : "success";
 
+  const Container = embedded ? Box : Card;
+  const border = embedded ? { borderBlockStartWidth: "025", borderColor: "border" } : {};
   return (
-    <Card padding="400">
+    <Container padding="400" {...border}>
       <div
         role="button"
         tabIndex={0}
@@ -527,7 +531,6 @@ function ChecklistBucket({
           justifyContent: "space-between",
           cursor: "pointer",
           userSelect: "none",
-          outline: "none",
         }}
       >
         <InlineStack gap="200" blockAlign="center">
@@ -628,7 +631,9 @@ function ChecklistBucket({
                 );
                 const rawMsg = item.message || item.summary || "";
                 const msg = translateAuditMessage(rawMsg, locale);
-                const label = item.label || item.title || "";
+                const label = itemKey === "comparison_transparency"
+                  ? t("geoCriteria.comparison")
+                  : item.label || item.title || "";
                 const isSameText =
                   label && rawMsg && label.toLowerCase() === rawMsg.toLowerCase();
 
@@ -986,12 +991,14 @@ function ChecklistBucket({
           )}
         </Box>
       </Collapsible>
-    </Card>
+    </Container>
   );
 }
 
 export function AuditChecklistView({
   checklist,
+  embedded = false,
+  selection,
   compact = false,
   onQuickFix = null,
   fixingKey = null,
@@ -1003,15 +1010,18 @@ export function AuditChecklistView({
   const common = checklist?.common || [];
   const other = checklist?.other || [];
   const good = checklist?.good || [];
+  const expanded = selection?.group ?? (common.length ? "common" : other.length ? "other" : "good");
 
   return (
-    <BlockStack gap="300">
+    <BlockStack gap={embedded ? "0" : "300"}>
       <style>{CHECKLIST_DONE_CSS}</style>
       <ChecklistBucket
         title={t("seoPanel.commonErrors")}
         items={common}
         tone="critical"
-        defaultOpen={common.length > 0}
+        embedded={embedded}
+        selection={selection}
+        defaultOpen={expanded === "common"}
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
@@ -1023,7 +1033,9 @@ export function AuditChecklistView({
         title={t("seoPanel.otherErrors")}
         items={other}
         tone="warning"
-        defaultOpen={common.length === 0 && other.length > 0}
+        embedded={embedded}
+        selection={selection}
+        defaultOpen={expanded === "other"}
         compact={compact}
         onQuickFix={onQuickFix}
         fixingKey={fixingKey}
@@ -1035,7 +1047,9 @@ export function AuditChecklistView({
         title={t("seoPanel.goodResults")}
         items={good}
         tone="success"
-        defaultOpen={common.length === 0 && other.length === 0}
+        embedded={embedded}
+        selection={selection}
+        defaultOpen={expanded === "good"}
         compact={compact}
       />
     </BlockStack>

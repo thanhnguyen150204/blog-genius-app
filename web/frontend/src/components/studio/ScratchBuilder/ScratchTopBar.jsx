@@ -26,6 +26,7 @@ export function ScratchTopBar({
   onPreview,
   onSave,
   onPublish,
+  actionLabel,
   onPublishPublic,
   isSaving = false,
   isPublishingPublic = false,
@@ -65,8 +66,9 @@ export function ScratchTopBar({
         />
 
         <div style={{ cursor: "pointer", display: "inline-flex" }} onClick={onToggleStatus}>
-          <Badge tone={status.toLowerCase() === "published" ? "success" : "attention"}>
-            {isPublished ? t("studio.table.statusPublished") : t("studio.table.statusDraft")}
+          <Badge tone={isPublished ? "success" : status === "Scheduled" ? "info" : "attention"}>
+            {isPublished ? t("studio.table.statusPublished")
+              : status === "Scheduled" ? t("studio.table.statusScheduled") : t("studio.table.statusDraft")}
           </Badge>
         </div>
 
@@ -177,7 +179,7 @@ export function ScratchTopBar({
           loading={isSaving}
           disabled={isPublishingPublic}
         >
-          {isPublished ? t("studio.editor.saveAndSync") : t("studio.table.publish")}
+          {actionLabel || (isPublished ? t("studio.editor.saveAndSync") : t("studio.table.publish"))}
         </Button>
 
         <ButtonGroup variant="segmented">
